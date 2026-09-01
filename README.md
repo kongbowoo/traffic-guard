@@ -278,6 +278,37 @@ Options:
   -t, --type       报文类型: http, https, dns, icmp, mixed (默认: mixed)
 ```
 
+## 测试
+
+单元测试基于 [Unity](https://github.com/ThrowTheSwitch/Unity) 测试框架（已内置于 `tests/unity/`），并通过 CTest 驱动，覆盖 core、protocol、analyzer、stats、display 五个模块。
+
+```bash
+# 构建并运行全部单元测试
+mkdir build && cd build
+cmake -DUSE_DPDK=OFF ..
+cmake --build .
+ctest --output-on-failure
+
+# 运行单个模块测试
+./tests/test_protocol
+
+# 构建时跳过测试
+cmake -DBUILD_TESTING=OFF ..
+```
+
+测试文件组织：
+
+```
+tests/
+├── unity/            # Unity 测试框架（vendored）
+├── test_core.c       # 哈希表、缓冲区（core 模块）
+├── test_protocol.c   # Ethernet/IPv4/ICMP/DNS/TLS/JA4 解析（protocol 模块）
+├── test_analyzer.c   # 流量表、IP 表、指纹表、地理定位（analyzer 模块）
+├── test_stats.c      # 计数器、流量统计（stats 模块）
+├── test_display.c    # IP/带宽/字节数等格式化（display 模块）
+└── CMakeLists.txt    # 测试目标定义
+```
+
 ## 扩展开发
 
 ### 添加新协议

@@ -164,6 +164,12 @@ install(TARGETS traffic_analyzer
     RUNTIME DESTINATION bin
 )
 
+# Unit tests (CTest): build with -DBUILD_TESTING=OFF to skip
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
 # Print configuration summary
 message(STATUS "")
 message(STATUS "===============================================")

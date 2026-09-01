@@ -4,7 +4,7 @@
 /* Parse ICMP header */
 int icmp_parse(const uint8_t *packet, size_t len, struct icmp_hdr *hdr)
 {
-    if (len < sizeof(struct icmp_hdr) || !hdr) {
+    if (!packet || len < sizeof(struct icmp_hdr) || !hdr) {
         return -1;
     }
 
