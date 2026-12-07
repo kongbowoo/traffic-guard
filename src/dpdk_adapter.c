@@ -29,6 +29,13 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         return -1;
     }
 
+    if (config->nb_rx_queues == 0 || config->nb_tx_queues == 0 ||
+        config->rx_ring_size == 0 || config->tx_ring_size == 0 ||
+        config->num_mbufs == 0 || !config->port_name) {
+        fprintf(stderr, "Invalid DPDK port configuration\\n");
+        return -1;
+    }
+
     memset(ctx, 0, sizeof(struct dpdk_context));
     ctx->nb_rx_queues = config->nb_rx_queues;
     ctx->nb_tx_queues = config->nb_tx_queues;
@@ -42,19 +49,21 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
 
         if (strcmp(name, config->port_name) == 0) {
             ctx->port_id = port_id;
+            ctx->port_valid = true;
             break;
         }
     }
 
-    if (ctx->port_id == 0) {
-        /* Use first port if not found */
+    if (!ctx->port_valid) {
+        /* Use the first available port when the requested name is absent. */
         RTE_ETH_FOREACH_DEV(port_id) {
             ctx->port_id = port_id;
+            ctx->port_valid = true;
             break;
         }
     }
 
-    if (ctx->port_id == 0 && !rte_eth_dev_is_valid_port(ctx->port_id)) {
+    if (!ctx->port_valid || !rte_eth_dev_is_valid_port(ctx->port_id)) {
         fprintf(stderr, "No valid DPDK port found\n");
         return -1;
     }
@@ -74,6 +83,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
 
     if (!ctx->mbuf_pool) {
         fprintf(stderr, "Failed to create mbuf pool\n");
+        dpdk_cleanup(ctx);
         return -1;
     }
 
@@ -101,6 +111,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     if (ret < 0) {
         fprintf(stderr, "Failed to configure port %u: %s\n",
                 ctx->port_id, rte_strerror(-ret));
+        dpdk_cleanup(ctx);
         return -1;
     }
 
@@ -114,6 +125,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         if (ret < 0) {
             fprintf(stderr, "Failed to setup RX queue %u: %s\n",
                     q, rte_strerror(-ret));
+            dpdk_cleanup(ctx);
             return -1;
         }
     }
@@ -127,6 +139,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         if (ret < 0) {
             fprintf(stderr, "Failed to setup TX queue %u: %s\n",
                     q, rte_strerror(-ret));
+            dpdk_cleanup(ctx);
             return -1;
         }
     }
@@ -136,8 +149,10 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     if (ret < 0) {
         fprintf(stderr, "Failed to start port %u: %s\n",
                 ctx->port_id, rte_strerror(-ret));
+        dpdk_cleanup(ctx);
         return -1;
     }
+    ctx->port_started = true;
 
     /* Set promiscuous mode */
     rte_eth_promiscuous_enable(ctx->port_id);
@@ -157,11 +172,16 @@ void dpdk_cleanup(struct dpdk_context *ctx)
         return;
     }
 
-    if (ctx->initialized && ctx->port_id != 0) {
+    if (ctx->port_started && ctx->port_valid) {
         rte_eth_dev_stop(ctx->port_id);
     }
-
+    ctx->port_started = false;
     ctx->initialized = false;
+
+    if (ctx->mbuf_pool) {
+        rte_mempool_free(ctx->mbuf_pool);
+        ctx->mbuf_pool = NULL;
+    }
 }
 
 /* Receive burst of packets */
