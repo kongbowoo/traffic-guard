@@ -228,6 +228,7 @@ void geo_db_destroy(struct geo_db *db)
 /* Load geolocation database from file */
 struct geo_db *geo_db_load(const char *path)
 {
+    (void)path; /* File-backed database loading is not implemented yet. */
     /* TODO: Implement file loading */
     return geo_db_init();
 }

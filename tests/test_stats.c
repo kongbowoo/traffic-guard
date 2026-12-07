@@ -2,6 +2,7 @@
 #include "stats/counters.h"
 #include "stats/traffic_stats.h"
 #include <string.h>
+#include <stdlib.h>
 
 void setUp(void)
 {

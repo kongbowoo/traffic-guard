@@ -203,11 +203,11 @@ void tls_generate_ja4_fingerprint(struct tls_info *info)
         default: strcpy(version_code, "t??d"); break;
     }
 
-    char ciphers_hex[8];
+    char ciphers_hex[9];
     if (info->ja4_ciphers[0] != 0) {
         snprintf(ciphers_hex, sizeof(ciphers_hex), "%04x", info->ja4_ciphers[0]);
         if (info->ja4_ciphers[1] != 0) {
-            snprintf(ciphers_hex + 4, 4, "%04x", info->ja4_ciphers[1]);
+            snprintf(ciphers_hex + 4, sizeof(ciphers_hex) - 4, "%04x", info->ja4_ciphers[1]);
         }
     } else {
         strcpy(ciphers_hex, "????");
