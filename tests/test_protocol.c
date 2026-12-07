@@ -451,9 +451,8 @@ void test_tls_generate_ja4_fingerprint_two_ciphers_starts_with_first(void)
     strcpy(info.ja4_alpn, "h2");
 
     tls_generate_ja4_fingerprint(&info);
-    /* The current implementation renders the second cipher with snprintf
-     * limited to 4 bytes ("130" + NUL), so only 3 hex digits survive. */
-    TEST_ASSERT_EQUAL_STRING("t13d130113005_h2", info.ja4_fingerprint);
+    /* Both 16-bit cipher identifiers must be preserved in the fingerprint. */
+    TEST_ASSERT_EQUAL_STRING("t13d1301130205_h2", info.ja4_fingerprint);
     TEST_ASSERT_TRUE(strncmp(info.ja4_fingerprint, "t13d1301", 8) == 0);
 }
 
