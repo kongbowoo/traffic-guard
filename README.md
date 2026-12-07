@@ -1,401 +1,217 @@
-# DPDK Traffic Analyzer
+# Traffic Analyzer
 
-基于DPDK的高性能流量分析器，支持HTTP/HTTPS/DNS/ICMP协议解析、TLS指纹分析（JA4格式）和实时统计展示。
+**可扩展的网络流量分析平台**，基于 C 语言构建，支持 DPDK 高性能采集与 libpcap 开发/测试采集路径。项目提供报文解析、五元组流分析、DNS/TLS 元数据提取、JA4 指纹统计和实时终端展示。
 
-## 功能特性
+[简体中文](README.md) | [English](README.en.md)
 
-### 核心功能
-- **高性能数据包处理**：使用DPDK PMD驱动，支持零拷贝和批量处理
-- **可扩展采集架构**：DPDK 与 libpcap 适配层隔离；当前 DPDK 数据面使用单 RX 队列/单写者统计模型，多队列并行作为后续阶段实现
-- **五元组流分析**：源IP、目的IP、源端口、目的端口、协议
-- **实时统计**：每秒刷新流量统计，支持带宽计算
-- **Top排名展示**：Top 5 流、源IP、目的IP、JA4指纹
-- **双模式支持**：DPDK模式（高性能）和非DPDK模式（libpcap，用于开发测试）
+> **当前版本说明**：当前 DPDK 数据面采用单 RX worker / 单队列和单写者统计模型。多队列多核并行、TCP 流重组、JSON/Prometheus/REST 输出仍属于后续演进方向。请勿将配置参数存在误认为功能已经完整支持。
 
-### 协议分析
-- **HTTP/HTTPS流量统计**：端口80/443流量分析
-- **TLS握手解析**：ClientHello、ServerHello、TLS版本统计
-- **JA4指纹分析**：生成TLS客户端指纹并统计Top 5
-- **DNS深度分析**：A/AAAA记录查询统计、响应统计
-- **ICMP流量统计**：Echo请求/响应统计
+## 功能概览
 
-### 显示特性
-- **紧凑格式化输出**：无颜色、无边框、文字对齐
-- **地理定位显示**：IP地址对应国家代码
-- **应用层协议标注**：流中标注H(HTTP)、S(HTTPS)、D(DNS)等
-- **带宽实时计算**：基于时间增量的动态带宽计算
+- **双采集后端**：DPDK PMD（可用时）和 libpcap。
+- **协议解析**：Ethernet、IPv4、TCP、UDP、ICMP、DNS、TLS。
+- **流量分析**：基于五元组的流分析，以及源/目的 IP 统计。
+- **TLS 指纹**：提取 TLS ClientHello 元数据并生成 JA4 指纹。
+- **DNS 分析**：统计 DNS 查询和响应信息。
+- **实时展示**：流量、带宽、Top Flow、Top IP 和 JA4 指纹。
+- **模块化构建**：core、protocol、analyzer、stats、display、app 分层组织。
 
-## 构建与运行
+## 系统架构
 
-### 前置要求
+下图展示从网卡采集到协议解析、分析统计和终端展示的数据路径。DPDK 与 libpcap 是可选采集后端，后续输出端可在不侵入数据面解析逻辑的情况下扩展。
 
-```bash
-# 安装构建工具
-sudo apt-get install -y cmake build-essential libpcap-dev
-
-# （可选）安装DPDK（用于DPDK模式）
-sudo apt-get install -y dpdk dpdk-dev
+```mermaid
+flowchart TD
+    NIC["Network Interface / Traffic Source"]
+    subgraph Capture["Capture Layer"]
+        DPDK["DPDK Adapter<br/>PMD / mbuf"]
+        PCAP["libpcap Adapter"]
+    end
+    subgraph Processing["Packet Processing"]
+        PARSER["Packet Parser"]
+        PROTO["Protocol Parsers<br/>Ethernet / IPv4 / TCP / UDP / ICMP"]
+        APP["Application Metadata<br/>DNS / TLS / JA4"]
+    end
+    subgraph Analysis["Analysis & Statistics"]
+        FLOW["Flow Analyzer<br/>5-tuple"]
+        IP["IP Analyzer"]
+        FP["Fingerprint Analyzer"]
+        STATS["Statistics Collector"]
+    end
+    subgraph Output["Presentation / Export"]
+        RENDER["Terminal Renderer"]
+        FUTURE["Future Exporters<br/>JSON / Prometheus / REST"]
+    end
+    NIC --> DPDK
+    NIC --> PCAP
+    DPDK --> PARSER
+    PCAP --> PARSER
+    PARSER --> PROTO --> APP
+    APP --> FLOW
+    APP --> IP
+    APP --> FP
+    FLOW --> STATS
+    IP --> STATS
+    FP --> STATS
+    STATS --> RENDER
+    STATS -. "extension point" .-> FUTURE
 ```
 
-### 快速开始
+### 模块依赖关系
 
-```bash
-# 克隆项目
-cd traffic-analyzer
-
-# 构建项目
-mkdir build && cd build
-cmake ..
-cmake --build .
-
-# 运行（非DPDK模式，需要root权限）
-sudo ./traffic_analyzer -i eth0
+```mermaid
+flowchart TB
+    CORE["core_lib<br/>Types / Hash Table"]
+    PROTOCOL["protocol_lib<br/>Packet Protocol Parsers"]
+    ANALYZER["analyzer_lib<br/>Flow / IP / Fingerprint"]
+    STATS["stats_lib<br/>Counters / Traffic Stats"]
+    DISPLAY["display_lib<br/>Formatter / Renderer"]
+    APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
+    BIN["traffic_analyzer<br/>Application Entry"]
+    TESTS["CTest / Unity Tests"]
+    CORE --> PROTOCOL
+    CORE --> ANALYZER
+    CORE --> STATS
+    STATS --> DISPLAY
+    ANALYZER --> DISPLAY
+    PROTOCOL --> APP
+    ANALYZER --> APP
+    STATS --> APP
+    DISPLAY --> APP
+    APP --> BIN
+    CORE -.-> TESTS
+    PROTOCOL -.-> TESTS
+    ANALYZER -.-> TESTS
+    STATS -.-> TESTS
 ```
 
-### DPDK模式构建
+详细的模块职责、数据所有权、并发约束和演进设计见 [docs/architecture.md](docs/architecture.md)。
 
-```bash
-# 配置Hugepages
-echo 2048 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
-
-# 构建DPDK模式（如果检测到DPDK）
-mkdir build && cd build
-cmake ..
-cmake --build .
-
-# 绑定网卡到DPDK驱动
-sudo dpdk-devbind.py -b vfio-pci 0000:00:01.0
-
-# 运行DPDK模式
-sudo ./traffic_analyzer -c 0x3 -n 4 -- --port 0000:00:01.0
-```
-
-### 构建选项
-
-```bash
-mkdir build && cd build
-
-# 默认构建（自动检测DPDK）
-cmake ..
-
-# 强制非DPDK模式
-cmake -DUSE_DPDK=OFF ..
-
-# 构建项目
-cmake --build .
-
-# 查看构建信息
-cmake --build . --target info
-
-# 清理
-cmake --build . --target clean
-cd ..
-rm -rf build
-```
-
-### 运行参数
-
-#### 非DPDK模式（libpcap）
-```
-./traffic_analyzer -i <interface>
-
-参数:
-  -i INTERFACE     网络接口（默认: eth0）
-  --help          显示帮助信息
-
-示例:
-  ./traffic_analyzer -i eth0
-```
-
-#### DPDK模式
-```
-./traffic_analyzer [EAL options] -- [APP options]
-
-EAL选项:
-  -c COREMASK      CPU核心掩码（十六进制）
-  -n NUM           内存通道数
-  --file-prefix    大页文件前缀
-
-应用选项:
-  --port NAME      DPDK端口名称（默认: 0000:00:01.0）
-  --queues N       RX/TX队列数量（默认: 1）
-  --ring-size N    RX/TX环形缓冲区大小（默认: 512）
-
-示例:
-  ./traffic_analyzer -c 0x3 -n 4 -- --port 0000:00:01.0
-  ./traffic_analyzer -c 0xF -n 4 --file-prefix dpdk_demo -- --queues 2
-```
-
-## 模块化架构
+## 仓库结构
 
 ```text
 traffic-analyzer/
-├── CMakeLists.txt             # 顶层构建：模块库、应用程序和测试
-├── README.md
-├── REFACTORING.md             # 重构说明
+├── CMakeLists.txt
+├── README.md                  # 简体中文
+├── README.en.md               # English
+├── REFACTORING.md
 ├── docs/
-│   └── architecture.md        # 当前架构、并发模型和演进设计
+│   └── architecture.md
 ├── include/
-│   ├── core/                  # 公共类型、配置和哈希表
-│   ├── protocol/              # Ethernet、IPv4、TCP、UDP、ICMP、DNS、TLS
-│   ├── analyzer/              # Flow、IP、JA4 指纹和地理定位
-│   ├── stats/                 # 通用计数器和流量统计
-│   ├── display/               # 格式化和渲染接口
-│   ├── app/                   # 报文解析和统计收集接口
-│   └── dpdk_adapter.h         # DPDK 采集适配器接口
+│   ├── core/
+│   ├── protocol/
+│   ├── analyzer/
+│   ├── stats/
+│   ├── display/
+│   ├── app/
+│   └── dpdk_adapter.h
 ├── src/
-│   ├── core/                  # 核心基础设施实现
-│   ├── protocol/              # 协议解析实现
-│   ├── analyzer/              # 流量分析实现
-│   ├── stats/                 # 统计实现
-│   ├── display/               # 展示实现
-│   ├── app/                   # 应用入口、解析编排和统计收集
-│   └── dpdk_adapter.c         # DPDK 适配器实现
-├── tests/                     # Unity 单元测试和 CTest 配置
-├── .github/workflows/         # GitHub Actions CI
-└── generate_traffic.py        # 测试流量生成工具
-```
-## 架构特点
-
-### 模块独立性
-- 协议解析代码按模块组织，并通过 CMake target 统一构建
-- 关键解析路径由单元测试覆盖
-- 核心抽象层可被任何模块复用
-- 分析器模块无协议耦合
-- DPDK 与 libpcap 通过采集适配和构建选项区分
-
-### 可扩展性
-- 添加新协议无需修改现有代码
-- 通过独立模块接口扩展统计和显示能力
-- 当前以终端渲染为主，JSON、Prometheus 和 REST API 属于后续扩展方向
-
-### 可维护性
-- 清晰的职责划分
-- 统一的接口规范
-- 便于定位和修复问题
-
-### 性能优先
-- 优先使用DPDK提供的接口
-- DPDK burst 批量收包
-- 当前版本采用单 RX worker；多队列多核并行列入后续实现
-
-## 输出示例
-
-```
-DPDK Traffic Analyzer
-
-Packets: 1234567  Bytes: 1.23 GB  Bandwidth: 1.23 Gbps
-
-IPv4:98.5%  IPv6:1.5%  ICMP:2.1%  TCP:65.2%  UDP:34.8%
-
-HTTP:45678(12.34 MB)  HTTPS:89012(56.78 MB)  DNS:12345(1.23 MB)
-
-Top 5 Flows:
- 1. 192.168.1.1:80->10.0.0.1:54321 45000 12.34 MB
- 2. 192.168.1.2:443->10.0.0.2:54322 42000 45.67 MB
- 3. 192.168.1.3:53->10.0.0.3:54323 8000 1.23 MB
- 4. 192.168.1.4:22->10.0.0.4:54324 5000 2.45 MB
- 5. 192.168.1.5:8080->10.0.0.5:54325 3000 1.89 MB
-
-Top 5 Src IPs:
- 1. 192.168.1.1 45000 12.34 MB
- 2. 192.168.1.2 42000 45.67 MB
- 3. 192.168.1.3 8000 1.23 MB
- 4. 192.168.1.4 5000 2.45 MB
- 5. 192.168.1.5 3000 1.89 MB
-
-Top 5 Dst IPs:
- 1. 10.0.0.1 45000 12.34 MB
- 2. 10.0.0.2 42000 45.67 MB
- 3. 10.0.0.3 8000 1.23 MB
- 4. 10.0.0.4 5000 2.45 MB
- 5. 10.0.0.5 3000 1.89 MB
-
-Top 5 JA4:
- 1. t13d130113020a_h2 42000
- 2. t13d1302130312_h2 3000
- 3. t13d1301130312 2000
- 4. t13d1301c03010_h2 1000
- 5. t13d1302c02c11_h2 500
-
-[Ctrl+C to exit]
+│   ├── core/
+│   ├── protocol/
+│   ├── analyzer/
+│   ├── stats/
+│   ├── display/
+│   ├── app/
+│   └── dpdk_adapter.c
+├── tests/                     # Unity tests + CTest
+├── .github/workflows/         # CI
+└── generate_traffic.py
 ```
 
-## 环境要求
+## 构建与运行
 
-### 硬件要求
-- x86_64架构CPU
-- 支持SR-IOV或DPDK的网卡（DPDK模式）
-- 至少2GB RAM
+### 环境要求
 
-### 软件要求
-- Linux内核 4.14+
-- gcc 7.0+
-- make
-- DPDK 20.11或更高版本（DPDK模式，可选）
+- Linux
+- CMake 3.16+
+- GCC 或 Clang（支持 C11）
+- libpcap 开发包（libpcap 模式）
+- DPDK 和兼容网卡/PMD（可选，DPDK 模式）
 
-## 测试流量生成
-
-### 使用内置流量生成脚本
+Ubuntu/Debian 安装基础依赖：
 
 ```bash
-# 生成HTTP流量
-sudo python3 generate_traffic.py -i eth0 -n 100 -t http
-
-# 生成HTTPS（TLS握手）流量
-sudo python3 generate_traffic.py -i eth0 -n 100 -t https
-
-# 生成DNS流量
-sudo python3 generate_traffic.py -i eth0 -n 100 -t dns
-
-# 生成ICMP流量
-sudo python3 generate_traffic.py -i eth0 -n 100 -t icmp
-
-# 混合流量（随机）
-sudo python3 generate_traffic.py -i eth0 -n 500
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config libpcap-dev
 ```
 
-### 流量生成脚本参数
+### libpcap 模式（推荐用于开发和测试）
 
 ```bash
-python3 generate_traffic.py -h
+cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 
-Options:
-  -i, --interface  网络接口 (默认: eth0)
-  -n, --count      发送包数量 (默认: 1000)
-  -d, --delay      包间隔时间（秒）(默认: 随机)
-  -t, --type       报文类型: http, https, dns, icmp, mixed (默认: mixed)
+# 在指定接口抓包（通常需要 root 或 CAP_NET_RAW）
+sudo ./build/traffic_analyzer -i eth0
 ```
+
+### DPDK 模式
+
+安装 DPDK 开发包后配置构建。CMake 会通过 pkg-config 检测 `libdpdk`：
+
+```bash
+cmake -S . -B build -DUSE_DPDK=ON -DBUILD_TESTING=ON
+cmake --build build --parallel
+```
+
+运行前需按 DPDK 环境要求配置 Hugepages、IOMMU/VFIO，并将目标网卡绑定到合适的 DPDK 驱动。示例：
+
+```bash
+sudo dpdk-devbind.py --status
+sudo dpdk-devbind.py -b vfio-pci 0000:01:00.0
+
+# EAL 参数在 -- 之前；应用参数在 -- 之后
+sudo ./build/traffic_analyzer -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
+```
+
+> 当前版本只支持一个 RX worker / RX queue。虽然保留队列配置参数，但大于 1 的队列配置会被应用拒绝；安全的多队列实现需要 worker-local 分析表和统计聚合机制。
+
+### 常用 CMake 选项
+
+| 选项 | 说明 |
+|---|---|
+| `USE_DPDK=ON` | 尝试检测并启用 DPDK；未检测到时 CMake 会回退到 libpcap |
+| `USE_DPDK=OFF` | 明确使用 libpcap |
+| `BUILD_TESTING=ON` | 构建单元测试（CTest） |
+| `CMAKE_BUILD_TYPE=Release` | Release 构建 |
 
 ## 测试
 
-单元测试基于 [Unity](https://github.com/ThrowTheSwitch/Unity)（已内置于 `tests/unity/`），由 CTest 驱动，覆盖 core、protocol、analyzer、stats、display，以及新增的报文解析边界测试。
+项目使用内置 [Unity](https://github.com/ThrowTheSwitch/Unity) 测试框架，并通过 CTest 运行：
 
 ```bash
-# 构建并运行全部单元测试
-mkdir build && cd build
-cmake -DUSE_DPDK=OFF ..
-cmake --build .
-ctest --output-on-failure
-
-# 运行单个模块测试
-./tests/test_protocol
-
-# 构建时跳过测试
-cmake -DBUILD_TESTING=OFF ..
+cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
 ```
 
-测试文件组织：
+测试覆盖 core、protocol、analyzer、stats、display，以及报文解析边界和异常输入。GitHub Actions 当前验证 Linux/libpcap 构建；DPDK PMD、真实网卡收包和吞吐性能需要在目标硬件环境单独验证。
 
-```
-tests/
-├── unity/            # Unity 测试框架（vendored）
-├── test_core.c       # 哈希表、缓冲区（core 模块）
-├── test_protocol.c   # Ethernet/IPv4/ICMP/DNS/TLS/JA4 解析（protocol 模块）
-├── test_analyzer.c   # 流量表、IP 表、指纹表、地理定位（analyzer 模块）
-├── test_stats.c      # 计数器、流量统计（stats 模块）
-├── test_display.c    # IP/带宽/字节数等格式化（display 模块）
-└── CMakeLists.txt    # 测试目标定义
-```
+## 当前能力与路线图
 
-## 架构设计
+| 能力 | 当前状态 |
+|---|---|
+| DPDK / libpcap 采集路径 | 已提供 |
+| IPv4、TCP、UDP、ICMP、DNS、TLS 解析 | 已提供，具体可见性受报文边界影响 |
+| 五元组流、IP、JA4 统计 | 已提供 |
+| DPDK 多 RX 队列并行 | 尚未实现；当前明确限制为单队列 |
+| 跨 TCP 分段 TLS ClientHello 重组 | 尚未实现 |
+| IPv6 深度分析 | 待完善 |
+| JSON / Prometheus / REST API | 扩展方向 |
+| DPDK 实机性能基准 | 待建立 |
 
-模块边界、运行时数据流、线程所有权约定、DPDK 多队列演进方案和解析器安全约束见 [docs/architecture.md](docs/architecture.md)。
+## 测试流量生成
 
-## 扩展开发
-
-### 添加新协议
-
-1. 在 `include/protocol/` 创建新协议头文件
-2. 在 `src/protocol/` 实现解析逻辑
-3. 在 `src/app/packet_parser.c` 添加检测逻辑
-4. 在 `include/stats/traffic_stats.h` 添加统计字段
-
-### 添加新指纹格式
-
-1. 扩展 `include/protocol/tls.h` 中的 `tls_info` 结构
-2. 在 `src/protocol/tls.c` 实现指纹生成逻辑
-3. 使用 `fingerprint_table` 进行统计
-
-### 添加新输出格式
-
-1. 实现 `renderer` 接口
-2. 在 `src/display/` 创建新的渲染器
-3. 在 `main.c` 中使用新渲染器
-
-## 故障排除
-
-### 编译错误
+仓库提供 `generate_traffic.py`，可按脚本支持的参数生成 HTTP、HTTPS、DNS、ICMP 或混合测试流量：
 
 ```bash
-# 检查编译器版本
-gcc --version
-cmake --version
-
-# 清理后重新构建
-rm -rf build
-mkdir build && cd build
-cmake -DUSE_DPDK=OFF ..
-cmake --build .
+python3 generate_traffic.py --help
 ```
 
-### 权限错误
+## 贡献与反馈
 
-```bash
-# 需要 root权限访问网络接口
-sudo ./traffic_analyzer -i eth0
-```
-
-### libpcap相关错误
-
-```bash
-# 安装libpcap开发包
-sudo apt-get install -y libpcap-dev
-
-# 检查libpcap是否正确安装
-pkg-config --libs libpcap
-```
-
-### DPDK模式初始化失败
-
-```bash
-# 检查Hugepages
-cat /proc/meminfo | grep Huge
-
-# 重新配置Hugepages
-echo 2048 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages
-
-# 检查网卡状态
-sudo dpdk-devbind.py --status
-```
-
-## 性能优化
-
-### 批量处理
-- 每次处理32个数据包（BURST_SIZE）
-- 减少上下文切换
-- 提高CPU缓存利用率
-
-### 零拷贝
-- 直接访问网卡DMA内存
-- 避免数据包复制
-- 引用计数支持共享
-
-### 并发模型
-- 当前 DPDK 版本由一个 worker 独占 RX queue 0 和统计表
-- 多队列参数暂时拒绝，避免配置成功但队列无人消费
-- 后续采用 worker-local 状态 + 聚合线程，避免数据面共享锁竞争
-
-### 内存优化
-- 使用大页减少TLB未命中
-- 内存池预分配
-- 每核心缓存避免锁
-
-## 参考资源
-
-- [DPDK官方文档](https://doc.dpdk.org/)
-- [JA4指纹规范](https://github.com/FoxIO-SSJA4/JA4)
-- [DPDK入门指南](https://doc.dpdk.org/guides/linux_gsg/)
+欢迎通过 GitHub Issues 和 Pull Requests 提交问题、功能建议和代码改进。新增协议解析应保持边界安全，并为正常报文、截断报文和异常长度增加测试。
 
 ## 许可证
 
