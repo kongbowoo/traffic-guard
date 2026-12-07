@@ -20,13 +20,22 @@ if(USE_DPDK)
     endif()
 endif()
 
+if(USE_DPDK)
+    # Protocol headers use the same DPDK-backed types across all libraries.
+    add_compile_definitions(USE_DPDK=1)
+    include_directories(${DPDK_INCLUDE_DIRS})
+endif()
+
 if(NOT USE_DPDK)
     if(PkgConfig_FOUND)
         pkg_check_modules(PCAP QUIET IMPORTED_TARGET libpcap)
     endif()
     if(NOT PCAP_FOUND)
-        find_path(PCAP_INCLUDE_DIR NAMES pcap/pcap.h pcap.h REQUIRED)
-        find_library(PCAP_LIBRARY NAMES pcap REQUIRED)
+        find_path(PCAP_INCLUDE_DIR NAMES pcap/pcap.h pcap.h)
+        find_library(PCAP_LIBRARY NAMES pcap)
+        if(NOT PCAP_INCLUDE_DIR OR NOT PCAP_LIBRARY)
+            message(FATAL_ERROR "libpcap development files are required when USE_DPDK=OFF")
+        endif()
     endif()
 endif()
 
@@ -106,7 +115,6 @@ target_link_libraries(app_lib PUBLIC
     m
 )
 if(USE_DPDK)
-    target_compile_definitions(app_lib PUBLIC USE_DPDK=1)
     target_link_libraries(app_lib PUBLIC PkgConfig::DPDK)
 else()
     if(PCAP_FOUND)
