@@ -10,7 +10,7 @@
 - **五元组流分析**：源IP、目的IP、源端口、目的端口、协议
 - **实时统计**：每秒刷新流量统计，支持带宽计算
 - **Top排名展示**：Top 5 流、源IP、目的IP、JA4指纹
-- **双模式支持**：DPDK模式（高性能）和非DPDK模式（raw socket，用于开发测试）
+- **双模式支持**：DPDK模式（高性能）和非DPDK模式（libpcap，用于开发测试）
 
 ### 协议分析
 - **HTTP/HTTPS流量统计**：端口80/443流量分析
@@ -41,7 +41,7 @@ sudo apt-get install -y dpdk dpdk-dev
 
 ```bash
 # 克隆项目
-cd dpdkDemo
+cd traffic-analyzer
 
 # 构建项目
 mkdir build && cd build
