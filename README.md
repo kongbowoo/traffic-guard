@@ -128,45 +128,33 @@ EAL选项:
 
 ## 模块化架构
 
-```
-dpdkDemo/
+```text
+traffic-analyzer/
+├── CMakeLists.txt             # 顶层构建：模块库、应用程序和测试
+├── README.md
+├── REFACTORING.md             # 重构说明
+├── docs/
+│   └── architecture.md        # 当前架构、并发模型和演进设计
 ├── include/
-│   ├── core/              # 核心抽象层
-│   │   ├── config.h       # 全局配置常量
-│   │   ├── hash_table.h   # 通用哈希表抽象
-│   │   └── types.h        # 通用类型定义
-│   ├── protocol/          # 协议解析模块
-│   │   ├── ethernet.h     # 以太网（DPDK/非DPDK兼容）
-│   │   ├── ip.h           # IPv4（DPDK/非DPDK兼容）
-│   │   ├── icmp.h         # ICMP协议
-│   │   ├── dns.h          # DNS协议解析
-│   │   └── tls.h          # TLS协议 + JA4指纹
-│   ├── analyzer/          # 流量分析模块
-│   │   ├── flow_table.h   # 流量表（五元组）
-│   │   ├── ip_table.h     # IP表（源/目的IP泛型实现）
-│   │   ├── fingerprint_table.h  # JA4指纹表
-│   │   └── geolocation.h  # IP地理定位
-│   ├── stats/             # 统计模块
-│   │   ├── counters.h     # 通用计数器注册表
-│   │   └── traffic_stats.h # 流量统计
-│   ├── display/           # 显示模块
-│   │   ├── formatter.h    # 格式化工具
-│   │   └── renderer.h     # 抽象渲染器接口
-│   ├── app/               # 应用层
-│   │   ├── packet_parser.h    # 统一包解析接口
-│   │   └── stats_collector.h  # 统计收集器
-│   └── dpdk_adapter.h     # DPDK接口适配器
-│
-└── src/
-    ├── core/              # 核心实现
-    ├── protocol/          # 协议实现
-    ├── analyzer/          # 分析器实现
-    ├── stats/             # 统计实现
-    ├── display/           # 显示实现
-    ├── app/               # 应用实现
-    └── dpdk_adapter.c     # DPDK适配器实现
+│   ├── core/                  # 公共类型、配置和哈希表
+│   ├── protocol/              # Ethernet、IPv4、TCP、UDP、ICMP、DNS、TLS
+│   ├── analyzer/              # Flow、IP、JA4 指纹和地理定位
+│   ├── stats/                 # 通用计数器和流量统计
+│   ├── display/               # 格式化和渲染接口
+│   ├── app/                   # 报文解析和统计收集接口
+│   └── dpdk_adapter.h         # DPDK 采集适配器接口
+├── src/
+│   ├── core/                  # 核心基础设施实现
+│   ├── protocol/              # 协议解析实现
+│   ├── analyzer/              # 流量分析实现
+│   ├── stats/                 # 统计实现
+│   ├── display/               # 展示实现
+│   ├── app/                   # 应用入口、解析编排和统计收集
+│   └── dpdk_adapter.c         # DPDK 适配器实现
+├── tests/                     # Unity 单元测试和 CTest 配置
+├── .github/workflows/         # GitHub Actions CI
+└── generate_traffic.py        # 测试流量生成工具
 ```
-
 ## 架构特点
 
 ### 模块独立性
