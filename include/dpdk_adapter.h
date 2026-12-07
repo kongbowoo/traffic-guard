@@ -48,9 +48,9 @@ static inline void *dpdk_pkt_data(struct rte_mbuf *mbuf)
     return rte_pktmbuf_mtod(mbuf, void *);
 }
 
-static inline uint16_t dpdk_pkt_len(struct rte_mbuf *mbuf)
+static inline uint32_t dpdk_pkt_len(struct rte_mbuf *mbuf)
 {
-    return (uint16_t)rte_pktmbuf_pkt_len(mbuf);
+    return rte_pktmbuf_pkt_len(mbuf);
 }
 
 static inline void dpdk_pkt_free(struct rte_mbuf *mbuf)
