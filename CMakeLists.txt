@@ -1,208 +1,139 @@
-cmake_minimum_required(VERSION 3.13)
-project(dpdk_traffic_analyzer C)
+cmake_minimum_required(VERSION 3.16)
+project(traffic_analyzer VERSION 0.2.0 LANGUAGES C)
 
-# Set C standard
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
 
-# Add compiler flags
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra -O2")
-set(CMAKE_C_FLAGS_DEBUG "-g -O0")
-set(CMAKE_C_FLAGS_RELEASE "-O3")
+include(CTest)
+find_package(PkgConfig QUIET)
 
-# Find DPDK
-# Try pkg-config first
-find_package(PkgConfig)
-if(PKG_CONFIG_FOUND)
-    pkg_check_modules(DPDK libdpdk)
-    if(DPDK_FOUND)
-        message(STATUS "Found DPDK via pkg-config")
-        set(DPDK_INCLUDE_DIRS ${DPDK_INCLUDE_DIRS})
-        set(DPDK_LIBRARIES ${DPDK_LIBRARIES})
-        set(DPDK_LIBRARY_DIRS ${DPDK_LIBRARY_DIRS})
+# Preserve automatic DPDK detection while allowing an explicit fallback build.
+option(USE_DPDK "Build with DPDK poll-mode drivers when available" ON)
+if(USE_DPDK)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(DPDK QUIET IMPORTED_TARGET libdpdk)
+    endif()
+    if(NOT DPDK_FOUND)
+        message(WARNING "DPDK was requested but libdpdk was not found; building libpcap mode.")
+        set(USE_DPDK OFF)
     endif()
 endif()
 
-# If not found via pkg-config, try RTE_SDK/RTE_TARGET environment variables
-if(NOT DPDK_FOUND)
-    if(DEFINED ENV{RTE_SDK} AND DEFINED ENV{RTE_TARGET})
-        set(DPDK_PATH $ENV{RTE_SDK}/$ENV{RTE_TARGET})
-    else()
-        # Fallback to local DPDK installation
-        set(DPDK_PATH ${CMAKE_SOURCE_DIR}/dpdk/dpdk-stable-22.11.1/build)
+if(NOT USE_DPDK)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(PCAP QUIET IMPORTED_TARGET libpcap)
     endif()
-
-    if(EXISTS ${DPDK_PATH})
-        set(DPDK_INCLUDE_DIRS ${DPDK_PATH}/include)
-        set(DPDK_LIBRARY_DIRS ${DPDK_PATH}/lib)
-        set(DPDK_LIBRARIES dpdk pthread dl m)
-        message(STATUS "Found DPDK at: ${DPDK_PATH}")
-        message(STATUS "Include dirs: ${DPDK_INCLUDE_DIRS}")
-    else()
-        message(STATUS "DPDK not found. Using non-DPDK mode (raw socket).")
-        option(USE_DPDK "Enable DPDK support" OFF)
+    if(NOT PCAP_FOUND)
+        find_path(PCAP_INCLUDE_DIR NAMES pcap/pcap.h pcap.h REQUIRED)
+        find_library(PCAP_LIBRARY NAMES pcap REQUIRED)
     endif()
 endif()
 
-# Option to enable/disable DPDK
-option(USE_DPDK "Enable DPDK support" ON)
-if(NOT DPDK_FOUND)
-    set(USE_DPDK OFF)
-endif()
-
-message(STATUS "USE_DPDK: ${USE_DPDK}")
-
-# Include directories
-include_directories(
-    ${CMAKE_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/include/core
-    ${CMAKE_SOURCE_DIR}/include/protocol
-    ${CMAKE_SOURCE_DIR}/include/analyzer
-    ${CMAKE_SOURCE_DIR}/include/stats
-    ${CMAKE_SOURCE_DIR}/include/display
-    ${CMAKE_SOURCE_DIR}/include/app
+set(PROJECT_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/protocol
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/analyzer
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/stats
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/display
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/app
 )
 
-if(USE_DPDK)
-    include_directories(${DPDK_INCLUDE_DIRS})
-    link_directories(${DPDK_LIBRARY_DIRS})
-endif()
+function(configure_project_target target)
+    target_include_directories(${target} PUBLIC ${PROJECT_INCLUDE_DIRS})
+    target_compile_options(${target} PRIVATE
+        $<$<C_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>
+    )
+endfunction()
 
-# Source files organized by module
-set(CORE_SOURCES
+# Layered libraries: every source file is compiled exactly once.
+add_library(core_lib STATIC
     src/core/hash_table.c
     src/core/types.c
 )
+configure_project_target(core_lib)
 
-set(PROTOCOL_SOURCES
+add_library(protocol_lib STATIC
     src/protocol/ethernet.c
     src/protocol/ip.c
     src/protocol/icmp.c
     src/protocol/dns.c
     src/protocol/tls.c
 )
+configure_project_target(protocol_lib)
+target_link_libraries(protocol_lib PUBLIC core_lib)
 
-set(ANALYZER_SOURCES
+add_library(analyzer_lib STATIC
     src/analyzer/flow_table.c
     src/analyzer/ip_table.c
     src/analyzer/fingerprint_table.c
     src/analyzer/geolocation.c
 )
+configure_project_target(analyzer_lib)
+target_link_libraries(analyzer_lib PUBLIC core_lib)
 
-set(STATS_SOURCES
+add_library(stats_lib STATIC
     src/stats/counters.c
     src/stats/traffic_stats.c
 )
+configure_project_target(stats_lib)
+target_link_libraries(stats_lib PUBLIC core_lib)
 
-set(DISPLAY_SOURCES
+add_library(display_lib STATIC
     src/display/formatter.c
     src/display/renderer.c
 )
+configure_project_target(display_lib)
+target_link_libraries(display_lib PUBLIC stats_lib analyzer_lib)
 
 set(APP_SOURCES
     src/app/packet_parser.c
     src/app/stats_collector.c
-    src/app/main.c
 )
-
-# DPDK adapter source (only if DPDK is enabled)
 if(USE_DPDK)
-    set(DPDK_SOURCES
-        src/dpdk_adapter.c
-    )
+    list(APPEND APP_SOURCES src/dpdk_adapter.c)
 endif()
 
-# Create library for each module (optional, for better organization)
-add_library(core_lib STATIC ${CORE_SOURCES})
-add_library(protocol_lib STATIC ${PROTOCOL_SOURCES})
-add_library(analyzer_lib STATIC ${ANALYZER_SOURCES})
-add_library(stats_lib STATIC ${STATS_SOURCES})
-add_library(display_lib STATIC ${DISPLAY_SOURCES})
-
-if(USE_DPDK)
-    add_library(app_lib STATIC ${APP_SOURCES} ${DPDK_SOURCES})
-else()
-    add_library(app_lib STATIC ${APP_SOURCES})
-endif()
-
-# Main executable
-if(USE_DPDK)
-    add_executable(traffic_analyzer
-        ${CORE_SOURCES}
-        ${PROTOCOL_SOURCES}
-        ${ANALYZER_SOURCES}
-        ${STATS_SOURCES}
-        ${DISPLAY_SOURCES}
-        ${APP_SOURCES}
-        ${DPDK_SOURCES}
-    )
-
-    target_link_libraries(traffic_analyzer
-        ${DPDK_LIBRARIES}
-        pthread
-        m
-    )
-else()
-    add_executable(traffic_analyzer
-        ${CORE_SOURCES}
-        ${PROTOCOL_SOURCES}
-        ${ANALYZER_SOURCES}
-        ${STATS_SOURCES}
-        ${DISPLAY_SOURCES}
-        ${APP_SOURCES}
-    )
-
-    target_link_libraries(traffic_analyzer
-        pcap
-        pthread
-        m
-    )
-endif()
-
-# Installation
-install(TARGETS traffic_analyzer
-    RUNTIME DESTINATION bin
+add_library(app_lib STATIC ${APP_SOURCES})
+configure_project_target(app_lib)
+target_link_libraries(app_lib PUBLIC
+    protocol_lib
+    analyzer_lib
+    stats_lib
+    display_lib
+    core_lib
+    m
 )
+if(USE_DPDK)
+    target_compile_definitions(app_lib PUBLIC USE_DPDK=1)
+    target_link_libraries(app_lib PUBLIC PkgConfig::DPDK)
+else()
+    if(PCAP_FOUND)
+        target_link_libraries(app_lib PUBLIC PkgConfig::PCAP)
+    else()
+        target_include_directories(app_lib PUBLIC ${PCAP_INCLUDE_DIR})
+        target_link_libraries(app_lib PUBLIC ${PCAP_LIBRARY})
+    endif()
+endif()
 
-# Unit tests (CTest): build with -DBUILD_TESTING=OFF to skip
-include(CTest)
+add_executable(traffic_analyzer src/app/main.c)
+configure_project_target(traffic_analyzer)
+target_link_libraries(traffic_analyzer PRIVATE app_lib)
+
+install(TARGETS traffic_analyzer RUNTIME DESTINATION bin)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-# Print configuration summary
-message(STATUS "")
-message(STATUS "===============================================")
-message(STATUS "  DPDK Traffic Analyzer Configuration")
-message(STATUS "===============================================")
-message(STATUS "  Build type:    ${CMAKE_BUILD_TYPE}")
-message(STATUS "  C Compiler:    ${CMAKE_C_COMPILER}")
-message(STATUS "  C Flags:       ${CMAKE_C_FLAGS}")
-message(STATUS "  Use DPDK:      ${USE_DPDK}")
-if(USE_DPDK)
-    message(STATUS "  DPDK Path:     ${DPDK_PATH}")
-    message(STATUS "  DPDK Libs:     ${DPDK_LIBRARIES}")
-endif()
-message(STATUS "  Install dir:   ${CMAKE_INSTALL_PREFIX}")
-message(STATUS "===============================================")
-message(STATUS "")
+message(STATUS "Traffic Analyzer ${PROJECT_VERSION}")
+message(STATUS "  DPDK enabled: ${USE_DPDK}")
+message(STATUS "  Build type:  ${CMAKE_BUILD_TYPE}")
+message(STATUS "  C compiler:  ${CMAKE_C_COMPILER}")
 
-# Custom targets
 add_custom_target(info
-    COMMAND ${CMAKE_COMMAND} -E echo "DPDK Traffic Analyzer Build Info:"
-    COMMAND ${CMAKE_COMMAND} -E echo "  CC:          ${CMAKE_C_COMPILER}"
-    COMMAND ${CMAKE_COMMAND} -E echo "  CFLAGS:      ${CMAKE_C_FLAGS}"
-    COMMAND ${CMAKE_COMMAND} -E echo "  Use DPDK:      ${USE_DPDK}"
-    COMMAND ${CMAKE_COMMAND} -E echo "  Install dir:   ${CMAKE_INSTALL_PREFIX}"
-    COMMAND ${CMAKE_COMMAND} -E echo ""
-)
-
-add_custom_target(run
-    COMMAND ${CMAKE_COMMAND} -E echo "Run with: sudo ./traffic_analyzer -i eth0"
-    DEPENDS traffic_analyzer
-)
-
-add_custom_target(setup-huge
-    COMMAND ${CMAKE_COMMAND} -E echo "Setting up DPDK hugepages..."
-    COMMAND ${CMAKE_COMMAND} -E echo "Run: echo 2048 | sudo tee /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages"
+    COMMAND ${CMAKE_COMMAND} -E echo "Traffic Analyzer ${PROJECT_VERSION}"
+    COMMAND ${CMAKE_COMMAND} -E echo "DPDK enabled: ${USE_DPDK}"
+    COMMAND ${CMAKE_COMMAND} -E echo "Build type: ${CMAKE_BUILD_TYPE}"
 )
