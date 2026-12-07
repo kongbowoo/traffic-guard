@@ -6,7 +6,7 @@
 
 ### 核心功能
 - **高性能数据包处理**：使用DPDK PMD驱动，支持零拷贝和批量处理
-- **多核并行处理**：支持多队列、多核心并行采集和分析
+- **可扩展采集架构**：DPDK 与 libpcap 适配层隔离；当前 DPDK 数据面使用单 RX 队列/单写者统计模型，多队列并行作为后续阶段实现
 - **五元组流分析**：源IP、目的IP、源端口、目的端口、协议
 - **实时统计**：每秒刷新流量统计，支持带宽计算
 - **Top排名展示**：Top 5 流、源IP、目的IP、JA4指纹
@@ -280,7 +280,7 @@ Options:
 
 ## 测试
 
-单元测试基于 [Unity](https://github.com/ThrowTheSwitch/Unity) 测试框架（已内置于 `tests/unity/`），并通过 CTest 驱动，覆盖 core、protocol、analyzer、stats、display 五个模块。
+单元测试基于 [Unity](https://github.com/ThrowTheSwitch/Unity)（已内置于 `tests/unity/`），由 CTest 驱动，覆盖 core、protocol、analyzer、stats、display，以及新增的报文解析边界测试。
 
 ```bash
 # 构建并运行全部单元测试
@@ -308,6 +308,10 @@ tests/
 ├── test_display.c    # IP/带宽/字节数等格式化（display 模块）
 └── CMakeLists.txt    # 测试目标定义
 ```
+
+## 架构设计
+
+模块边界、运行时数据流、线程所有权约定、DPDK 多队列演进方案和解析器安全约束见 [docs/architecture.md](docs/architecture.md)。
 
 ## 扩展开发
 
@@ -388,10 +392,10 @@ sudo dpdk-devbind.py --status
 - 避免数据包复制
 - 引用计数支持共享
 
-### 多核并行
-- 独立核心处理数据包
-- 核心0负责显示和控制
-- 避免锁竞争
+### 并发模型
+- 当前 DPDK 版本由一个 worker 独占 RX queue 0 和统计表
+- 多队列参数暂时拒绝，避免配置成功但队列无人消费
+- 后续采用 worker-local 状态 + 聚合线程，避免数据面共享锁竞争
 
 ### 内存优化
 - 使用大页减少TLB未命中
