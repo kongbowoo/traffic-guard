@@ -257,7 +257,7 @@ int main(int argc, char *argv[])
 
     /* The current collector is single-writer; do not advertise unused RX queues. */
     if (nb_queues != 1) {
-        fprintf(stderr, "This release supports one RX queue. Multi-queue workers require worker-local collectors and an aggregator.\\n");
+        fprintf(stderr, "This release supports one RX queue. Multi-queue workers require worker-local collectors and an aggregator.\n");
         return EXIT_FAILURE;
     }
 
