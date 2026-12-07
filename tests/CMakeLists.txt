@@ -64,3 +64,6 @@ add_unit_test(test_packet_parser
     ${CMAKE_SOURCE_DIR}/src/protocol/dns.c
     ${CMAKE_SOURCE_DIR}/src/protocol/tls.c
 )
+if(USE_DPDK)
+    target_link_libraries(test_packet_parser PRIVATE PkgConfig::DPDK)
+endif()
