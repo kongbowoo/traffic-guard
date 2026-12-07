@@ -24,6 +24,7 @@ if(USE_DPDK)
     # Protocol headers use the same DPDK-backed types across all libraries.
     add_compile_definitions(USE_DPDK=1)
     include_directories(${DPDK_INCLUDE_DIRS})
+    add_compile_options(${DPDK_CFLAGS_OTHER})
 endif()
 
 if(NOT USE_DPDK)
