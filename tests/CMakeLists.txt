@@ -57,3 +57,10 @@ add_unit_test(test_stats
 add_unit_test(test_display
     ${CMAKE_SOURCE_DIR}/src/display/formatter.c
 )
+
+# Packet parser boundary and malformed-frame regression tests.
+add_unit_test(test_packet_parser
+    ${CMAKE_SOURCE_DIR}/src/app/packet_parser.c
+    ${CMAKE_SOURCE_DIR}/src/protocol/dns.c
+    ${CMAKE_SOURCE_DIR}/src/protocol/tls.c
+)
