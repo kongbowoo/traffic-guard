@@ -6,7 +6,14 @@
 /* Initialize stats collector */
 struct stats_collector *stats_collector_init(const struct stats_config *config)
 {
-    struct stats_collector *collector = calloc(1, sizeof(struct stats_collector));
+    struct stats_collector *collector;
+
+    if (!config || config->flow_table_size == 0 ||
+        config->ip_table_size == 0 || config->fingerprint_table_size == 0) {
+        return NULL;
+    }
+
+    collector = calloc(1, sizeof(struct stats_collector));
     if (!collector) {
         return NULL;
     }
