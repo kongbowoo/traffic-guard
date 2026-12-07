@@ -33,7 +33,7 @@
 #include "../analyzer/geolocation.h"
 
 /* Global state */
-static volatile int g_running = 1;
+static volatile sig_atomic_t g_running = 1;
 static struct stats_collector *g_collector = NULL;
 static struct renderer *g_renderer = NULL;
 
@@ -253,6 +253,12 @@ int main(int argc, char *argv[])
                 return 0;
             }
         }
+    }
+
+    /* The current collector is single-writer; do not advertise unused RX queues. */
+    if (nb_queues != 1) {
+        fprintf(stderr, "This release supports one RX queue. Multi-queue workers require worker-local collectors and an aggregator.\\n");
+        return EXIT_FAILURE;
     }
 
     /* Initialize EAL */
