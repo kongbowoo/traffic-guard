@@ -32,7 +32,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     if (config->nb_rx_queues == 0 || config->nb_tx_queues == 0 ||
         config->rx_ring_size == 0 || config->tx_ring_size == 0 ||
         config->num_mbufs == 0 || !config->port_name) {
-        fprintf(stderr, "Invalid DPDK port configuration\\n");
+        fprintf(stderr, "Invalid DPDK port configuration\n");
         return -1;
     }
 
