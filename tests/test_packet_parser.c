@@ -1,5 +1,6 @@
 #include "unity.h"
 #include "app/packet_parser.h"
+#include "core/config.h"
 #include <string.h>
 
 static uint8_t packet[14 + 20 + 20];
