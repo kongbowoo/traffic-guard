@@ -23,6 +23,12 @@ struct stats_snapshot {
     time_t timestamp;
 };
 
+/*
+ * Statistics collector is single-writer and not internally synchronized.
+ * The current application has one packet-processing owner. Multi-worker
+ * deployments must use worker-local collectors and an explicit aggregator;
+ * snapshots contain borrowed table-entry pointers and are not immutable.
+ */
 /* Statistics collector */
 struct stats_collector {
     struct traffic_stats stats;
