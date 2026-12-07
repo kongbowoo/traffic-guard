@@ -45,9 +45,8 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     uint16_t port_id = 0;
     RTE_ETH_FOREACH_DEV(port_id) {
         char name[RTE_ETH_NAME_MAX_LEN];
-        rte_eth_dev_get_name_by_port(port_id, name);
-
-        if (strcmp(name, config->port_name) == 0) {
+        if (rte_eth_dev_get_name_by_port(port_id, name) == 0 &&
+            strcmp(name, config->port_name) == 0) {
             ctx->port_id = port_id;
             ctx->port_valid = true;
             break;
