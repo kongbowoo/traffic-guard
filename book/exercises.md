@@ -167,3 +167,44 @@
 3. **为什么源 IP 不适合做 Prometheus label？** 高基数会让时间序列数量随攻击者输入增长，消耗监控系统内存和 CPU。
 4. **mbuf available 持续下降意味着什么？** 可能存在 mbuf 泄漏、TX 未发送对象未释放或对象被长时间持有。
 5. **如何定位 RX 与策略丢弃？** 对齐时间窗口，比较 NIC RX、app RX、parsed、policy drop、TX accepted，并结合每队列 missed/error 计数。
+
+
+## 第 26 章：配置中心与控制面
+
+1. **为什么控制面不能原地修改 ACL 数组？** worker 可能同时读取，导致数据竞争或看到部分更新；应发布完整不可变快照。
+2. **启动配置与运行策略为何分层？** EAL/端口/队列变更通常涉及设备重配；VIP/ACL/阈值等策略可采用独立热更新流程。
+3. **prepare/commit/abort 如何工作？** 候选快照先校验并 prepare，所有必需 worker ACK 后 commit；失败则 abort 并保留旧版本。
+4. **worker 不 ACK 怎么办？** 超时后不提交，保持旧版本，告警并定位 worker；不可让部分 worker 静默切换。
+5. **如何证明旧快照可释放？** 所有 reader 已切换并经过 grace period，或明确完成引用/epoch/QSBR 生命周期确认。
+
+## 第 27 章：规则生命周期与安全回收
+
+1. **原子指针交换后为什么不能立即 free？** 读者可能已经取得旧指针但尚未完成访问。
+2. **QSBR quiescent state 由谁报告？** 注册的 reader/worker 在符合 API 语义的安全点报告。
+3. **worker 不报告会怎样？** grace period 无法完成，旧规则对象持续滞留；应监控 reader 状态并定义超时处置。
+4. **跨 Hash/LPM/ACL 如何排序？** 使用显式 priority、明确的 specificity/冲突策略、稳定 rule_id tie-break 和显式 default action。
+5. **如何审计版本？** 记录 rule_id、policy_version、内容摘要、操作者、审批、发布时间、ACK 与回滚结果。
+
+## 第 28 章：流表生命周期
+
+1. **expired 为什么不等于可 free？** 异步模块或其他 worker 可能仍持有对象引用。
+2. **timing wheel 与 heap 的取舍？** wheel 适合高规模、粒度化的高效过期；heap 提供更精确排序但更新成本更高。
+3. **如何防随机五元组耗尽状态？** 硬容量、创建速率限制、无状态预检、分层配额和有界 admission/eviction。
+4. **为什么单 worker owner？** 避免多核同时修改同一 flow，减少锁和 cache-line 争用。
+5. **表满策略如何设计？** 对新状态实施 admission control，按明确优先级淘汰过期/低价值状态，并测量合法流误伤。
+
+## 第 29 章：攻击检测引擎
+
+1. **信号为何不等于攻击结论？** 单一指标可能受 NAT、业务高峰、Anycast、采样和硬件瓶颈影响。
+2. **五种 SYN Flood 特征及局限？** SYN 比例、new-flow rate、来源多样性、VIP 集中度、资源压力；每项都可能被合法流量或部署拓扑影响。
+3. **复杂统计为何不进快路径？** 计算成本和延迟不可预测，会阻塞轮询并放大攻击效果。
+4. **hysteresis 有什么作用？** 进入和退出使用不同门限，减少阈值附近频繁启停。
+5. **证据如何关联策略？** event 记录窗口、聚合维度、feature snapshot、rule/model version、decision、reason 和 counter delta。
+
+## 第 30 章：完整 DPDK 防护系统
+
+1. **控制面与数据面如何隔离？** 控制面做校验、规则构建、审计；数据面只读快照并执行有界操作。
+2. **列举五个生命周期不变量。** mbuf 单一所有权、flow 单一 owner、状态有硬上限、旧规则安全回收、配置完整版本切换。
+3. **flow table/mempool/TX 背压如何降级？** 有界 admission、减少新状态、限制重试并处理 unsent mbuf，且全部计数告警。
+4. **如何构建证据链？** event_id 关联时间窗口、feature snapshot、policy_version、rule_id、action 和计数器。
+5. **生产发布门禁有哪些？** fuzz/sanitizer、并发与回滚、误伤测试、目标 PMD 硬件测试、soak、性能报告和运维回滚手册。
