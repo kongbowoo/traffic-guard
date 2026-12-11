@@ -18,7 +18,7 @@
 
 ## DPDK Learning Book
 
-The repository includes a 21-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, and reproducible data-plane benchmarking. The book distinguishes current project capabilities from proposed extensions.
+The repository includes a 22-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, reproducible data-plane benchmarking, and a tested token-bucket rate-limiting primitive. The book distinguishes current project capabilities from proposed extensions.
 
 - [DPDK Learning Book (English)](book/README.en.md)
 - [DPDK 学习教材（简体中文）](book/README.md)
