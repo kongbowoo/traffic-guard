@@ -194,3 +194,27 @@ sudo ./build-book/numa-allocation -l 0 -n 4
 每次记录 offered、RX、processed、TX Mpps，loss、P50/P99 latency、每 lcore CPU、RX missed、TX errors 和 mbuf pool 低水位。
 
 验收：结果能由原始计数器和公式复算；不同实验只改变一个主变量；报告明确说明硬件、驱动、DPDK 版本和流量发生器。不得将不同包长或不同硬件的峰值直接比较。
+
+
+## Lab 14：Token Bucket 限速原语（无网卡）
+
+~~~bash
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude \\
+  book/examples/09-token-bucket.c src/core/token_bucket.c \\
+  -o build-book/token-bucket
+./build-book/token-bucket
+~~~
+
+预期输出语义：
+- 同一时刻模拟 10 个 SYN，允许 5 个、限速 5 个；
+- 经过 1 秒后，桶中补充 2 个 token。
+
+再执行完整项目测试：
+
+~~~bash
+cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+~~~
+
+验收：`test_token_bucket` 覆盖初始突发、按速率补充、分数 token 累积、时钟回退、容量上限和非法参数。该实验只验证限速原语，不解析真实 TCP SYN，也不代表已接入 DPDK 收包路径。
