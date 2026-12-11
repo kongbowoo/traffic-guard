@@ -25,6 +25,12 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [5. Burst I/O](05-packet-loop.md) | Receive loop, TX ownership, parsing and freeing |
 | [6. lcores, RSS, NUMA](06-lcore-rss-numa.md) | Queue/core mapping and scalable design |
 | [7. Code walkthrough](07-traffic-analyzer-walkthrough.md) | Mapping concepts to this repository |
+| [8. First EAL program](08-eal-first-program.md) | Build and run a minimal DPDK application |
+| [9. mbuf practice](09-mbuf-practice.md) | Create a mempool and manage mbufs |
+| [10. First RX application](10-first-rx-app.md) | Configure an Ethdev port and poll an RX queue |
+| [11. Safe packet parsing](11-packet-parse.md) | Validate Ethernet, IPv4, and UDP boundaries |
+| [12. Multi-core design](12-multi-core-design.md) | Evolve from one worker to multiple queues |
+| [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
 
