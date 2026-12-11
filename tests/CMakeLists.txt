@@ -67,3 +67,8 @@ add_unit_test(test_packet_parser
 if(USE_DPDK)
     target_link_libraries(test_packet_parser PRIVATE PkgConfig::DPDK)
 endif()
+
+# Core: worker-local token bucket rate limiter
+add_unit_test(test_token_bucket
+    ${CMAKE_SOURCE_DIR}/src/core/token_bucket.c
+)
