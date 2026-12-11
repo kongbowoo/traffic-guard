@@ -15,7 +15,7 @@ main(void)
     unsigned int dropped = 0;
 
     if (token_bucket_init(&syn_bucket, burst, rate, 0) != 0) {
-        fprintf(stderr, "invalid token bucket configuration\\n");
+        fprintf(stderr, "invalid token bucket configuration\n");
         return 1;
     }
 
@@ -27,11 +27,11 @@ main(void)
             dropped++;
     }
 
-    printf("same-tick SYNs: allowed=%u rate_limited=%u remaining=%" PRIu64 "\\n",
+    printf("same-tick SYNs: allowed=%u rate_limited=%u remaining=%" PRIu64 "\n",
            allowed, dropped, token_bucket_available(&syn_bucket, 0));
 
     /* After one second, the bucket has refilled by rate tokens. */
-    printf("after 1s: available=%" PRIu64 "\\n",
+    printf("after 1s: available=%" PRIu64 "\n",
            token_bucket_available(&syn_bucket, NS_PER_SEC));
     return 0;
 }
