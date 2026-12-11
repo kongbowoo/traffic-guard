@@ -78,9 +78,14 @@
 | [41 安全事件与可取证设计](41-security-evidence-audit.md) | 证据链、时间同步、hash chain 与审计 |
 | [42 串联、旁路与故障切换](42-inline-bypass-failover.md) | BGP 引流、回程对称与 fail-open/closed |
 | [43 RSS、Flow Director 与硬件卸载](43-rss-flow-director-offloads.md) | rte_flow、硬件能力探测与软件回退 |
+| [44 SR-IOV、Virtio 与虚拟化数据面](44-sriov-virtio-virtualization.md) | PF/VF、IOMMU、virtqueue、vhost |
+| [45 Kubernetes 与云原生联动](45-kubernetes-cloud-native-integration.md) | Pod UID、EndpointSlice、Watch 与策略同步 |
+| [46 Fuzz、PCAP 与对抗测试](46-fuzz-pcap-adversarial-testing.md) | Harness、Sanitizer、语料与回归 |
+| [47 SIMD、Prefetch 与性能调优](47-simd-prefetch-performance-tuning.md) | 向量化、Cache locality、P99 |
+| [48 综合项目：可取证 DDoS 防护原型](48-capstone-forensic-ddos-prototype.md) | 检测插件、策略控制、证据链与验收 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～43 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～48 章自测题参考答案 |
 
 ## 项目代码映射
 
