@@ -66,10 +66,10 @@
 | 32 | VLAN、隧道与封装解析 | VLAN/QinQ、VXLAN/GRE 解析边界 | 已编写 |
 | 33 | IPv4/IPv6 分片与规避技术 | 分片语义、重组预算、规避测试 | 已编写 |
 | 34 | SYN Flood 检测与缓解实战 | SYN 特征、分层限速、误伤评估 | 已编写 |
-| 35 | UDP Flood 与反射放大防护 | 无状态过滤、服务预算、放大风险 | 规划中 |
-| 36 | DNS 随机子域名与水刑攻击 | Query Name 特征、NXDOMAIN 统计、请求侧检测 | 规划中 |
-| 37 | DNS 协议安全与资源保护 | EDNS、TCP fallback、缓存与限额 | 规划中 |
-| 38 | HTTP/2 资源耗尽检测 | Rapid Reset、CONTINUATION、连接/流资源模型 | 规划中 |
+| 35 | UDP Flood 与反射放大防护 | 无状态过滤、服务预算、放大风险 | 已编写 |
+| 36 | DNS 随机子域名与水刑攻击 | Query Name 特征、NXDOMAIN 统计、请求侧检测 | 已编写 |
+| 37 | DNS 协议安全与资源保护 | EDNS、TCP fallback、缓存与限额 | 已编写 |
+| 38 | HTTP/2 资源耗尽检测 | Rapid Reset、CONTINUATION、连接/流资源模型 | 已编写 |
 | 39 | TLS 指纹与后量子握手识别 | ClientHello、JA4、PQC 可观测边界 | 规划中 |
 | 40 | DDoS 动态策略优化 | 流量/丢包/资源反馈闭环与稳定控制 | 规划中 |
 | 41 | 安全事件与可取证设计 | 时间窗口、规则版本、证据完整性 | 规划中 |
