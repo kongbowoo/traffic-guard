@@ -1,0 +1,88 @@
+# DPDK 实验手册
+
+实验按风险从低到高排列。先完成不需要网卡绑定的实验，再考虑专用测试网卡。每次实验记录环境和原始结果。
+
+## 环境记录表
+
+| 项目 | 记录 |
+|---|---|
+| OS / Kernel | |
+| DPDK version | |
+| GCC / Clang | |
+| CPU / NUMA topology | |
+| NIC model / PCI BDF | |
+| PMD / driver | |
+| Hugepage size/count | |
+| RX/TX descriptor count | |
+| Mbuf pool size/cache | |
+| Burst size | |
+
+## Lab 1：环境盘点（无设备变更）
+
+~~~bash
+uname -a
+lscpu
+lscpu -e
+numactl --hardware 2>/dev/null || true
+lspci -nn
+ip -br link
+pkg-config --modversion libdpdk
+pkg-config --cflags --libs libdpdk
+grep -E 'HugePages|Hugepagesize' /proc/meminfo
+~~~
+
+验收：记录系统、DPDK、CPU/NUMA、NIC、驱动和 Hugepage 状态。命令失败时记录原因，不要猜测设备支持情况。
+
+## Lab 2：构建 libpcap 路径
+
+~~~bash
+cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+~~~
+
+验收：构建成功且 CTest 通过。此实验验证 libpcap 路径，不是 DPDK PMD。
+
+## Lab 3：DPDK 开发依赖检查（不绑定设备）
+
+~~~bash
+pkg-config --modversion libdpdk
+pkg-config --cflags libdpdk
+pkg-config --libs libdpdk
+~~~
+
+验收：记录版本与编译/链接参数。若开发包未安装，先完成安装。
+
+## Lab 4：DPDK 模式构建（不启动设备）
+
+在已安装 DPDK 开发包的专用 Linux 环境中：
+
+~~~bash
+cmake -S . -B build-dpdk -DUSE_DPDK=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-dpdk --parallel
+~~~
+
+验收：CMake 输出确认 DPDK enabled，编译成功。该实验不代表 PMD 初始化或真实网卡收发已验证。
+
+## Lab 5：专用实验网卡收发（高风险）
+
+只有在具备带外管理/控制台、专用非管理网卡、可恢复系统和明确驱动支持时才进行。先阅读官方 Linux Getting Started Guide 和目标 PMD 文档。
+
+**禁止在远程 ECS 唯一管理网卡上执行 dpdk-devbind.py -b vfio-pci。** 绑定可能立即中断 SSH。不要把设备绑定命令作为通用步骤复制执行；必须根据具体实例和网卡支持情况制定回滚方案。
+
+验收指标：RX/TX packet count、imissed、ierrors、应用处理包数、CPU、mbuf pool 可用量和丢包率。保存流量生成方式、参数和测试持续时间。
+
+## 实验报告模板
+
+1. 实验目的与假设；
+2. 主机、DPDK、NIC、PMD 环境；
+3. 完整命令和配置；
+4. 原始指标与时间窗口；
+5. 是否达到验收标准；
+6. 失败现象、原因分析和下一步改进。
+
+## 参考资料
+
+- [DPDK Linux Getting Started Guide](https://doc.dpdk.org/guides/linux_gsg/)
+- [DPDK Poll Mode Driver Guide](https://doc.dpdk.org/guides/prog_guide/poll_mode_drv.html)
+- [DPDK Ethdev API](https://doc.dpdk.org/api/)
