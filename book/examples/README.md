@@ -11,7 +11,7 @@
 | [05-hash-basic.c](05-hash-basic.c) | Hash key/value 插入、查找和删除 | 否 |
 | [06-timer-basic.c](06-timer-basic.c) | 单次 timer 与 timer_manage | 否 |
 | [07-cacheline-counters.c](07-cacheline-counters.c) | worker-local 对齐计数器布局 | 否 |
-| [08-numa-allocation.c](08-numa-allocation.c) | 在当前 lcore socket 分配内存 | 否 |
+| [08-numa-allocation.c](08-numa-allocation.c) | 在当前 lcore socket 分配内存 | 否 |\n| [09-token-bucket.c](09-token-bucket.c) | 确定性 Token Bucket SYN 限速示例 | 否 |
 
 ## 编译
 
