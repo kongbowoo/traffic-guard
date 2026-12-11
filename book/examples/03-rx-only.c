@@ -1,3 +1,4 @@
+#include <inttypes.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@ main(int argc, char **argv)
     uint16_t nb_tx_queues;
     uint16_t nb_desc = RX_DESC;
     int ret = EXIT_FAILURE;
+    int port_started = 0;
     uint64_t packets = 0;
     uint64_t bytes = 0;
 
@@ -98,6 +100,7 @@ main(int argc, char **argv)
 
     printf("Receiving on DPDK port %u, RX queue 0. Press Ctrl+C to stop.\\n",
            port_id);
+    port_started = 1;
     ret = EXIT_SUCCESS;
 
     while (!force_quit) {
@@ -120,7 +123,8 @@ main(int argc, char **argv)
     printf("Final RX packets=%" PRIu64 " bytes=%" PRIu64 "\\n", packets, bytes);
 
 cleanup_port:
-    rte_eth_dev_stop(port_id);
+    if (port_started)
+        rte_eth_dev_stop(port_id);
     rte_eth_dev_close(port_id);
 cleanup_pool:
     if (pool != NULL)
