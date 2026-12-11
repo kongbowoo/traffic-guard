@@ -60,6 +60,11 @@ The complete curriculum is organized into four parts: Fundamentals (01–08), In
 | [36. DNS random-subdomain defense](36-dns-random-subdomain-defense.en.md) | QNAME features, n-gram, request-side detection |
 | [37. DNS protocol resource protection](37-dns-protocol-resource-protection.en.md) | EDNS, TCP fallback, compression pointers, cache |
 | [38. HTTP/2 resource exhaustion](38-http2-resource-exhaustion.en.md) | Rapid Reset, CONTINUATION, visibility limits |
+| [39. TLS fingerprinting and PQC handshake identification](39-tls-pqc-fingerprinting.en.md) | JA4, supported groups, advertised vs negotiated evidence |
+| [40. Dynamic DDoS policy control](40-dynamic-ddos-policy-control.en.md) | Resource feedback, hysteresis, safe rollback |
+| [41. Security evidence and audit](41-security-evidence-audit.en.md) | Evidence chains, time, hash chain, audit |
+| [42. Inline, bypass and failover](42-inline-bypass-failover.en.md) | BGP diversion, return-path symmetry, fail-open/closed |
+| [43. RSS, Flow Director and hardware offloads](43-rss-flow-director-offloads.en.md) | rte_flow, capability probing, software fallback |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
