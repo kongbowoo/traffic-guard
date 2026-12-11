@@ -35,9 +35,12 @@
 | [10 第一个收包程序](10-first-rx-app.md) | 配置 Ethdev 并轮询 RX queue |
 | [11 安全解析报文](11-packet-parse.md) | Ethernet、IPv4、UDP 边界校验 |
 | [12 多核数据面设计](12-multi-core-design.md) | 从单 worker 演进到多队列架构 |
+| [13 rte_ring](13-rte-ring.md) | Ring 队列、并发模式与对象所有权 |
+| [14 rte_hash](14-rte-hash.md) | Hash 索引与流状态管理 |
+| [15 rte_timer](15-rte-timer.md) | 定时器与周期性维护任务 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～12 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～15 章自测题参考答案 |
 
 ## 项目代码映射
 
