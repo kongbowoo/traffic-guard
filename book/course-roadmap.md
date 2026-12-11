@@ -70,11 +70,11 @@
 | 36 | DNS 随机子域名与水刑攻击 | Query Name 特征、NXDOMAIN 统计、请求侧检测 | 已编写 |
 | 37 | DNS 协议安全与资源保护 | EDNS、TCP fallback、缓存与限额 | 已编写 |
 | 38 | HTTP/2 资源耗尽检测 | Rapid Reset、CONTINUATION、连接/流资源模型 | 已编写 |
-| 39 | TLS 指纹与后量子握手识别 | ClientHello、JA4、PQC 可观测边界 | 规划中 |
-| 40 | DDoS 动态策略优化 | 流量/丢包/资源反馈闭环与稳定控制 | 规划中 |
-| 41 | 安全事件与可取证设计 | 时间窗口、规则版本、证据完整性 | 规划中 |
-| 42 | 串联转发、旁路与故障切换 | inline、静态引流、回程与 fail-open | 规划中 |
-| 43 | RSS、Flow Director 与硬件卸载 | PMD 能力探测、软件回退、性能验证 | 规划中 |
+| 39 | TLS 指纹与后量子握手识别 | ClientHello、JA4、PQC 可观测边界 | 已编写 |
+| 40 | DDoS 动态策略优化 | 流量/丢包/资源反馈闭环与稳定控制 | 已编写 |
+| 41 | 安全事件与可取证设计 | 时间窗口、规则版本、证据完整性 | 已编写 |
+| 42 | 串联转发、旁路与故障切换 | inline、静态引流、回程与 fail-open | 已编写 |
+| 43 | RSS、Flow Director 与硬件卸载 | PMD 能力探测、软件回退、性能验证 | 已编写 |
 | 44 | SR-IOV、Virtio 与虚拟化数据面 | VF、virtqueue、隔离与云环境约束 | 规划中 |
 | 45 | Kubernetes 与云原生联动 | Pod churn、Service/Endpoint、策略同步 | 规划中 |
 | 46 | Fuzz、PCAP 回放与对抗测试 | parser fuzz、回归语料、可复现实验 | 规划中 |
