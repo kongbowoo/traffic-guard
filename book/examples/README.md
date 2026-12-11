@@ -1,0 +1,42 @@
+# DPDK 入门示例代码
+
+本目录提供独立教学示例，按学习顺序排列：
+
+| 文件 | 内容 | 是否需要网卡 |
+|---|---|---|
+| [01-eal-hello.c](01-eal-hello.c) | 初始化与清理 EAL | 否 |
+| [02-mbuf-pool.c](02-mbuf-pool.c) | 创建 pool、分配/释放 mbuf | 否 |
+| [03-rx-only.c](03-rx-only.c) | 配置 port 并轮询 RX queue | 是 |
+
+## 编译
+
+在仓库根目录执行：
+
+~~~bash
+mkdir -p build-book
+cc -O2 -Wall -Wextra book/examples/01-eal-hello.c \
+  $(pkg-config --cflags --libs libdpdk) -o build-book/eal-hello
+cc -O2 -Wall -Wextra book/examples/02-mbuf-pool.c \
+  $(pkg-config --cflags --libs libdpdk) -o build-book/mbuf-pool
+cc -O2 -Wall -Wextra book/examples/03-rx-only.c \
+  $(pkg-config --cflags --libs libdpdk) -o build-book/rx-only
+~~~
+
+编译参数来自当前系统安装的 DPDK pkg-config 元数据。若目标发行版推荐 Meson/Ninja 或其他构建方式，应遵循该版本官方指南。
+
+## 运行
+
+前两个示例不需要绑定网卡：
+
+~~~bash
+sudo ./build-book/eal-hello -l 0 -n 4
+sudo ./build-book/mbuf-pool -l 0 -n 4
+~~~
+
+第三个示例默认使用 DPDK port 0 和 RX queue 0：
+
+~~~bash
+sudo ./build-book/rx-only -l 2 -n 4
+~~~
+
+运行前必须确认 port 0 是专用测试网卡，并已按目标 PMD 要求准备好设备、权限、IOMMU 和 Hugepages。**不得绑定远程 ECS 唯一管理网卡**。本示例尚未在本次文档提交中进行目标硬件编译或收包验收；请将编译结果和硬件测试结果分别记录。
