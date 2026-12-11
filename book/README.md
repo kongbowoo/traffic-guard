@@ -48,9 +48,14 @@
 | [23 多级限速](23-hierarchical-rate-limiting.md) | 全局、服务、源地址预算与 SYN Flood 防护 |
 | [24 IPv6 数据面](24-ipv6-dataplane.md) | 扩展头、分片、解析预算与安全边界 |
 | [25 数据面可观测性](25-dataplane-observability.md) | 队列、丢包、资源水位与诊断 |
+| [26 配置中心与控制面](26-configuration-control-plane.md) | 配置校验、版本化发布与回滚 |
+| [27 规则生命周期与 RCU](27-rule-lifecycle-rcu.md) | 不可变规则、QSBR 与安全回收 |
+| [28 流表生命周期](28-flow-state-lifecycle.md) | Flow Aging、状态耗尽与有界回收 |
+| [29 攻击检测引擎](29-attack-detection-engine.md) | 多信号关联、动态阈值与证据 |
+| [30 完整防护系统](30-end-to-end-defense-system.md) | 控制面、数据面、测试与发布门禁 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～25 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～30 章自测题参考答案 |
 
 ## 项目代码映射
 
