@@ -72,3 +72,9 @@ endif()
 add_unit_test(test_token_bucket
     ${CMAKE_SOURCE_DIR}/src/core/token_bucket.c
 )
+
+# Core: bounded per-source SYN rate limiter
+add_unit_test(test_syn_rate_limiter
+    ${CMAKE_SOURCE_DIR}/src/core/syn_rate_limiter.c
+    ${CMAKE_SOURCE_DIR}/src/core/token_bucket.c
+)
