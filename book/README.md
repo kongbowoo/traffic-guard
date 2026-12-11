@@ -19,7 +19,7 @@
 
 熟悉 Linux 命令行、Ethernet/IP/TCP/UDP 基础，能阅读 C 语言指针、结构体和内存管理代码，会使用 Git、CMake 和 GCC。不要求已有 DPDK 经验。
 
-## 教材目录
+## 完整课程路线\n\n本课程规划为 48 章，分为基础篇、进阶篇、高级篇和网络安全实战篇。详见[课程路线图](course-roadmap.md)。\n\n### 第一篇：基础篇（01–08）\n\n### 第二篇：进阶篇（09–18）\n\n### 第三篇：高级篇（19–30）\n\n### 第四篇：网络安全实战篇（31–48）\n\n## 教材目录
 
 | 章节 | 内容 |
 |---|---|
@@ -52,10 +52,10 @@
 | [27 规则生命周期与 RCU](27-rule-lifecycle-rcu.md) | 不可变规则、QSBR 与安全回收 |
 | [28 流表生命周期](28-flow-state-lifecycle.md) | Flow Aging、状态耗尽与有界回收 |
 | [29 攻击检测引擎](29-attack-detection-engine.md) | 多信号关联、动态阈值与证据 |
-| [30 完整防护系统](30-end-to-end-defense-system.md) | 控制面、数据面、测试与发布门禁 |
+| [30 完整防护系统](30-end-to-end-defense-system.md) | 控制面、数据面、测试与发布门禁 |\n| [31 网络安全实验环境](31-security-lab-environment.md) | 实验拓扑、隔离、设备盘点与安全边界 |\n| [32 VLAN 与隧道解析](32-vlan-tunnel-parsing.md) | VLAN/QinQ、VXLAN/GRE 与封装深度限制 |\n| [33 IP 分片与规避](33-fragmentation-evasion.md) | IPv4/IPv6 分片、重组预算与规避测试 |\n| [34 SYN Flood 防护实战](34-syn-flood-defense-lab.md) | 初始 SYN 识别、多级限速与证据验证 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～30 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～34 章自测题参考答案 |
 
 ## 项目代码映射
 
