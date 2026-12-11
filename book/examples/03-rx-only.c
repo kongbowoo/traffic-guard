@@ -36,6 +36,7 @@ main(int argc, char **argv)
     uint16_t nb_rx_queues;
     uint16_t nb_tx_queues;
     uint16_t nb_desc = RX_DESC;
+    uint16_t nb_tx_desc = 0;
     int ret = EXIT_FAILURE;
     int port_started = 0;
     uint64_t packets = 0;
@@ -77,7 +78,7 @@ main(int argc, char **argv)
         goto cleanup_pool;
     }
 
-    ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_desc, NULL);
+    ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_desc, &nb_tx_desc);
     if (ret < 0) {
         fprintf(stderr, "Descriptor adjustment failed: %d\\n", ret);
         goto cleanup_port;
