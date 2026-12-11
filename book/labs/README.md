@@ -252,3 +252,59 @@ ctest --test-dir build --output-on-failure
 - 不将高基数 IP/五元组作为 metrics label；
 - PMD 不支持的字段显示 unavailable；
 - 监控开销纳入性能测试。
+
+
+## Lab 18：配置快照事务与回滚（无网卡）
+
+实现或用测试桩模拟 candidate → validate → prepare → commit/abort 流程。
+
+验收：
+- schema 和语义校验分别覆盖；
+- worker ACK/NACK、超时和连续版本提交可测试；
+- 失败更新不会改变 active version；
+- 旧快照仅在所有 reader 安全退出后回收；
+- 配置变更记录操作者、版本、摘要和结果。
+
+## Lab 19：规则更新与 QSBR 生命周期（设计/测试桩）
+
+使用多个 reader 模拟持续查找，writer 周期发布新规则 generation；延迟一个 reader 的 quiescent-state 报告，观察旧 generation 是否被错误释放。
+
+验收：
+- 原子发布与内存回收明确分离；
+- grace period 未结束时旧规则仍有效；
+- reader 离线/退出有明确处理；
+- ASan 下无 use-after-free；
+- 不把当前仓库描述为已集成 QSBR。
+
+## Lab 20：Flow Aging 与状态耗尽（离线）
+
+构造短流、长流、half-open、随机五元组 churn 和表满场景。比较周期扫描与 timing wheel 的 CPU、回收延迟和每轮回收预算。
+
+验收：
+- flow 数量及内存不超过硬上限；
+- 每轮回收工作量有预算；
+- 单 worker owner 或跨 worker 同步协议明确；
+- expired 与 reclaimed 状态分离；
+- 过载行为和 eviction reason 可观测。
+
+## Lab 21：多信号检测与误伤评估（PCAP/离线）
+
+构造正常高峰、单源洪泛、多源低速、随机源 churn、畸形包和混合 VIP 流量。使用固定时间窗口计算 SYN 比例、新流速率、来源多样性、服务压力和资源水位。
+
+验收：
+- 每个特征有定义、采样窗口和已知局限；
+- 检测输出 reason code 与 feature snapshot；
+- 报告 detection latency、precision/recall、false-positive rate；
+- 动态阈值有 hysteresis、冷却和人工回滚；
+- 不调用远程模型处理逐包流量。
+
+## Lab 22：端到端离线 SYN 防护原型
+
+使用 PCAP 或确定性流量生成器，完成初始 SYN 识别、global/service/source 多级预算、reason code、policy version 事件输出和统计报告。
+
+验收：
+- 覆盖正常高峰、单源、多源低速和随机源地址 churn；
+- 状态内存有硬上限；
+- 事件可关联到策略版本与时间窗口；
+- 记录检测延迟、误伤率、CPU、内存和状态峰值；
+- 只有离线验收通过后才进入专用 NIC 的 DPDK 集成。
