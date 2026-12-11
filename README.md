@@ -18,7 +18,7 @@
 
 ## DPDK 学习教材
 
-项目新增了 25 章 DPDK 学习教材，结合 Traffic Analyzer 源码讲解 EAL、mbuf、Ethdev、Ring/Hash/Timer、Cache Line、NUMA、RSS、多队列、转发、ACL、性能测试及 Token Bucket 限速。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
+项目新增了 30 章 DPDK 学习教材，结合 Traffic Analyzer 源码讲解 EAL、mbuf、Ethdev、Ring/Hash/Timer、Cache Line、NUMA、RSS、多队列、转发、ACL、性能测试及 Token Bucket 限速。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
 
 - [DPDK 学习教材（简体中文）](book/README.md)
 - [DPDK Learning Book (English)](book/README.en.md)
@@ -102,7 +102,7 @@ traffic-analyzer/
 ├── README.md                  # 简体中文
 ├── README.en.md               # English
 ├── REFACTORING.md
-├── book/                     # DPDK 学习教材（25 章、示例与实验）
+├── book/                     # DPDK 学习教材（30 章、示例与实验）
 │   ├── README.md
 │   ├── 01-18 chapters
 │   ├── examples/
