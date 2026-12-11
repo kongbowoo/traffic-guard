@@ -274,3 +274,44 @@
 3. **为何关联 active-stream？** 网络连接速率不能反映协议终止点内部 stream 状态和处理成本。
 4. **HPACK 限制在哪里实施？** HTTP/2/TLS 终止点或具备解密能力的代理。
 5. **告警如何表达盲区？** 标注 TLS 加密状态、可见元数据、推断特征和置信度。
+
+
+## 第 39 章：TLS 指纹与后量子握手识别
+
+1. **JA4 为什么不是身份认证？** 多个客户端可能共享指纹，代理和版本变化也会改变指纹；它是分类特征而非密码学身份。
+2. **supported_groups 出现 PQC 组能证明使用了吗？** 不能，只能证明 ClientHello 声明支持；还需协商证据或端点确认。
+3. **TLS 1.3 ServerHello 后哪些消息通常加密？** EncryptedExtensions、Certificate、CertificateVerify、Finished 等后续握手消息通常受握手密钥保护。
+4. **TCP 分段影响？** ClientHello 可能跨 segment，必须进行有界 TCP stream 重组后解析。
+5. **证据如何分级？** 分别记录客户端声明、可见 ServerHello 协商信息、TLS 终止点端点遥测确认。
+
+## 第 40 章：DDoS 动态策略优化
+
+1. **为什么不在逐包路径调用 API？** 网络 I/O 和远程调用延迟不可预测，会阻塞 fast path 并放大攻击影响。
+2. **丢包增加为何不一定是攻击？** 也可能由链路拥塞、RX ring、CPU 饱和或 egress 背压引起。
+3. **hysteresis/cooldown/最大步长？** 减少门限振荡、频繁变更和单次过度收紧。
+4. **API 失败如何保持一致？** 保留 last-known-good policy，记录失败并重试或人工处理，不做半更新。
+5. **状态机转移？** 依据多信号持续窗口进入 WATCH/MITIGATE；恢复需持续低于退出阈值，MANUAL 暂停自动控制。
+
+## 第 41 章：安全事件与可取证设计
+
+1. **为何关联 policy_version/rule_id？** 将检测结论与当时生效的策略、规则及处置结果对应。
+2. **monotonic 与 wall clock？** 单调时钟用于速率/时长；wall clock 用于跨设备时间关联和审计。
+3. **Hash chain 是否绝对不可抵赖？** 否，控制存储者可重写整条链；需独立外部锚定和密钥保护。
+4. **哪些可见性限制要记录？** 观察方向、TLS 解密、采样率、丢包、非对称路由和缺失指标。
+5. **SYN 事件 schema？** event_id、window、service、特征、visibility、rule_id、policy_version、decision、action、reason 和 counter delta。
+
+## 第 42 章：串联、旁路与故障切换
+
+1. **Mirror 为什么不能直接 DROP？** 它拿到的是副本，不在原始报文转发路径。
+2. **BGP 为何不保证回程对称？** 回程路由由独立路由决策决定，可能绕过清洗设备。
+3. **请求方向 DNS 盲区？** 无法直接观测 NXDOMAIN、响应放大和最终解析成功。
+4. **fail-open/closed 如何选？** 按业务可用性、风险等级、设备位置和监管要求制定服务级策略。
+5. **如何验证回程？** 双向抓包、路由/邻居表快照、下一跳核对和故障注入。
+
+## 第 43 章：RSS、Flow Director 与硬件卸载
+
+1. **RSS 与 Flow Director 区别？** RSS 按 hash 将流分配到队列；Flow Director/flow steering 按规则匹配并导向队列或动作。
+2. **rte_flow 创建成功代表硬件卸载吗？** 不一定，需核实 PMD 支持、validate/create 结果和实际 offload 状态。
+3. **如何验证队列导向？** 观察每队列计数、规则计数器、抓包和多流 hash 分布。
+4. **VLAN/checksum offload 影响？** 标签可能进入 mbuf metadata；checksum 状态可能由硬件标记，解析器要正确使用元数据。
+5. **硬件表满如何回退？** 保留软件分类规则，按优先级迁移或拒绝新增硬件规则，并记录回退原因与性能影响。
