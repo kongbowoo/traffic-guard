@@ -79,6 +79,31 @@ void test_parser_rejects_invalid_tcp_data_offset(void)
     TEST_ASSERT_FALSE(info.valid);
 }
 
+void test_parser_identifies_initial_syn(void)
+{
+    struct packet_info info;
+    build_tcp_packet();
+    packet[47] = 0x02; /* SYN, no ACK */
+
+    TEST_ASSERT_EQUAL_INT(0, packet_parse_buffer(packet, sizeof(packet), &info));
+    TEST_ASSERT_TRUE(info.valid);
+    TEST_ASSERT_TRUE(info.tcp_syn);
+    TEST_ASSERT_FALSE(info.tcp_ack);
+    TEST_ASSERT_TRUE(info.tcp_initial_syn);
+}
+
+void test_parser_does_not_classify_syn_ack_as_initial_syn(void)
+{
+    struct packet_info info;
+    build_tcp_packet();
+    packet[47] = 0x12; /* SYN + ACK */
+
+    TEST_ASSERT_EQUAL_INT(0, packet_parse_buffer(packet, sizeof(packet), &info));
+    TEST_ASSERT_TRUE(info.tcp_syn);
+    TEST_ASSERT_TRUE(info.tcp_ack);
+    TEST_ASSERT_FALSE(info.tcp_initial_syn);
+}
+
 void test_parser_rejects_null_arguments(void)
 {
     struct packet_info info;
@@ -92,7 +117,7 @@ int main(void)
     RUN_TEST(test_parser_accepts_valid_tcp_packet);
     RUN_TEST(test_parser_rejects_invalid_ipv4_header_length);
     RUN_TEST(test_parser_rejects_ipv4_total_length_beyond_capture);
-    RUN_TEST(test_parser_rejects_invalid_tcp_data_offset);
+    RUN_TEST(test_parser_rejects_invalid_tcp_data_offset);\n    RUN_TEST(test_parser_identifies_initial_syn);\n    RUN_TEST(test_parser_does_not_classify_syn_ack_as_initial_syn);
     RUN_TEST(test_parser_rejects_null_arguments);
     return UNITY_END();
 }
