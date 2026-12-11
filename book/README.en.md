@@ -40,6 +40,9 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [20. ACL and five-tuple classification](20-acl-five-tuple-classification.md) | Hash, LPM, ACL, and rule lifecycle |
 | [21. Data-plane benchmarking](21-dataplane-benchmarking.md) | Mpps, loss, tail latency, reproducible tests |
 | [22. SYN rate limiting](22-syn-rate-limiting.md) | Token bucket, worker-local state, rate-limit validation |
+| [23. Hierarchical rate limiting](23-hierarchical-rate-limiting.md) | Global, service, and source budgets for SYN flood defense |
+| [24. IPv6 data plane](24-ipv6-dataplane.md) | Extension headers, fragments, parser budgets, safe boundaries |
+| [25. Data-plane observability](25-dataplane-observability.md) | Queues, drops, resource watermarks, and diagnosis |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
