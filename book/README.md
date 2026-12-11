@@ -38,9 +38,12 @@
 | [13 rte_ring](13-rte-ring.md) | Ring 队列、并发模式与对象所有权 |
 | [14 rte_hash](14-rte-hash.md) | Hash 索引与流状态管理 |
 | [15 rte_timer](15-rte-timer.md) | 定时器与周期性维护任务 |
+| [16 CPU Cache 与伪共享](16-cache-and-false-sharing.md) | Cache Line、数据布局与 worker-local 计数器 |
+| [17 NUMA 内存放置](17-numa-memory-placement.md) | CPU、网卡、mempool 与内存本地性 |
+| [18 RSS 与多队列](18-rss-multi-queue-design.md) | RSS、队列映射和多 worker 演进 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～15 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～18 章自测题参考答案 |
 
 ## 项目代码映射
 
