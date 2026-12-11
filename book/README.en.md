@@ -30,6 +30,9 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [10. First RX application](10-first-rx-app.md) | Configure an Ethdev port and poll an RX queue |
 | [11. Safe packet parsing](11-packet-parse.md) | Validate Ethernet, IPv4, and UDP boundaries |
 | [12. Multi-core design](12-multi-core-design.md) | Evolve from one worker to multiple queues |
+| [13. rte_ring](13-rte-ring.md) | Ring queues, concurrency modes, and ownership |
+| [14. rte_hash](14-rte-hash.md) | Hash indexing and flow-state lookup |
+| [15. rte_timer](15-rte-timer.md) | Timers and periodic maintenance |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
