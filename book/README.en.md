@@ -1,0 +1,50 @@
+# Learning DPDK: From Fundamentals to Traffic Analyzer
+
+[简体中文](README.md) | English
+
+This book uses Traffic Analyzer as a running example to teach DPDK architecture, EAL, Hugepages, mempools and mbufs, Ethdev ports and queues, burst I/O, lcores, RSS, NUMA, and performance validation.
+
+> **Implementation boundary:** DPDK APIs and PMD capabilities vary by release. Verify examples against the headers and documentation installed on the target host. This repository currently uses one RX queue and one packet worker; the application explicitly rejects configurations requesting multiple RX queues. The book distinguishes implemented behavior from proposed designs.
+
+## Learning outcomes
+
+You will learn why DPDK uses user-space polling and burst I/O; how to inspect an installation and understand EAL arguments; how mbuf memory and ownership work; how to configure Ethdev ports and queues; how to write a safe receive loop; and how to reason about queue-to-core mapping, RSS, NUMA, and multi-worker architecture.
+
+## Prerequisites
+
+Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers and structures, Git, CMake, and GCC. Prior DPDK experience is not required.
+
+## Chapters
+
+| Chapter | Topic |
+|---|---|
+| [1. What is DPDK?](01-what-is-dpdk.md) | Packet path, polling, PMDs, trade-offs |
+| [2. Environment and EAL](02-environment-eal.md) | Installation checks, Hugepages, EAL arguments |
+| [3. Memory and mbufs](03-memory-mbuf.md) | Mempools, mbuf layout, segments, ownership |
+| [4. Ethdev and queues](04-ethdev-queues.md) | Ports, RX/TX queues, descriptors |
+| [5. Burst I/O](05-packet-loop.md) | Receive loop, TX ownership, parsing and freeing |
+| [6. lcores, RSS, NUMA](06-lcore-rss-numa.md) | Queue/core mapping and scalable design |
+| [7. Code walkthrough](07-traffic-analyzer-walkthrough.md) | Mapping concepts to this repository |
+| [Labs](labs/README.md) | Environment, build, validation, safety |
+| [Exercises and answers](exercises.md) | Chapter review |
+
+## Code map
+
+| Concept | Repository path |
+|---|---|
+| Port and queue configuration | include/dpdk_adapter.h |
+| EAL, mempool, Ethdev setup | src/dpdk_adapter.c |
+| Burst receive/transmit wrappers | src/dpdk_adapter.c |
+| Packet processing and mbuf release | src/app/main.c |
+| Concurrency contract | docs/architecture.md |
+
+## Safety
+
+Never bind the only management NIC of a remote ECS instance to vfio-pci or UIO. SSH may be disconnected immediately. Cloud virtual NICs may not be available to a DPDK PMD. Verify instance, NIC, driver, and provider support first; use a recoverable lab host.
+
+## References
+
+- [DPDK documentation](https://doc.dpdk.org/guides/)
+- [DPDK API reference](https://doc.dpdk.org/api/)
+- [DPDK source](https://github.com/DPDK/dpdk)
+- [Project architecture](../docs/architecture.md)
