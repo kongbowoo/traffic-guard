@@ -75,11 +75,11 @@
 | 41 | 安全事件与可取证设计 | 时间窗口、规则版本、证据完整性 | 已编写 |
 | 42 | 串联转发、旁路与故障切换 | inline、静态引流、回程与 fail-open | 已编写 |
 | 43 | RSS、Flow Director 与硬件卸载 | PMD 能力探测、软件回退、性能验证 | 已编写 |
-| 44 | SR-IOV、Virtio 与虚拟化数据面 | VF、virtqueue、隔离与云环境约束 | 规划中 |
-| 45 | Kubernetes 与云原生联动 | Pod churn、Service/Endpoint、策略同步 | 规划中 |
-| 46 | Fuzz、PCAP 回放与对抗测试 | parser fuzz、回归语料、可复现实验 | 规划中 |
-| 47 | SIMD、Prefetch 与极限性能调优 | 向量化、cache miss、cycles/packet | 规划中 |
-| 48 | 综合项目：可取证 DDoS 防护原型 | 检测、限速、事件、回滚、性能报告 | 规划中 |
+| 44 | SR-IOV、Virtio 与虚拟化数据面 | VF、virtqueue、隔离与云环境约束 | 已编写 |
+| 45 | Kubernetes 与云原生联动 | Pod churn、Service/Endpoint、策略同步 | 已编写 |
+| 46 | Fuzz、PCAP 回放与对抗测试 | parser fuzz、回归语料、可复现实验 | 已编写 |
+| 47 | SIMD、Prefetch 与极限性能调优 | 向量化、cache miss、cycles/packet | 已编写 |
+| 48 | 综合项目：可取证 DDoS 防护原型 | 检测、限速、事件、回滚、性能报告 | 已编写 |
 
 ## 每章统一交付标准
 
