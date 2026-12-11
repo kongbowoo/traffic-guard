@@ -40,10 +40,10 @@
 | [15 rte_timer](15-rte-timer.md) | 定时器与周期性维护任务 |
 | [16 CPU Cache 与伪共享](16-cache-and-false-sharing.md) | Cache Line、数据布局与 worker-local 计数器 |
 | [17 NUMA 内存放置](17-numa-memory-placement.md) | CPU、网卡、mempool 与内存本地性 |
-| [18 RSS 与多队列](18-rss-multi-queue-design.md) | RSS、队列映射和多 worker 演进 |\n| [19 DPDK 高性能转发](19-packet-forwarding.md) | RX/TX 所有权、转发路径与拥塞处理 |\n| [20 ACL 与五元组分类](20-acl-five-tuple-classification.md) | Hash、LPM、ACL 与规则生命周期 |\n| [21 数据面性能测试](21-dataplane-benchmarking.md) | Mpps、丢包、尾延迟与可复现实验 |
+| [18 RSS 与多队列](18-rss-multi-queue-design.md) | RSS、队列映射和多 worker 演进 |\n| [19 DPDK 高性能转发](19-packet-forwarding.md) | RX/TX 所有权、转发路径与拥塞处理 |\n| [20 ACL 与五元组分类](20-acl-five-tuple-classification.md) | Hash、LPM、ACL 与规则生命周期 |\n| [21 数据面性能测试](21-dataplane-benchmarking.md) | Mpps、丢包、尾延迟与可复现实验 |\n| [22 SYN 速率限制](22-syn-rate-limiting.md) | Token Bucket、worker-local 状态与限速验证 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～21 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～22 章自测题参考答案 |
 
 ## 项目代码映射
 
