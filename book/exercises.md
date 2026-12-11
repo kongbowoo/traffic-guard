@@ -315,3 +315,45 @@
 3. **如何验证队列导向？** 观察每队列计数、规则计数器、抓包和多流 hash 分布。
 4. **VLAN/checksum offload 影响？** 标签可能进入 mbuf metadata；checksum 状态可能由硬件标记，解析器要正确使用元数据。
 5. **硬件表满如何回退？** 保留软件分类规则，按优先级迁移或拒绝新增硬件规则，并记录回退原因与性能影响。
+
+
+## 第 44 章：SR-IOV、Virtio 与虚拟化数据面
+
+1. **PF 与 VF 有何区别？** PF 管理设备并创建 VF；VF 向 VM/容器暴露受限的设备功能。
+2. **IOMMU 解决什么问题？** 限制设备 DMA 可访问的内存范围，提供设备直通隔离。
+3. **Virtio 与 vhost 的位置？** virtio-net 通常是 guest 侧前端；vhost-net/vhost-user 是 host/backend 侧实现。
+4. **SR-IOV 为何影响迁移和可观测性？** 流量绕过部分 host 软件路径，设备状态和硬件资源可能难以迁移/观测。
+5. **测试报告指标？** 吞吐、PPS、P99、CPU、cycles/packet、NUMA、队列和故障恢复时间。
+
+## 第 45 章：Kubernetes 与云原生联动
+
+1. **Pod IP 为何不是长期身份？** Pod 重建可能换 IP，旧 IP 也可能被新 Pod 复用。
+2. **Pod UID/Service/EndpointSlice？** UID 标识 Pod 实例；Service 是稳定服务抽象；EndpointSlice 描述后端 endpoint 集合。
+3. **Watch 断连如何恢复？** 重新 list/watch、处理 resourceVersion 过期、幂等事件并定期全量 resync。
+4. **为何原子发布策略快照？** 避免 worker 看到新旧规则混合或半更新状态。
+5. **IP 复用测试？** 删除旧 UID、复用相同 IP 创建新 UID，确认旧策略不继承且旧状态被回收。
+
+## 第 46 章：Fuzz、PCAP 与对抗测试
+
+1. **Harness 为何独立于 NIC/EAL？** 提高确定性、可重复性和执行速度，便于 sanitizer 与 coverage 工具工作。
+2. **ASan/UBSan 检查什么？** ASan 检查越界/释放后使用等内存错误；UBSan 检查多类未定义行为。
+3. **解析器边界属性？** consumed <= input length；所有 offset/length 均在输入边界内；资源和循环次数有上限。
+4. **PCAP replay 与 PMD 性能区别？** 离线回放验证解析/分析路径，不代表真实 NIC DMA、队列和驱动性能。
+5. **Crash 复现信息？** 最小输入、commit SHA、工具与编译参数、sanitizer 输出、重现命令和语料版本。
+
+## 第 47 章：SIMD、Prefetch 与性能调优
+
+1. **为何先 profile？** 确认真实热点，避免优化非瓶颈或引入额外复杂度。
+2. **SIMD 为何需要标量回退？** 运行 CPU/构建目标可能不支持目标指令集。
+3. **过度 prefetch 的问题？** 污染 cache、增加内存带宽压力并挤出有用数据。
+4. **为何同时报告 Mpps/P99？** 吞吐提升可能以排队延迟和尾延迟恶化为代价。
+5. **可复现实验？** 固定 CPU/NUMA/NIC/PMD/编译参数、流量与包长，多次运行并报告分布。
+
+## 第 48 章：综合项目——可取证 DDoS 防护原型
+
+1. **完整数据流？** RX → bounded parser → flow/window features → detection → policy decision → action adapter → counters/events。
+2. **统一插件接口？** 输入标准化 metadata，输出 module、window、features、risk、confidence、reason 和 visibility limits。
+3. **离线 PCAP 如何验收？** 固定语料、确定窗口、重复运行结果一致，并报告误报/漏报。
+4. **策略回滚如何实现？** 不可变版本快照、last-known-good 指针、原子切换和可审计 rollback reference。
+5. **证据如何测试？** 关联窗口、rule_id、policy_version、动作，篡改事件验证 hash chain 告警。
+6. **如何声明硬件边界？** 将 CI/离线测试结果与真实 NIC/PMD 性能、硬件卸载和 failover 验证分开报告。
