@@ -43,6 +43,11 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [23. Hierarchical rate limiting](23-hierarchical-rate-limiting.en.md) | Global, service, and source budgets for SYN flood defense |
 | [24. IPv6 data plane](24-ipv6-dataplane.en.md) | Extension headers, fragments, parser budgets, safe boundaries |
 | [25. Data-plane observability](25-dataplane-observability.en.md) | Queues, drops, resource watermarks, and diagnosis |
+| [26. Configuration control plane](26-configuration-control-plane.en.md) | Validation, versioned publication, rollback |
+| [27. Rule lifecycle and RCU](27-rule-lifecycle-rcu.en.md) | Immutable rules, QSBR, safe reclamation |
+| [28. Flow-state lifecycle](28-flow-state-lifecycle.en.md) | Flow aging, state exhaustion, bounded reclamation |
+| [29. Attack detection engine](29-attack-detection-engine.en.md) | Multi-signal correlation, adaptive thresholds, evidence |
+| [30. End-to-end defense system](30-end-to-end-defense-system.en.md) | Control/data planes, testing, release gates |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
