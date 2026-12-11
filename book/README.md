@@ -73,9 +73,14 @@
 | [36 DNS 随机子域名防护](36-dns-random-subdomain-defense.md) | QNAME 特征、n-gram 与请求侧检测 |
 | [37 DNS 协议资源保护](37-dns-protocol-resource-protection.md) | EDNS、TCP fallback、压缩指针与缓存 |
 | [38 HTTP/2 资源耗尽防护](38-http2-resource-exhaustion.md) | Rapid Reset、CONTINUATION 与可见性边界 |
+| [39 TLS 指纹与后量子握手识别](39-tls-pqc-fingerprinting.md) | JA4、supported groups、PQC 声明与协商证据 |
+| [40 DDoS 动态策略优化](40-dynamic-ddos-policy-control.md) | 资源反馈闭环、hysteresis 与安全回滚 |
+| [41 安全事件与可取证设计](41-security-evidence-audit.md) | 证据链、时间同步、hash chain 与审计 |
+| [42 串联、旁路与故障切换](42-inline-bypass-failover.md) | BGP 引流、回程对称与 fail-open/closed |
+| [43 RSS、Flow Director 与硬件卸载](43-rss-flow-director-offloads.md) | rte_flow、硬件能力探测与软件回退 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～38 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～43 章自测题参考答案 |
 
 ## 项目代码映射
 
