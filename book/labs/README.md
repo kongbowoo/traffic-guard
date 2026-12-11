@@ -218,3 +218,37 @@ ctest --test-dir build --output-on-failure
 ~~~
 
 验收：`test_token_bucket` 覆盖初始突发、按速率补充、分数 token 累积、时钟回退、容量上限和非法参数。该实验只验证限速原语，不解析真实 TCP SYN，也不代表已接入 DPDK 收包路径。
+
+
+## Lab 15：多级限速策略推演（无网卡）
+
+设计 global、destination/service、source 三层预算。用表格模拟以下输入：单源突发、多源聚合、热点 VIP、随机源地址 churn。
+
+验收：
+- 明确每层 capacity/rate 和策略优先级；
+- 计算多 worker 独立额度的聚合上限；
+- 说明源状态表被 churn 时全局/服务预算如何继续保护；
+- 记录各层 allow/drop reason；
+- 不对生产网络发送攻击流量。
+
+## Lab 16：IPv6 解析器测试设计（离线）
+
+构造 IPv6 基本头、TCP/UDP、Hop-by-Hop、Routing、Destination Options、Fragment、截断和超预算扩展头链的测试向量。
+
+验收：
+- 每次读取前验证剩余长度；
+- 非首片不解析 L4 端口；
+- 未支持 jumbogram 明确返回 unsupported；
+- flow key 保留完整 128-bit 地址及 address family；
+- 畸形输入在 AddressSanitizer/UndefinedBehaviorSanitizer 下无越界访问。
+
+## Lab 17：数据面可观测性验收（无网卡）
+
+为 NIC RX、app RX、parsed、policy drop、parse error、TX accepted、TX unsent 和 mbuf allocation failure 定义计数器及采集周期。
+
+验收：
+- 各 drop reason 可独立统计；
+- worker-local 计数可聚合；
+- 不将高基数 IP/五元组作为 metrics label；
+- PMD 不支持的字段显示 unavailable；
+- 监控开销纳入性能测试。
