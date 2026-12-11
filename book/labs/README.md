@@ -64,7 +64,21 @@ cmake --build build-dpdk --parallel
 
 验收：CMake 输出确认 DPDK enabled，编译成功。该实验不代表 PMD 初始化或真实网卡收发已验证。
 
-## Lab 5：专用实验网卡收发（高风险）
+## Lab 5：运行 EAL 与 mbuf 示例（不绑定网卡）
+
+在 book 目录执行：
+
+~~~bash
+mkdir -p build
+cc -O2 -Wall -Wextra examples/01-eal-hello.c $(pkg-config --cflags --libs libdpdk) -o build/eal-hello
+cc -O2 -Wall -Wextra examples/02-mbuf-pool.c $(pkg-config --cflags --libs libdpdk) -o build/mbuf-pool
+sudo ./build/eal-hello -l 0 -n 4
+sudo ./build/mbuf-pool -l 0 -n 4
+~~~
+
+验收：EAL 程序打印 lcore 信息；mbuf 程序打印 payload 与 packet length。该实验不要求网卡绑定。
+
+## Lab 6：专用实验网卡收发（高风险）
 
 只有在具备带外管理/控制台、专用非管理网卡、可恢复系统和明确驱动支持时才进行。先阅读官方 Linux Getting Started Guide 和目标 PMD 文档。
 
