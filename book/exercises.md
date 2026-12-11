@@ -208,3 +208,36 @@
 3. **flow table/mempool/TX 背压如何降级？** 有界 admission、减少新状态、限制重试并处理 unsent mbuf，且全部计数告警。
 4. **如何构建证据链？** event_id 关联时间窗口、feature snapshot、policy_version、rule_id、action 和计数器。
 5. **生产发布门禁有哪些？** fuzz/sanitizer、并发与回滚、误伤测试、目标 PMD 硬件测试、soak、性能报告和运维回滚手册。
+
+
+## 第 31 章：网络安全数据面实验环境
+
+1. **为什么管理面和测试数据面隔离？** 防止实验流量、驱动切换或队列异常导致远程管理失联。
+2. **如何确认驱动与 NUMA？** 结合 lspci、ethtool -i、DPDK devbind 状态及 sysfs/numactl 核实。
+3. **离线回放与 PMD 验证差异？** 离线验证 parser/analysis；PMD 验证真实 NIC、驱动、队列、DMA 和收发行为。
+4. **单网卡 ECS 应避免什么？** 不将唯一管理网卡绑定给 vfio-pci/UIO，不在无带外恢复条件下改动网络驱动。
+5. **可复现字段？** commit、OS/kernel、DPDK、NIC/PMD、CPU/NUMA、队列、Hugepage、流量参数和原始计数器。
+
+## 第 32 章：VLAN、隧道与封装解析
+
+1. **为什么不能假设只有一个 VLAN？** QinQ 可包含多层标签，解析器需要显式深度预算。
+2. **VLAN stripping 如何影响解析？** 标签可能从 packet bytes 移到 mbuf metadata，需合并两种来源并防止重复统计。
+3. **UDP 端口为何不能证明 VXLAN？** 端口仅是提示，仍需验证 VXLAN header、长度和标志。
+4. **outer/inner tuple 用途？** 外层用于隧道端点与传输路径策略，内层用于租户/业务流识别。
+5. **如何限制嵌套封装成本？** 限制最大标签数、隧道深度、解析字节数和步骤数。
+
+## 第 33 章：IP 分片与规避
+
+1. **非首片为何无法可靠提取 L4 端口？** 非首片不包含传输层头起始位置。
+2. **重叠分片风险？** 中间设备和终端可能采用不同重组解释，造成检测与端点处理不一致。
+3. **重组资源上限？** context 数、每 context 字节/片数、总内存、超时、清理预算及 overlap 策略。
+4. **不重组如何表达边界？** 标记 fragmented/inspection-incomplete，不声称完成应用层检查。
+5. **重组后为何重新验证？** 重组数据必须重新满足 IP/L4 长度和偏移约束，不能信任单片元数据。
+
+## 第 34 章：SYN Flood 检测与缓解
+
+1. **初始 SYN 与 SYN+ACK 区别？** 初始 SYN 通常 SYN=1、ACK=0；SYN+ACK 是响应包。
+2. **多源低速为何需要 global/VIP budget？** 单源速率都可能低于阈值，但聚合速率仍超过服务能力。
+3. **如何降低动态限速误伤？** 业务基线、burst、进入/退出双阈值、冷却时间、白名单和回滚。
+4. **审计事件包含什么？** 时间窗、服务、特征、policy version、rule_id、动作、reason 和计数器差值。
+5. **接入实时 DROP 前还缺什么？** 多队列 owner、配置安全更新、计数器、失败回滚、误伤测试和硬件验证。
