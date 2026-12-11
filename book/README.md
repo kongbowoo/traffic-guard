@@ -45,9 +45,12 @@
 | [20 ACL 与五元组分类](20-acl-five-tuple-classification.md) | Hash、LPM、ACL 与规则生命周期 |
 | [21 数据面性能测试](21-dataplane-benchmarking.md) | Mpps、丢包、尾延迟与可复现实验 |
 | [22 SYN 速率限制](22-syn-rate-limiting.md) | Token Bucket、worker-local 状态与限速验证 |
+| [23 多级限速](23-hierarchical-rate-limiting.md) | 全局、服务、源地址预算与 SYN Flood 防护 |
+| [24 IPv6 数据面](24-ipv6-dataplane.md) | 扩展头、分片、解析预算与安全边界 |
+| [25 数据面可观测性](25-dataplane-observability.md) | 队列、丢包、资源水位与诊断 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～22 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～25 章自测题参考答案 |
 
 ## 项目代码映射
 
