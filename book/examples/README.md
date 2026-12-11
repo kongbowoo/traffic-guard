@@ -7,6 +7,9 @@
 | [01-eal-hello.c](01-eal-hello.c) | 初始化与清理 EAL | 否 |
 | [02-mbuf-pool.c](02-mbuf-pool.c) | 创建 pool、分配/释放 mbuf | 否 |
 | [03-rx-only.c](03-rx-only.c) | 配置 port 并轮询 RX queue | 是 |
+| [04-ring-basic.c](04-ring-basic.c) | Ring FIFO 入队与出队 | 否 |
+| [05-hash-basic.c](05-hash-basic.c) | Hash key/value 插入、查找和删除 | 否 |
+| [06-timer-basic.c](06-timer-basic.c) | 单次 timer 与 timer_manage | 否 |
 
 ## 编译
 
@@ -31,6 +34,9 @@ cc -O2 -Wall -Wextra book/examples/03-rx-only.c \
 ~~~bash
 sudo ./build-book/eal-hello -l 0 -n 4
 sudo ./build-book/mbuf-pool -l 0 -n 4
+sudo ./build-book/ring-basic -l 0 -n 4
+sudo ./build-book/hash-basic -l 0 -n 4
+sudo ./build-book/timer-basic -l 0 -n 4
 ~~~
 
 第三个示例默认使用 DPDK port 0 和 RX queue 0：
