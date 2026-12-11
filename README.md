@@ -102,7 +102,7 @@ traffic-analyzer/
 ├── README.md                  # 简体中文
 ├── README.en.md               # English
 ├── REFACTORING.md
-├── book/                     # DPDK 学习教材（18 章、示例与实验）
+├── book/                     # DPDK 学习教材（21 章、示例与实验）
 │   ├── README.md
 │   ├── 01-18 chapters
 │   ├── examples/
