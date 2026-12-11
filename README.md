@@ -18,7 +18,7 @@
 
 ## DPDK 学习教材
 
-项目正在建设 48 章 DPDK 完整课程，当前已编写 43 章，结合 Traffic Analyzer 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
+项目正在建设 48 章 DPDK 完整课程，48 章教材已全部编写，进入整体验收阶段，结合 Traffic Analyzer 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
 
 - [DPDK 学习教材（简体中文）](book/README.md)
 - [DPDK Learning Book (English)](book/README.en.md)
@@ -104,7 +104,7 @@ traffic-analyzer/
 ├── REFACTORING.md
 ├── book/                     # DPDK 学习教材（48 章规划，当前已编写 43 章）
 │   ├── README.md
-│   ├── 01-43 chapters
+│   ├── 01-48 chapters
 │   ├── examples/
 │   └── labs/
 ├── docs/
@@ -200,6 +200,7 @@ ctest --test-dir build --output-on-failure
 
 测试覆盖 core、protocol、analyzer、stats、display，以及报文解析边界和异常输入。GitHub Actions 当前验证 Linux/libpcap 构建；DPDK PMD、真实网卡收包和吞吐性能需要在目标硬件环境单独验证。
 
+## DPDK 教材进度\n\nDPDK 教材已完成 48 章规划内容，分为基础篇、进阶篇、高级篇和网络安全实战篇。中英文目录、习题及实验手册见 [book/README.md](book/README.md)。教材中的高级硬件路径和安全防护原型设计不代表当前应用已全部实现，具体能力以代码和测试状态为准。\n
 ## 当前能力与路线图
 
 | 能力 | 当前状态 |
