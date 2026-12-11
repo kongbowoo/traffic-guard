@@ -18,7 +18,7 @@
 
 ## DPDK 学习教材
 
-项目正在建设 48 章 DPDK 完整课程，当前已编写 34 章，结合 Traffic Analyzer 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
+项目正在建设 48 章 DPDK 完整课程，当前已编写 38 章，结合 Traffic Analyzer 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
 
 - [DPDK 学习教材（简体中文）](book/README.md)
 - [DPDK Learning Book (English)](book/README.en.md)
