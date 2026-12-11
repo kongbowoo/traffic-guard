@@ -92,3 +92,22 @@
 1. **谁执行到期 timer callback？** 在调用 rte_timer_manage() 的 lcore 上由 timer 管理机制执行。
 2. **回调为什么应短小？** 回调占用当前 lcore 执行时间，阻塞或长任务会影响数据面轮询和其他 timer。
 3. **如何做大规模 flow timeout 清理？** 回调仅发出轻量通知，由主循环按预算分批清理。
+
+
+## 第 16 章：CPU Cache 与伪共享
+
+1. **为什么不同变量也会发生伪共享？** 因为缓存一致性通常以 cache line 为单位；不同变量若位于同一行，多核写入仍会导致该行在核心间迁移。
+2. **padding 能解决数据竞争吗？** 不能。padding 只能减少特定布局下的 false sharing，真正共享数据仍需同步。
+3. **为什么不能默认所有 CPU 都是 64-byte cache line？** cache line 大小属于目标架构特性，部署前应检查硬件。
+
+## 第 17 章：NUMA
+
+1. **为什么 NIC、worker 和 mempool 尽量同 NUMA？** 减少远端内存访问与跨 socket 互连流量。
+2. **rte_socket_id() 返回什么？** 当前执行 lcore 所属 socket；必须在目标 lcore 上下文中理解其结果。
+3. **设备 NUMA node 为 -1 怎么办？** 视为未知，不应强行映射到 node 0；结合平台拓扑和测量决定策略。
+
+## 第 18 章：RSS 与多队列
+
+1. **RSS 如何分配流？** 对支持的报文头字段计算 hash，再由 indirection table 映射到 RX queue。
+2. **为什么单一大流无法验证多队列扩展性？** 同一流通常保持 flow affinity，可能只落到一个队列；需要多种五元组生成多流。
+3. **开启 RSS 后应用就具备多核处理了吗？** 没有。还需要配置多个 RX queue、启动多个 worker、分离状态、聚合统计和安全退出。
