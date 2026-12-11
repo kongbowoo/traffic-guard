@@ -16,6 +16,13 @@
 - **实时展示**：流量、带宽、Top Flow、Top IP 和 JA4 指纹。
 - **模块化构建**：core、protocol、analyzer、stats、display、app 分层组织。
 
+## DPDK 学习教材
+
+项目新增了独立的 DPDK 学习教材，结合 Traffic Analyzer 源码讲解 EAL、Hugepages、mbuf、Ethdev、Burst I/O、lcore、RSS、NUMA 和实验验证。教材明确区分当前已实现能力与后续多队列设计，并特别提示云 ECS 网卡绑定风险。
+
+- [DPDK 学习教材（简体中文）](book/README.md)
+- [DPDK Learning Book (English)](book/README.en.md)
+
 ## 系统架构
 
 下图展示从网卡采集到协议解析、分析统计和终端展示的数据路径。DPDK 与 libpcap 是可选采集后端，后续输出端可在不侵入数据面解析逻辑的情况下扩展。
