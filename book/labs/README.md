@@ -308,3 +308,28 @@ ctest --test-dir build --output-on-failure
 - 事件可关联到策略版本与时间窗口；
 - 记录检测延迟、误伤率、CPU、内存和状态峰值；
 - 只有离线验收通过后才进入专用 NIC 的 DPDK 集成。
+
+
+## Lab 23：隔离网络与离线 PCAP 验证
+
+优先使用 L0/L1：单元测试和 PCAP 离线回放。记录 commit、DPDK、NIC/PMD、CPU/NUMA 和原始计数器。
+
+验收：管理面与测试面边界清楚；离线验证不依赖物理 NIC；PCAP 敏感信息有访问与保留策略；远程 ECS 唯一管理 NIC 不做 vfio-pci/UIO 绑定。
+
+## Lab 24：VLAN/QinQ/VXLAN/GRE 解析测试
+
+构造无标签、单 VLAN、QinQ、VXLAN、GRE、截断和嵌套超预算报文。
+
+验收：每次读取前做长度检查；VLAN stripping metadata 与报文字节不重复计数；外层/内层 tuple 分离；隧道深度与 parser steps 有硬上限。
+
+## Lab 25：分片与有界重组测试
+
+构造 IPv4/IPv6 首片、非首片、乱序、重复、缺失、重叠和超时样本。
+
+验收：非首片不读取 L4 端口；重组 context、内存、片数和 timeout 有上限；重组后重新校验长度；资源耗尽有可观测的 admission/eviction reason。
+
+## Lab 26：离线 SYN Flood 检测与缓解
+
+使用授权 PCAP 或确定性合成报文，覆盖正常高峰、单源突发、多源低速、随机源地址 churn、SYN+ACK 和畸形分片。
+
+验收：初始 SYN 分类正确；global/service/source 预算分别记录 reason；输出 policy version 证据；报告 detection latency、误伤率、状态峰值、CPU 和内存。
