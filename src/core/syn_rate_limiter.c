@@ -57,7 +57,9 @@ syn_rate_limiter_allow(struct syn_rate_limiter *limiter,
                 break;
             }
 
-            entry->last_seen_ns = now_ns;
+            if (now_ns >= entry->last_seen_ns) {
+                entry->last_seen_ns = now_ns;
+            }
             return token_bucket_allow(&entry->bucket, now_ns);
         }
 
