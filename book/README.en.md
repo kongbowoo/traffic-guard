@@ -35,7 +35,7 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [15. rte_timer](15-rte-timer.md) | Timers and periodic maintenance |
 | [16. CPU cache and false sharing](16-cache-and-false-sharing.md) | Cache lines, data layout, worker-local counters |
 | [17. NUMA memory placement](17-numa-memory-placement.md) | CPU, NIC, mempool, and memory locality |
-| [18. RSS and multi-queue design](18-rss-multi-queue-design.md) | RSS, queue mapping, and multi-worker evolution |
+| [18. RSS and multi-queue design](18-rss-multi-queue-design.md) | RSS, queue mapping, and multi-worker evolution |\n| [19. High-performance forwarding](19-packet-forwarding.md) | RX/TX ownership, forwarding path, congestion handling |\n| [20. ACL and five-tuple classification](20-acl-five-tuple-classification.md) | Hash, LPM, ACL, and rule lifecycle |\n| [21. Data-plane benchmarking](21-dataplane-benchmarking.md) | Mpps, loss, tail latency, reproducible tests |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
