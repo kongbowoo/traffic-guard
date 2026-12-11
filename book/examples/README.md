@@ -10,6 +10,8 @@
 | [04-ring-basic.c](04-ring-basic.c) | Ring FIFO 入队与出队 | 否 |
 | [05-hash-basic.c](05-hash-basic.c) | Hash key/value 插入、查找和删除 | 否 |
 | [06-timer-basic.c](06-timer-basic.c) | 单次 timer 与 timer_manage | 否 |
+| [07-cacheline-counters.c](07-cacheline-counters.c) | worker-local 对齐计数器布局 | 否 |
+| [08-numa-allocation.c](08-numa-allocation.c) | 在当前 lcore socket 分配内存 | 否 |
 
 ## 编译
 
@@ -29,7 +31,7 @@ cc -O2 -Wall -Wextra book/examples/03-rx-only.c \
 
 ## 运行
 
-前两个示例不需要绑定网卡：
+除 RX 示例外，其余示例均不需要绑定网卡：
 
 ~~~bash
 sudo ./build-book/eal-hello -l 0 -n 4
@@ -37,6 +39,8 @@ sudo ./build-book/mbuf-pool -l 0 -n 4
 sudo ./build-book/ring-basic -l 0 -n 4
 sudo ./build-book/hash-basic -l 0 -n 4
 sudo ./build-book/timer-basic -l 0 -n 4
+./build-book/cacheline-counters
+sudo ./build-book/numa-allocation -l 0 -n 4
 ~~~
 
 第三个示例默认使用 DPDK port 0 和 RX queue 0：
