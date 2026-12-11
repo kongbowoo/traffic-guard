@@ -11,27 +11,33 @@
 | [05-hash-basic.c](05-hash-basic.c) | Hash key/value 插入、查找和删除 | 否 |
 | [06-timer-basic.c](06-timer-basic.c) | 单次 timer 与 timer_manage | 否 |
 | [07-cacheline-counters.c](07-cacheline-counters.c) | worker-local 对齐计数器布局 | 否 |
-| [08-numa-allocation.c](08-numa-allocation.c) | 在当前 lcore socket 分配内存 | 否 |\n| [09-token-bucket.c](09-token-bucket.c) | 确定性 Token Bucket SYN 限速示例 | 否 |
+| [08-numa-allocation.c](08-numa-allocation.c) | 在当前 lcore socket 分配内存 | 否 |
+| [09-token-bucket.c](09-token-bucket.c) | 确定性 Token Bucket SYN 限速示例 | 否 |
 
 ## 编译
 
-在仓库根目录执行：
+在仓库根目录执行。前八个示例中的 DPDK 程序要求已安装 DPDK 开发包：
 
 ~~~bash
 mkdir -p build-book
-cc -O2 -Wall -Wextra book/examples/01-eal-hello.c \
-  $(pkg-config --cflags --libs libdpdk) -o build-book/eal-hello
-cc -O2 -Wall -Wextra book/examples/02-mbuf-pool.c \
-  $(pkg-config --cflags --libs libdpdk) -o build-book/mbuf-pool
-cc -O2 -Wall -Wextra book/examples/03-rx-only.c \
-  $(pkg-config --cflags --libs libdpdk) -o build-book/rx-only
+DPDK_CFLAGS="$(pkg-config --cflags libdpdk)"
+DPDK_LIBS="$(pkg-config --libs libdpdk)"
+cc -O2 -Wall -Wextra book/examples/01-eal-hello.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/eal-hello
+cc -O2 -Wall -Wextra book/examples/02-mbuf-pool.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/mbuf-pool
+cc -O2 -Wall -Wextra book/examples/03-rx-only.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/rx-only
+cc -O2 -Wall -Wextra book/examples/04-ring-basic.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/ring-basic
+cc -O2 -Wall -Wextra book/examples/05-hash-basic.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/hash-basic
+cc -O2 -Wall -Wextra book/examples/06-timer-basic.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/timer-basic
+cc -std=c11 -O2 -Wall -Wextra book/examples/07-cacheline-counters.c -o build-book/cacheline-counters
+cc -O2 -Wall -Wextra book/examples/08-numa-allocation.c $DPDK_CFLAGS $DPDK_LIBS -o build-book/numa-allocation
+cc -std=c11 -O2 -Wall -Wextra -Iinclude book/examples/09-token-bucket.c src/core/token_bucket.c -o build-book/token-bucket
 ~~~
 
-编译参数来自当前系统安装的 DPDK pkg-config 元数据。若目标发行版推荐 Meson/Ninja 或其他构建方式，应遵循该版本官方指南。
+Token Bucket 示例不依赖 DPDK，可单独编译。项目 CMake 构建也会编译该模块并运行其单元测试。
 
 ## 运行
 
-除 RX 示例外，其余示例均不需要绑定网卡：
+不需要网卡的示例：
 
 ~~~bash
 sudo ./build-book/eal-hello -l 0 -n 4
@@ -41,6 +47,7 @@ sudo ./build-book/hash-basic -l 0 -n 4
 sudo ./build-book/timer-basic -l 0 -n 4
 ./build-book/cacheline-counters
 sudo ./build-book/numa-allocation -l 0 -n 4
+./build-book/token-bucket
 ~~~
 
 第三个示例默认使用 DPDK port 0 和 RX queue 0：
@@ -49,4 +56,8 @@ sudo ./build-book/numa-allocation -l 0 -n 4
 sudo ./build-book/rx-only -l 2 -n 4
 ~~~
 
-运行前必须确认 port 0 是专用测试网卡，并已按目标 PMD 要求准备好设备、权限、IOMMU 和 Hugepages。**不得绑定远程 ECS 唯一管理网卡**。本示例尚未在本次文档提交中进行目标硬件编译或收包验收；请将编译结果和硬件测试结果分别记录。
+运行前必须确认 port 0 是专用测试网卡，并已按目标 PMD 要求准备好设备、权限、IOMMU 和 Hugepages。**不得绑定远程 ECS 唯一管理网卡**。DPDK RX 示例仍需在目标硬件单独编译和收包验收。
+
+## Token Bucket 示例预期
+
+同一时刻输入 10 个模拟 SYN，桶容量为 5，初始允许 5 个、限速 5 个；经过 1 秒后按 2 token/s 补充，剩余 token 数应为 2。该程序演示算法行为，不发送真实网络报文。
