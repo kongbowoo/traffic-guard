@@ -65,6 +65,11 @@ The complete curriculum is organized into four parts: Fundamentals (01–08), In
 | [41. Security evidence and audit](41-security-evidence-audit.en.md) | Evidence chains, time, hash chain, audit |
 | [42. Inline, bypass and failover](42-inline-bypass-failover.en.md) | BGP diversion, return-path symmetry, fail-open/closed |
 | [43. RSS, Flow Director and hardware offloads](43-rss-flow-director-offloads.en.md) | rte_flow, capability probing, software fallback |
+| [44. SR-IOV, Virtio and virtualized data planes](44-sriov-virtio-virtualization.en.md) | PF/VF, IOMMU, virtqueue, vhost |
+| [45. Kubernetes and cloud-native integration](45-kubernetes-cloud-native-integration.en.md) | Pod UID, EndpointSlice, watch and policy sync |
+| [46. Fuzzing, PCAP and adversarial testing](46-fuzz-pcap-adversarial-testing.en.md) | Harness, sanitizers, corpus and regression |
+| [47. SIMD, prefetch and performance tuning](47-simd-prefetch-performance-tuning.en.md) | Vectorization, cache locality, P99 |
+| [48. Capstone: auditable DDoS defense prototype](48-capstone-forensic-ddos-prototype.en.md) | Detection plugins, policy control, evidence and acceptance |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
