@@ -33,6 +33,9 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [13. rte_ring](13-rte-ring.md) | Ring queues, concurrency modes, and ownership |
 | [14. rte_hash](14-rte-hash.md) | Hash indexing and flow-state lookup |
 | [15. rte_timer](15-rte-timer.md) | Timers and periodic maintenance |
+| [16. CPU cache and false sharing](16-cache-and-false-sharing.md) | Cache lines, data layout, worker-local counters |
+| [17. NUMA memory placement](17-numa-memory-placement.md) | CPU, NIC, mempool, and memory locality |
+| [18. RSS and multi-queue design](18-rss-multi-queue-design.md) | RSS, queue mapping, and multi-worker evolution |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
