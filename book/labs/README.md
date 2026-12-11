@@ -333,3 +333,28 @@ ctest --test-dir build --output-on-failure
 使用授权 PCAP 或确定性合成报文，覆盖正常高峰、单源突发、多源低速、随机源地址 churn、SYN+ACK 和畸形分片。
 
 验收：初始 SYN 分类正确；global/service/source 预算分别记录 reason；输出 policy version 证据；报告 detection latency、误伤率、状态峰值、CPU 和内存。
+
+
+## Lab 27：UDP Flood 分类与分层限速（离线）
+
+构造小包高 PPS、大包高 BPS、分布式低速、合法 DNS/QUIC 高峰和模拟反射响应数据。
+
+验收：PPS/BPS 分别统计；区分单向观测的身份盲区；global/service/source 预算独立计数；记录误伤率、检测延迟和资源水位。
+
+## Lab 28：DNS 随机子域名检测（请求侧/离线）
+
+准备合法动态域名、随机标签、多源分布式查询、同 zone 高速查询数据。按 zone/window 计算 QNAME 量、unique-label ratio、label 长度/熵/n-gram 特征。
+
+验收：请求侧特征与响应侧 NXDOMAIN 指标明确分开；动态域名误报纳入测试；输出 policy version 和 reason code；训练/阈值调优集与验收集分离。
+
+## Lab 29：DNS 解析器健壮性（离线）
+
+构造 UDP/TCP DNS、分段 TCP 消息、EDNS options、TC response、压缩指针循环/越界、超大 count 和截断消息。
+
+验收：所有字段访问有边界检查；指针跳转和解析步骤有上限；TCP framing 有界；缓存与未完成消息有硬容量和 timeout。
+
+## Lab 30：HTTP/2 可见性与资源关联（隔离服务）
+
+在本地 TLS 终止服务上产生正常多路复用、快速取消、超长 header 和连接洪泛场景；同时采集网络侧连接指标与服务端 active streams、RST_STREAM、HPACK、CPU/memory 指标。
+
+验收：明确 TLS 未解密时不能直接识别加密 frame；告警关联时间窗口与终止点资源指标；报告 P99、业务成功率和误报率。
