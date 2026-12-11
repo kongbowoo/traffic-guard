@@ -121,3 +121,38 @@ sudo ./build-book/timer-basic -l 0 -n 4
 - Timer：约一秒后输出 timer fired 信息。
 
 这些实验不要求绑定网卡。若 API 在安装的 DPDK 版本中有差异，以该版本头文件和官方 API 文档为准。
+
+
+## Lab 8：Cache Line 布局实验（无 DPDK / 无网卡）
+
+编译并运行：
+
+~~~bash
+cc -std=c11 -O2 -Wall -Wextra book/examples/07-cacheline-counters.c -o build-book/cacheline-counters
+./build-book/cacheline-counters
+~~~
+
+验收：输出 4 个 worker 的 packet/byte/drop 计数。此示例验证结构体布局和编译，不是多线程性能基准。进阶实验需分别实现紧凑布局和 cache-line 对齐布局，使用 pthread 或 DPDK lcore 并发更新，固定线程亲和性并重复测量。
+
+## Lab 9：NUMA 分配检查（无网卡）
+
+~~~bash
+lscpu
+numactl -H
+cc -O2 -Wall -Wextra book/examples/08-numa-allocation.c $(pkg-config --cflags --libs libdpdk) -o build-book/numa-allocation
+sudo ./build-book/numa-allocation -l 0 -n 4
+~~~
+
+验收：记录程序输出的 lcore 与 socket ID，并与 lscpu / numactl 的拓扑信息核对。此程序只验证 rte_malloc_socket 分配 API，不代表网卡队列、mempool 和 worker 已全部位于同一 NUMA 节点。
+
+## Lab 10：RSS 与多队列设计验收（设计/设备能力检查）
+
+在不改变当前应用配置的前提下，先收集设备能力：
+
+- port ID、设备名称和 PMD；
+- max_rx_queues；
+- flow_type_rss_offloads；
+- NIC 所属 NUMA node；
+- 可用 lcore 与 socket 映射。
+
+再设计 2 queue / 2 worker 的映射表。不要在生产或远程 ECS 管理网卡上直接开启多队列实验。实际多队列验证必须在专用网卡和可恢复测试环境中进行，并记录每队列计数、worker CPU、RSS hash 分布、丢包和 P99 延迟。
