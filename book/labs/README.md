@@ -100,3 +100,24 @@ sudo ./build/mbuf-pool -l 0 -n 4
 - [DPDK Linux Getting Started Guide](https://doc.dpdk.org/guides/linux_gsg/)
 - [DPDK Poll Mode Driver Guide](https://doc.dpdk.org/guides/prog_guide/poll_mode_drv.html)
 - [DPDK Ethdev API](https://doc.dpdk.org/api/)
+
+
+## Lab 7：Ring、Hash 与 Timer（无网卡）
+
+在仓库根目录编译并运行：
+
+~~~bash
+cc -O2 -Wall -Wextra book/examples/04-ring-basic.c $(pkg-config --cflags --libs libdpdk) -o build-book/ring-basic
+cc -O2 -Wall -Wextra book/examples/05-hash-basic.c $(pkg-config --cflags --libs libdpdk) -o build-book/hash-basic
+cc -O2 -Wall -Wextra book/examples/06-timer-basic.c $(pkg-config --cflags --libs libdpdk) -o build-book/timer-basic
+sudo ./build-book/ring-basic -l 0 -n 4
+sudo ./build-book/hash-basic -l 0 -n 4
+sudo ./build-book/timer-basic -l 0 -n 4
+~~~
+
+验收：
+- Ring：按 FIFO 顺序输出 10、20、30、40。
+- Hash：输出 key 42 对应的 value 2026。
+- Timer：约一秒后输出 timer fired 信息。
+
+这些实验不要求绑定网卡。若 API 在安装的 DPDK 版本中有差异，以该版本头文件和官方 API 文档为准。
