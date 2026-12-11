@@ -30,8 +30,14 @@
 | [05 Burst 收发](05-packet-loop.md) | 收包循环、TX 语义、解析边界与释放 |
 | [06 lcore、RSS、NUMA](06-lcore-rss-numa.md) | 队列到核心映射、多核数据面设计 |
 | [07 项目代码走读](07-traffic-analyzer-walkthrough.md) | 对照当前代码理解初始化与处理流程 |
+| [08 第一个 EAL 程序](08-eal-first-program.md) | 编写、编译和运行最小 DPDK 程序 |
+| [09 mbuf 实战](09-mbuf-practice.md) | 创建 mempool、分配和释放 mbuf |
+| [10 第一个收包程序](10-first-rx-app.md) | 配置 Ethdev 并轮询 RX queue |
+| [11 安全解析报文](11-packet-parse.md) | Ethernet、IPv4、UDP 边界校验 |
+| [12 多核数据面设计](12-multi-core-design.md) | 从单 worker 演进到多队列架构 |
+| [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～7 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～12 章自测题参考答案 |
 
 ## 项目代码映射
 
