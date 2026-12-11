@@ -79,3 +79,28 @@ cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude \\
 3. 说明为什么 worker-local bucket 不需要逐包全局锁，以及如何汇总计数。
 4. 为按源 IP 限速设计有界状态表，避免随机源地址造成内存耗尽。
 5. 设计一组正常用户突发与 SYN Flood 流量，评估误伤率和检测延迟。
+
+
+## 22.6 初始 SYN 识别与有界源地址状态表
+
+解析器现在在 `packet_info` 中输出三个 TCP 元数据：
+- `tcp_syn`：SYN 标志是否置位；
+- `tcp_ack`：ACK 标志是否置位；
+- `tcp_initial_syn`：SYN=1 且 ACK=0，作为初始连接请求的候选条件。
+
+SYN-ACK（SYN=1、ACK=1）不会被误认为初始 SYN。非 TCP 报文和非初始 IPv4 分片不会设置这些标志。
+
+新增的 `syn_rate_limiter` 是一个固定内存、worker-local 的 IPv4 源地址限速表：
+- 256 个 hash set，每组 4 路，总计 1024 个源地址状态；
+- 每个源地址独立持有 Token Bucket；
+- 空闲超时后重新初始化；
+- set 冲突时替换最近最久未访问的状态；
+- 无动态内存分配，内存占用有确定上界。
+
+API：`include/core/syn_rate_limiter.h`；实现：`src/core/syn_rate_limiter.c`。
+
+### 安全边界
+
+有界表只能保证防护设备不会因源地址基数无限增长而无限分配内存，不能单独抵御源地址随机化造成的状态抖动。生产部署还应叠加目的服务级全局 SYN 限额、入口反欺骗、SYN cookie/上游清洗信号，并监控表项替换率。
+
+本轮新增的是解析元数据和可复用的源地址限速组件；尚未把它接入 DPDK worker 的逐包 DROP 路径，也没有声称已在真实网卡上验证性能。真正接入前需要增加明确的运行参数、限速命中计数和可回滚策略。
