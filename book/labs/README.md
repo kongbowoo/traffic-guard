@@ -156,3 +156,41 @@ sudo ./build-book/numa-allocation -l 0 -n 4
 - 可用 lcore 与 socket 映射。
 
 再设计 2 queue / 2 worker 的映射表。不要在生产或远程 ECS 管理网卡上直接开启多队列实验。实际多队列验证必须在专用网卡和可恢复测试环境中进行，并记录每队列计数、worker CPU、RSS hash 分布、丢包和 P99 延迟。
+
+
+## Lab 11：DPDK RX → TX 转发设计（专用测试设备）
+
+本实验先做设计审查，再在两张专用测试 NIC 或已验证的回环环境实施。**不得在远程 ECS 的管理网卡上执行设备绑定或转发测试。**
+
+实验前检查：
+1. 确认 ingress / egress port、PMD、NUMA node、链路状态与 MTU。
+2. 确认 RX/TX queue 与 worker 映射，检查设备 offload 能力。
+3. 为每个分支画出 mbuf owner 状态：RX 应用持有、TX accepted 后 PMD 持有、TX unsent 仍由应用持有。
+4. 先使用低速小流量验证转发方向、MAC/VLAN 和 checksum。
+5. 逐级增加负载，记录 RX/TX、TX unsent、drop、pool availability、Mpps 和 P99。
+
+验收：每个 RX mbuf 都恰好释放一次或转移给 PMD；TX unsent 不丢失所有权；长时间运行无 pool 持续下降；管理面不受影响。
+
+## Lab 12：五元组 ACL 规则设计（离线）
+
+准备规则集合，至少覆盖精确五元组、IP 前缀、端口范围、重叠规则、未命中和默认动作。对每条规则定义 rule_id、version、priority、action 和有效时间。
+
+验收：
+- 精确 Hash、LPM 和范围 ACL 的适用边界说明清楚；
+- no-match 默认动作显式配置；
+- 规则变更可回滚，旧版本不会在 worker 仍引用时释放；
+- 命中统计可按 rule_id 和 version 聚合；
+- IPv4/IPv6、分片、malformed packet 和边界端口均有测试用例。
+
+## Lab 13：数据面基准测试计划
+
+选定一套固定环境，按以下维度建立测试矩阵：
+- 帧长：64 / 128 / 512 / 1518 bytes；
+- 流数：1 / 64 / 1024；
+- burst：16 / 32 / 64；
+- offered load：逐级增加，直到观察到丢包拐点；
+- 每组至少重复 3 次。
+
+每次记录 offered、RX、processed、TX Mpps，loss、P50/P99 latency、每 lcore CPU、RX missed、TX errors 和 mbuf pool 低水位。
+
+验收：结果能由原始计数器和公式复算；不同实验只改变一个主变量；报告明确说明硬件、驱动、DPDK 版本和流量发生器。不得将不同包长或不同硬件的峰值直接比较。
