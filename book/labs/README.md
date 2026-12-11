@@ -358,3 +358,34 @@ ctest --test-dir build --output-on-failure
 在本地 TLS 终止服务上产生正常多路复用、快速取消、超长 header 和连接洪泛场景；同时采集网络侧连接指标与服务端 active streams、RST_STREAM、HPACK、CPU/memory 指标。
 
 验收：明确 TLS 未解密时不能直接识别加密 frame；告警关联时间窗口与终止点资源指标；报告 P99、业务成功率和误报率。
+
+
+## Lab 31：TLS ClientHello / JA4 / PQC 可见性（离线）
+
+准备传统密钥组、混合/PQC 相关组、GREASE、缺失扩展、TCP 分段 ClientHello 和握手失败样本。
+
+验收：先做有界 TCP stream framing；JA4 记录规范版本；区分 supported_groups 声明、ServerHello 可见协商证据和端点确认；标注 TLS 1.3 加密握手消息造成的观测限制。
+
+## Lab 32：动态 DDoS 策略控制器（离线仿真）
+
+输入正常高峰、攻击突发、分布式低速、链路拥塞、CPU 压力和缺失指标时间序列，运行 NORMAL/WATCH/MITIGATE/RECOVER/MANUAL 状态机。
+
+验收：策略变化有最大步长、hysteresis、cooldown 和上下限；API 故障保持 last-known-good；输出每次决策原因；报告误伤、收敛时间、变更次数和回滚次数。
+
+## Lab 33：证据链完整性与审计
+
+生成连续事件，包含 policy version、rule ID、窗口、观测点、可见性限制和动作。模拟事件丢失、重排、字段篡改和时钟偏差。
+
+验收：hash chain 能发现局部修改/重排；明确它不能防止整链重写；演示独立外部锚定；敏感 payload 不默认入库。
+
+## Lab 34：转发拓扑与回程路径验证（隔离环境）
+
+在虚拟网络或专用双 NIC 测试环境搭建 inline、mirror 和 routed/BGP diversion 三种拓扑，保存双向 PCAP 与路由快照。
+
+验收：证明镜像口没有原始报文丢弃权；验证请求/响应实际路径；注入 link down、进程退出和路由撤销；不得在远程 ECS 唯一管理网卡实施。
+
+## Lab 35：RSS / Flow Director / rte_flow 能力探测
+
+查询目标设备的 RX/TX queue limits、RSS hash types、RETA、offload capabilities 和 rte_flow validate 结果。先用软件分类建立基线，再逐项启用硬件能力。
+
+验收：记录 NIC、firmware、PMD、DPDK 版本；验证规则是否实际 offload、队列命中和计数器；硬件不支持或表满时软件回退正确；对比吞吐、CPU、丢包与规则容量。
