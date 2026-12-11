@@ -14,7 +14,7 @@ You will learn why DPDK uses user-space polling and burst I/O; how to inspect an
 
 Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers and structures, Git, CMake, and GCC. Prior DPDK experience is not required.
 
-## Chapters
+## 48-Chapter Course Structure\n\nThe complete curriculum is organized into four parts: Fundamentals (01–08), Intermediate (09–18), Advanced (19–30), and Network Security Practicum (31–48). See the [course roadmap](course-roadmap.md).\n\n## Chapters
 
 | Chapter | Topic |
 |---|---|
@@ -47,7 +47,7 @@ Basic Linux command-line skills, Ethernet/IP/TCP/UDP fundamentals, C pointers an
 | [27. Rule lifecycle and RCU](27-rule-lifecycle-rcu.en.md) | Immutable rules, QSBR, safe reclamation |
 | [28. Flow-state lifecycle](28-flow-state-lifecycle.en.md) | Flow aging, state exhaustion, bounded reclamation |
 | [29. Attack detection engine](29-attack-detection-engine.en.md) | Multi-signal correlation, adaptive thresholds, evidence |
-| [30. End-to-end defense system](30-end-to-end-defense-system.en.md) | Control/data planes, testing, release gates |
+| [30. End-to-end defense system](30-end-to-end-defense-system.en.md) | Control/data planes, testing, release gates |\n| [31. Security lab environment](31-security-lab-environment.en.md) | Topology, isolation, inventory, safety boundaries |\n| [32. VLAN and tunnel parsing](32-vlan-tunnel-parsing.en.md) | VLAN/QinQ, VXLAN/GRE, encapsulation bounds |\n| [33. IP fragmentation and evasion](33-fragmentation-evasion.en.md) | IPv4/IPv6 fragments, reassembly budgets |\n| [34. SYN flood defense lab](34-syn-flood-defense-lab.en.md) | Initial SYN, hierarchical limits, evidence |
 | [Example code](examples/README.md) | Standalone C examples |
 | [Labs](labs/README.md) | Environment, build, validation, safety |
 | [Exercises and answers](exercises.md) | Chapter review |
