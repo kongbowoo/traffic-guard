@@ -389,3 +389,34 @@ ctest --test-dir build --output-on-failure
 查询目标设备的 RX/TX queue limits、RSS hash types、RETA、offload capabilities 和 rte_flow validate 结果。先用软件分类建立基线，再逐项启用硬件能力。
 
 验收：记录 NIC、firmware、PMD、DPDK 版本；验证规则是否实际 offload、队列命中和计数器；硬件不支持或表满时软件回退正确；对比吞吐、CPU、丢包与规则容量。
+
+
+## Lab 36：SR-IOV / Virtio 数据路径比较
+
+在可恢复的虚拟化实验环境中盘点 PF/VF、IOMMU group、NUMA、Virtio feature negotiation、vhost backend 和队列数。分别测量 Virtio 与 SR-IOV 的吞吐、P99、CPU、NUMA 和故障恢复。
+
+验收：记录 host/guest 驱动和固件；验证 DMA/IOMMU 隔离；说明 live migration 与可观测性限制；不在唯一管理 NIC 上做 VFIO 绑定。
+
+## Lab 37：Kubernetes Pod 生命周期与策略同步
+
+使用 kind/minikube 或隔离集群，执行 Pod scale、rolling update、删除重建、IP 复用、EndpointSlice 变化和 watch 断连。
+
+验收：以 Pod UID 区分实例；list/watch 重同步幂等；策略快照原子切换；Pod 删除后旧策略撤销；记录事件到数据面生效的收敛时间与陈旧策略时长。
+
+## Lab 38：协议解析器 Fuzz 与 PCAP 回归
+
+为 DNS、TLS、IPv4/IPv6 和 VLAN/tunnel parser 构建纯函数 harness。使用 sanitizer 和 coverage-guided fuzz，加入截断、越界、循环指针、深层封装和超大计数字段。
+
+验收：crash 有最小化复现样本；固定回归语料通过；无 sanitizer 报告；记录 fuzz 时间预算、覆盖率和 commit SHA；敏感 PCAP 受控访问。
+
+## Lab 39：SIMD / Prefetch 性能对照
+
+选择经 profiling 确认的分类或 hash 热点，建立 scalar baseline，再逐项加入 SIMD、批处理或 prefetch。
+
+验收：保留标量 fallback；固定 CPU affinity、频率、NUMA、报文大小和流数；报告 cycles/packet、Mpps、loss、P99、cache/branch miss；重复测量后才接受优化。
+
+## Lab 40：可取证 DDoS 综合原型验收
+
+使用固定 PCAP/合成语料，运行 SYN、UDP、DNS、TLS 检测模块和策略状态机；注入 API 故障、策略回滚、事件丢失与篡改。
+
+验收：检测结果可重复；每次动作可关联 rule_id/policy_version/window；误报、漏报、检测延迟、P99、CPU、内存和回滚时间有报告；真实 NIC/PMD 功能单独标注硬件验收状态。
