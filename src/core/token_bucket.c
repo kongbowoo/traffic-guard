@@ -14,7 +14,7 @@ token_bucket_init(struct token_bucket *bucket, uint64_t capacity,
                   uint64_t rate_per_sec, uint64_t now_ns)
 {
     if (bucket == NULL || capacity == 0 ||
-        rate_per_sec > UINT64_MAX / NS_PER_SECOND) {
+        rate_per_sec > (UINT64_MAX - (NS_PER_SECOND - 1)) / NS_PER_SECOND) {
         return -1;
     }
 
