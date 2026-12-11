@@ -117,7 +117,9 @@ int main(void)
     RUN_TEST(test_parser_accepts_valid_tcp_packet);
     RUN_TEST(test_parser_rejects_invalid_ipv4_header_length);
     RUN_TEST(test_parser_rejects_ipv4_total_length_beyond_capture);
-    RUN_TEST(test_parser_rejects_invalid_tcp_data_offset);\n    RUN_TEST(test_parser_identifies_initial_syn);\n    RUN_TEST(test_parser_does_not_classify_syn_ack_as_initial_syn);
+    RUN_TEST(test_parser_rejects_invalid_tcp_data_offset);
+    RUN_TEST(test_parser_identifies_initial_syn);
+    RUN_TEST(test_parser_does_not_classify_syn_ack_as_initial_syn);
     RUN_TEST(test_parser_rejects_null_arguments);
     return UNITY_END();
 }
