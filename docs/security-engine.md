@@ -9,7 +9,7 @@ The security library is independent of capture and runs on caller-supplied compl
 | DNS | Standalone per-zone approximate unique-name feature |
 | Policy | Offline bounded budget simulation |
 | TLS/PQC | Planned |
-| Evidence and audit | Planned |
+| Evidence and audit | Deterministic JSON event serialization; persistence and integrity planned |
 | Capture integration and mitigation | Planned |
 
 Rate thresholds are deployment-specific; a suspicious result is not proof of an attack. Initial SYN counts must exclude SYN-ACK. UDP includes legitimate QUIC and DNS. Window boundaries and service identity are caller responsibilities.
@@ -25,3 +25,7 @@ Policy steps require valid metrics, suspicious traffic and overload for tighteni
     ctest --test-dir build --output-on-failure
 
 No NIC or live traffic is required for the new tests. Real NIC performance and mitigation remain unverified.
+
+## Audit events
+
+The event serializer records sequence, sensor, service, window, detector, reason, risk, policy version and proposed action. It rejects invalid records and truncated output. Sequence allocation, clock provenance, durable storage, cryptographic integrity and external anchoring remain caller responsibilities or future work. A proposed action is not proof of enforcement.
