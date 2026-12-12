@@ -83,6 +83,9 @@ add_library(analyzer_lib STATIC
 configure_project_target(analyzer_lib)
 target_link_libraries(analyzer_lib PUBLIC core_lib)
 
+add_library(security_lib STATIC src/security/detection.c)
+configure_project_target(security_lib)
+
 add_library(stats_lib STATIC
     src/stats/counters.c
     src/stats/traffic_stats.c
@@ -134,6 +137,10 @@ install(TARGETS traffic_analyzer RUNTIME DESTINATION bin)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+    add_executable(test_detection_engine tests/test_detection_engine.c)
+    configure_project_target(test_detection_engine)
+    target_link_libraries(test_detection_engine PRIVATE security_lib)
+    add_test(NAME security_detection_engine COMMAND test_detection_engine)
 endif()
 
 message(STATUS "Traffic Analyzer ${PROJECT_VERSION}")
