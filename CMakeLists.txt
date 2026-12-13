@@ -83,7 +83,7 @@ add_library(analyzer_lib STATIC
 configure_project_target(analyzer_lib)
 target_link_libraries(analyzer_lib PUBLIC core_lib)
 
-add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c)
+add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c)
 configure_project_target(security_lib)
 
 add_library(stats_lib STATIC
@@ -153,6 +153,10 @@ if(BUILD_TESTING)
     configure_project_target(test_security_event)
     target_link_libraries(test_security_event PRIVATE security_lib)
     add_test(NAME security_event COMMAND test_security_event)
+    add_executable(test_tls_features tests/test_tls_features.c)
+    configure_project_target(test_tls_features)
+    target_link_libraries(test_tls_features PRIVATE security_lib)
+    add_test(NAME security_tls_features COMMAND test_tls_features)
 endif()
 
 message(STATUS "Traffic Analyzer ${PROJECT_VERSION}")
