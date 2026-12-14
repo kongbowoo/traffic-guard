@@ -57,3 +57,15 @@ DPDK 模式下 packet_processor()：
 3. 追踪每个 RX mbuf 的释放路径。
 4. 解释应用为什么拒绝多队列配置。
 5. 设计 worker-local collector 接口草图，但先不要修改生产代码。
+
+## 工程深入与验证
+
+![图 7-1 采集与分析模块边界](figures/ch07/fig-07-01.zh-CN.svg)
+
+*图 7-1 采集与分析模块边界（教学示意）*
+
+代码走读时建立资源所有权清单：adapter 管理端口与池，packet processor 管理收到的 mbuf，解析器只在有效生命周期内读取数据，collector 保存长期统计所需的独立数据。renderer 不应在跨线程场景读取已失效的借用指针。
+
+实验：在仓库执行 git rev-parse HEAD 记录版本，分别以 USE_DPDK=OFF 和具备 DPDK 开发包的环境配置构建。检查 CMake 输出确认是否实际启用 DPDK；自动回退到 libpcap 不算 DPDK 构建通过。记录 CTest 输出与未验证项。
+
+验证状态：本节实验为待执行的教学方案，未声称完成真实网卡测试。
