@@ -10,15 +10,9 @@ DPDK（Data Plane Development Kit）提供用于快速用户态数据包处理�
 
 ## 1.2 典型数据路径
 
-~~~mermaid
-flowchart LR
-  NIC["NIC RX Queue"] --> PMD["PMD polling"]
-  PMD --> MBUF["rte_mbuf"]
-  MBUF --> APP["User-space application"]
-  APP --> ANALYZE["Parse / classify / forward"]
-  ANALYZE --> TX["TX burst"]
-  TX --> NIC2["NIC TX Queue"]
-~~~
+![图 1-1 DPDK 报文处理路径](figures/ch01/fig-01-01.zh-CN.svg)
+
+*图 1-1 DPDK 报文处理路径*
 
 - **PMD**：Poll Mode Driver，面向设备实现轮询收发的驱动。
 - **RX/TX queue**：设备接收/发送报文的队列。
@@ -68,19 +62,9 @@ PMD 通常将报文 DMA 到应用可访问的 mbuf 数据缓冲区，应用可�
 
 ## 1.8 两种路径究竟差在哪里
 
-~~~mermaid
-flowchart TB
- subgraph K["常规 Linux socket 路径"]
- K1["NIC DMA"] --> K2["内核驱动 / NAPI"]
- K2 --> K3["协议栈与 socket 队列"]
- K3 --> K4["用户态应用"]
- end
- subgraph D["典型 DPDK PMD 路径"]
- D1["NIC DMA"] --> D2["应用可访问的缓冲区"]
- D2 --> D3["PMD 批量取得 mbuf"]
- D3 --> D4["用户态解析与分类"]
- end
-~~~
+![图 1-2 Linux 与 DPDK 数据路径对比](figures/ch01/fig-01-02.zh-CN.svg)
+
+*图 1-2 Linux 与 DPDK 数据路径对比*
 
 Linux NAPI 本身也采用轮询与批处理，不能把内核路径简单描述为每包一次中断。DPDK 的区别在于典型设备收发路径由用户态应用控制，应用可以省去不需要的通用协议栈处理，并控制队列、内存和调度方式。Linux 的 AF_XDP、XDP 等也是值得比较的高性能方案。
 
