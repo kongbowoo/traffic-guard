@@ -62,6 +62,50 @@ grep -E 'HugePages|Hugepagesize' /proc/meminfo
 
 云主机的虚拟网卡未必能作为 PCI 设备交给 VFIO/DPDK PMD。**不要把远程 ECS 唯一管理网卡绑定到 vfio-pci 或 UIO**，这可能立即中断 SSH。先确认实例规格、网卡类型、驱动和云厂商 DPDK 支持。
 
+## 2.7 EAL 初始化的资源模型
+
+![图 2-1 EAL 初始化资源模型](figures/ch02/fig-02-01.zh-CN.svg)
+
+*图 2-1 EAL 初始化资源模型。资源依赖示意，不代表内部函数的严格调用顺序。*
+
+EAL 将操作系统资源组织为数据面可使用的环境。lcore 是 DPDK 的逻辑执行单元，不必与物理核心一一对应；CPU affinity 决定线程允许在哪些逻辑 CPU 上运行。NUMA 节点则决定内存访问距离。初始化时应同时检查 CPU 允许集合和设备所在节点。
+
+DMA 使用设备可见的 IOVA，不能简单把用户态虚拟地址当作设备地址。IOMMU 可提供地址转换与隔离；具体映射方式取决于驱动和 IOVA 模式。大页有助于减少 CPU TLB 压力，但不保证所有设备映射都使用同样大小的页。
+
+## 2.8 无网卡 EAL 实验
+
+保存为 eal_probe.c。使用目标版本的 DPDK 开发包编译：
+
+~~~c
+#include <stdio.h>
+#include <rte_eal.h>
+#include <rte_lcore.h>
+int main(int argc, char **argv)
+{
+    if (rte_eal_init(argc, argv) < 0) return 1;
+    printf("main lcore=%u, enabled=%u\n",
+           rte_get_main_lcore(), rte_lcore_count());
+    return rte_eal_cleanup() < 0 ? 1 : 0;
+}
+~~~
+
+~~~bash
+cc eal_probe.c -o eal_probe $(pkg-config --cflags --libs libdpdk)
+# 将 2 替换为当前进程允许使用的 CPU
+./eal_probe -l 2 --no-pci --no-huge --no-shconf
+~~~
+
+预期 enabled=1；该实验仅验证 EAL 与 lcore 初始化，不验证 DMA 或真实网卡。命令及 API 适用性须在安装版本核验。
+
+| 现象 | 排查方向 |
+|---|---|
+| libdpdk 找不到 | 开发包与 pkg-config 路径 |
+| lcore 不可用 | CPU affinity、容器 cpuset |
+| 大页不足 | 页大小、NUMA 节点与预留量 |
+| 无可用端口 | PMD、设备绑定、权限与设备支持 |
+
+参考：[EAL 参数](https://doc.dpdk.org/guides/linux_gsg/linux_eal_parameters.html)、[EAL API](https://doc.dpdk.org/api/rte__eal_8h.html)。
+
 ## 本章练习
 
 1. 记录 OS、内核、CPU/NUMA、NIC 和驱动。
