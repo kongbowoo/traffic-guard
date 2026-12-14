@@ -13,23 +13,10 @@ lscpu | grep -i numa
 
 常见设计是一条 RX queue 由一个 worker lcore 独占轮询，减少同一队列上的竞争。
 
-~~~mermaid
-flowchart TB
-  NIC["NIC"] --> RSS["RSS hash / indirection"]
-  RSS --> Q0["RX queue 0"]
-  RSS --> Q1["RX queue 1"]
-  RSS --> Q2["RX queue 2"]
-  Q0 --> C0["Worker lcore 1"]
-  Q1 --> C1["Worker lcore 2"]
-  Q2 --> C2["Worker lcore 3"]
-  C0 --> S0["Worker-local state 0"]
-  C1 --> S1["Worker-local state 1"]
-  C2 --> S2["Worker-local state 2"]
-  S0 --> AGG["Periodic aggregator"]
-  S1 --> AGG
-  S2 --> AGG
-  AGG --> SNAP["Immutable snapshot"]
-~~~
+![图 6-1 RSS 队列与本地状态](figures/ch06/fig-06-01.zh-CN.svg)
+
+*图 6-1 RSS 队列与本地状态（教学示意）*
+
 
 这是未来多队列设计示意，并非当前 Traffic Analyzer 的运行结构。
 
@@ -65,3 +52,11 @@ RSS 可帮助同一流稳定落到同一队列，减少跨 worker 状态竞争�
 2. 解释 RSS 为什么能降低共享 flow table 的竞争。
 3. 说明 NUMA 远端访问的代价。
 4. 对照 docs/architecture.md 列出开放多队列前的改造项。
+
+## 工程深入与验证
+
+RSS 不保证双向五元组落在同一队列，除非设备配置和哈希模式明确支持所需的对称性。对于双向流状态，可选择对称 RSS、软件重新分发或独立方向统计。队列负载偏斜应使用每队列 PPS、丢包和处理周期衡量，而不是仅看总吞吐。
+
+实验：在隔离环境记录每队列报文数，比较单一流和多流分布。通过 lscpu -e 与设备 numa_node 核对 CPU 和 NIC 的位置；-1 表示设备 NUMA 信息未知，不应直接解释为节点 0。
+
+验证状态：本节实验为待执行的教学方案，未声称完成真实网卡测试。
