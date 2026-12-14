@@ -66,3 +66,15 @@ include/dpdk_adapter.h 中 dpdk_context 保存 port、pool、queue 数量和初�
 2. 为什么先 configure，再 setup queues，最后 start？
 3. 标记项目初始化失败时的资源清理路径。
 4. 自动回退到第一个可用 port 有什么风险？
+
+## 工程深入与验证
+
+![图 4-1 描述符环与缓冲区](figures/ch04/fig-04-01.zh-CN.svg)
+
+*图 4-1 描述符环与缓冲区（教学示意）*
+
+描述符是设备与驱动共享的控制记录，通常包含设备可见的缓冲区地址和状态。RX 描述符完成后，PMD 获取报文并补充可用缓冲区；具体所有权位和门铃寄存器由硬件定义。应用不应直接修改描述符。若队列有 1024 个描述符、平均每包使用一个描述符，10G 最小帧理论上约 68.8 微秒即可消耗 1024 个接收位置；这只是未补充缓冲区时的数量级估算，并非实际丢包时限。
+
+实验：查询 rte_eth_dev_info_get 返回的 rx_desc_lim、tx_desc_lim、max_rx_queues 与 max_tx_queues；调用 rte_eth_dev_adjust_nb_rx_tx_desc 后记录实际描述符数。任何负返回值都应终止后续配置并清理已取得的资源。参考 [Ethdev API](https://doc.dpdk.org/api/rte__ethdev_8h.html)。
+
+验证状态：本节实验为待执行的教学方案，未声称完成真实网卡测试。
