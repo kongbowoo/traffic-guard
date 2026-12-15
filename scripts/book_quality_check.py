@@ -127,6 +127,16 @@ def check_svg() -> None:
             if (chapter, language) not in chapter_primary:
                 error(f"chapter {chapter}: missing primary {language} SVG (fig-{chapter}-01.{language}.svg)")
 
+    for md in BOOK.glob("[0-9][0-9]-*.md"):
+        match = re.match(r"([0-9]{2})-", md.name)
+        if not match:
+            continue
+        chapter = match.group(1)
+        language = "en" if md.name.endswith(".en.md") else "zh-CN"
+        expected = f"figures/ch{chapter}/fig-{chapter}-01.{language}.svg"
+        if expected not in md.read_text(encoding="utf-8"):
+            error(f"{md.relative_to(ROOT)}: missing embedded primary {language} chapter SVG")
+
     print(f"SVG files parsed: {len(files)}")
     print(f"Primary chapter SVG pairs checked: {len(chapter_primary)}")
 
