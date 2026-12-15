@@ -1,5 +1,9 @@
 # Chapter 33: IPv4/IPv6 Fragmentation, Reassembly Budgets, and Evasion
 
+![Figure 33-1](figures/ch33/fig-33-01.en.svg)
+
+*Figure 33-1 (conceptual illustration).*
+
 Fragmentation splits one IP datagram across packets. A packet-only inspection may not see the transport header or full application payload; unbounded reassembly can exhaust memory and CPU.
 
 ## 33.1 Processing path
