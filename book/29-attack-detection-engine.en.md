@@ -1,5 +1,9 @@
 # Chapter 29: Network Attack Detection and Multi-Signal Correlation
 
+![Figure 29-1](figures/ch29/fig-29-01.en.svg)
+
+*Figure 29-1 (conceptual illustration).*
+
 A detection engine should combine packet features, flow behavior, service pressure and policy outcomes into an explainable decision. Keep detection signals, attack conclusions and mitigation actions distinct.
 
 ## 29.1 Layered architecture
