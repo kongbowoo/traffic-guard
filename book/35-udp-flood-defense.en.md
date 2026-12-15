@@ -1,5 +1,9 @@
 # Chapter 35: UDP Flood and Reflection/Amplification Defense
 
+![Figure 35-1](figures/ch35/fig-35-01.en.svg)
+
+*Figure 35-1 (conceptual illustration).*
+
 UDP has no handshake and can be used for high-PPS floods or reflection/amplification. Distinguish direct floods, reflected responses, legitimate bursts and high-volume UDP services.
 
 ## Detection path
