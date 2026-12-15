@@ -11,15 +11,9 @@ Token Bucket 有三个核心参数：
 
 每个待限制的 SYN 消耗一个 token。没有 token 时返回限速结果。调用者必须使用单调递增时钟，并明确哪些包参与计数（例如仅 TCP SYN 且 ACK 未置位的初始连接请求）。
 
-~~~mermaid
-flowchart TD
-  P["Parsed TCP packet"] --> S{"SYN=1 and ACK=0?"}
-  S -->|No| PASS["Continue normal pipeline"]
-  S -->|Yes| B["Worker-local token bucket"]
-  B --> T{"Token available?"}
-  T -->|Yes| A["Allow and decrement token"]
-  T -->|No| D["Rate-limit / drop and count"]
-~~~
+![图 22-1 令牌补充与消耗](figures/ch22/fig-22-01.zh-CN.svg)
+
+*图 22-1 令牌补充与消耗（教学示意）*
 
 ## 22.2 本仓库实现
 
@@ -104,3 +98,9 @@ API：`include/core/syn_rate_limiter.h`；实现：`src/core/syn_rate_limiter.c`
 有界表只能保证防护设备不会因源地址基数无限增长而无限分配内存，不能单独抵御源地址随机化造成的状态抖动。生产部署还应叠加目的服务级全局 SYN 限额、入口反欺骗、SYN cookie/上游清洗信号，并监控表项替换率。
 
 本轮新增的是解析元数据和可复用的源地址限速组件；尚未把它接入 DPDK worker 的逐包 DROP 路径，也没有声称已在真实网卡上验证性能。真正接入前需要增加明确的运行参数、限速命中计数和可回滚策略。
+
+## 工程深入与验证
+
+容量 C、速率 r、经过时间 dt 的理想更新为 T=min(C,T+r×dt)，允许条件 T>=1。整数实现必须保留小数补充余量或等价精度，避免高频调用导致补充量被反复截断。测试零时间间隔、长时间空闲、时钟回退与算术溢出。
+
+验证状态：示例推导与测试设计，尚未执行硬件实验。
