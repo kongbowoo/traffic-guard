@@ -30,7 +30,7 @@ rte_ring_create() 的 size 通常要求为 2 的幂；传统默认模式下可�
 ## 13.5 实验
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/04-ring-basic.c \\
+cc -O2 -Wall -Wextra examples/04-ring-basic.c \
   $(pkg-config --cflags --libs libdpdk) -o build/ring-basic
 sudo ./build/ring-basic -l 0 -n 4
 ~~~
