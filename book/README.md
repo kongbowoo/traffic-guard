@@ -85,7 +85,7 @@
 | [48 综合项目：可取证 DDoS 防护原型](48-capstone-forensic-ddos-prototype.md) | 检测插件、策略控制、证据链与验收 |
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
-| [习题答案](exercises.md) | 第 1～48 章自测题参考答案 |
+| [习题答案](exercises.md) | 第 1～48 章自测题参考答案 |\n| [第二轮深度审校记录](review/second-pass-review.md) | 全书技术审校发现、修订和待验证事项 |
 
 ## 项目代码映射
 
