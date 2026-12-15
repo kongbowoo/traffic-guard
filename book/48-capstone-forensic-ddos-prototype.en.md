@@ -1,5 +1,9 @@
 # Chapter 48: Capstone — An Auditable DDoS Defense Prototype
 
+![Figure 48-1](figures/ch48/fig-48-01.en.svg)
+
+*Figure 48-1 (conceptual illustration).*
+
 This chapter integrates the 48-chapter curriculum into a DPDK traffic-analysis and DDoS-defense prototype. The target is a runnable offline-analysis and controlled-lab workflow. Do not describe features that are not connected to the data plane as production defense capabilities.
 
 ## 48.1 Overall architecture
