@@ -1,5 +1,9 @@
 # Chapter 30: Building an End-to-End DPDK Network Security System
 
+![Figure 30-1](figures/ch30/fig-30-01.en.svg)
+
+*Figure 30-1 (conceptual illustration).*
+
 This chapter combines packet ingress, parsing, state, detection, policy, observability, rollback and validation into an engineering system. It distinguishes the reference architecture from features already implemented in the repository.
 
 ## 30.1 Reference architecture
