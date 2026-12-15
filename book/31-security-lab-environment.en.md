@@ -1,5 +1,9 @@
 # Chapter 31: Network-Security Lab Environment and Safety Boundaries
 
+![Figure 31-1](figures/ch31/fig-31-01.en.svg)
+
+*Figure 31-1 (conceptual illustration).*
+
 This chapter establishes a repeatable, isolated and recoverable lab. The goal of attack-defense experiments is to validate defensive logic, not to send attack traffic to public or production systems.
 
 ## 31.1 Lab topology
