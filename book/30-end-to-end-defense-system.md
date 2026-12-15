@@ -4,29 +4,9 @@
 
 ## 30.1 参考总体架构
 
-~~~mermaid
-flowchart TB
- subgraph CP["Control Plane"]
- CFG["Config / API"] --> VALID["Validation + Versioning"]
- VALID --> RULE["Rule & Policy Manager"]
- RULE --> SNAP["Immutable snapshots"]
- end
- subgraph DP["DPDK Data Plane"]
- NIC["NIC / PMD"] --> RX["RX queues + RSS"]
- RX --> W["Worker-local pipeline"]
- W --> PARSE["Bounded parser"]
- PARSE --> FLOW["Flow / source state"]
- FLOW --> DET["Detection features"]
- DET --> POL["Policy decision"]
- POL --> TX["TX / forward"]
- POL --> DROP["Drop + reason counters"]
- end
- SNAP --> W
- W --> MET["Worker-local metrics"]
- MET --> EXP["Exporter / Event collector"]
- RULE --> AUD["Audit log"]
- EXP --> DASH["Monitoring / Dashboard"]
-~~~
+![图 30-1 端到端防护系统边界](figures/ch30/fig-30-01.zh-CN.svg)
+
+*图 30-1 端到端防护系统边界（教学示意）*
 
 ## 30.2 快速路径职责
 
@@ -129,3 +109,9 @@ flowchart TB
 3. 为 flow table 满、mempool 低水位和 TX 背压分别设计 fallback。
 4. 设计从检测事件追溯到 policy version 的证据链。
 5. 给出将原型升级为生产系统所需的硬件、性能、安全和运维验收门禁。
+
+## 第二轮深度审校补充
+
+系统验收应建立需求到证据的追踪矩阵：每项需求关联模块、配置项、测试用例、原始结果和发布版本。故障注入覆盖配置错误、worker 停止、队列背压、mempool 低水位、监控出口阻塞和规则回收延迟。未在目标 PMD 上验证的能力标记为未验证。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
