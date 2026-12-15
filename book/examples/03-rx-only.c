@@ -39,6 +39,7 @@ main(int argc, char **argv)
     uint16_t nb_tx_desc = 0;
     int ret = EXIT_FAILURE;
     int port_started = 0;
+    int port_configured = 0;
     uint64_t packets = 0;
     uint64_t bytes = 0;
 
@@ -77,6 +78,8 @@ main(int argc, char **argv)
         fprintf(stderr, "Port configure failed: %d\n", ret);
         goto cleanup_pool;
     }
+
+    port_configured = 1;
 
     ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_desc, &nb_tx_desc);
     if (ret < 0) {
@@ -124,13 +127,17 @@ main(int argc, char **argv)
     printf("Final RX packets=%" PRIu64 " bytes=%" PRIu64 "\n", packets, bytes);
 
 cleanup_port:
-    if (port_started)
-        rte_eth_dev_stop(port_id);
-    rte_eth_dev_close(port_id);
+    if (port_configured) {
+        if (port_started && rte_eth_dev_stop(port_id) != 0)
+            ret = EXIT_FAILURE;
+        if (rte_eth_dev_close(port_id) != 0)
+            ret = EXIT_FAILURE;
+    }
 cleanup_pool:
     if (pool != NULL)
         rte_mempool_free(pool);
 cleanup_eal:
-    rte_eal_cleanup();
+    if (rte_eal_cleanup() != 0)
+        ret = EXIT_FAILURE;
     return ret;
 }
