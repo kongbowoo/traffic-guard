@@ -4,20 +4,9 @@
 
 ## 48.1 总体架构
 
-~~~mermaid
-flowchart TB
- IN["PCAP / libpcap / DPDK RX"] --> PARSE["Bounded protocol parsers"]
- PARSE --> FEAT["Flow and window features"]
- FEAT --> DET["Detection modules"]
- DET --> DEC["Risk decision / reason codes"]
- DEC --> POL["Versioned policy controller"]
- POL --> DP["Rate-limit / forward / drop adapter"]
- DEC --> EV["Evidence event builder"]
- DP --> CNT["Counters / service metrics"]
- CNT --> POL
- EV --> AUD["Append-only audit / export"]
- CTRL["CLI / REST / config"] --> POL
-~~~
+![图 48-1 综合防护原型与验收证据](figures/ch48/fig-48-01.zh-CN.svg)
+
+*图 48-1 综合防护原型与验收证据（教学示意）*
 
 ## 48.2 功能边界与实施分期
 
@@ -62,3 +51,9 @@ flowchart TB
 4. 实现带版本号的策略状态机和 last-known-good 回滚。
 5. 为每次决策生成可追溯事件，并测试局部篡改检测。
 6. 编写性能与误报评估报告，明确哪些结果尚未在真实 NIC 上验证。
+
+## 第二轮深度审校补充
+
+综合项目的每个能力都应标注成熟度：离线可运行、模拟验证、目标 NIC 验证或生产验证。验收报告需绑定 commit SHA、配置摘要、数据集版本、工具版本和原始结果。若仅有离线 PCAP 结果，不得宣称已验证在线丢包、硬件卸载、回程对称或 failover。
+
+审校状态：已补充质量门禁与验证边界；真实执行结果待记录。
