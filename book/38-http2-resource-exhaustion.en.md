@@ -1,5 +1,9 @@
 # Chapter 38: HTTP/2 Resource-Exhaustion Detection and Network Defense
 
+![Figure 38-1](figures/ch38/fig-38-01.en.svg)
+
+*Figure 38-1 (conceptual illustration).*
+
 HTTP/2 multiplexes streams over a TCP connection. Frame processing, stream lifecycle and compression state create resource-exhaustion surfaces. Network defense must correlate connection behavior with protocol-termination telemetry.
 
 ## Visibility-aware architecture
