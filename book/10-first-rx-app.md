@@ -4,20 +4,9 @@
 
 ## 10.1 初始化顺序
 
-~~~mermaid
-flowchart TD
-  A["EAL init"] --> B["枚举可用 port"]
-  B --> C["创建 mbuf pool"]
-  C --> D["rte_eth_dev_configure"]
-  D --> E["rte_eth_rx_queue_setup"]
-  E --> F["rte_eth_dev_start"]
-  F --> G["RX burst loop"]
-  G --> H["解析/统计"]
-  H --> I["释放每个 mbuf"]
-  I --> G
-  G --> J["停止 port"]
-  J --> K["释放 pool / EAL cleanup"]
-~~~
+![图 10-1 RX 批处理与回收](figures/ch10/fig-10-01.zh-CN.svg)
+
+*图 10-1 RX 批处理与回收（教学示意）*
 
 ## 10.2 示例
 
@@ -66,3 +55,9 @@ sudo ./build/rx-only -l 2 -n 4
 - 记录 NIC、PMD、DPDK 版本、包长、pps、运行时长及 missed/error 计数。
 
 本实验验证真实设备收包；仅仅编译成功不算通过。
+
+## 工程深入与验证
+
+区分硬件接收计数、PMD 返回计数和应用处理计数。使用相同时间窗口记录差值，注意驱动计数器语义和复位。测试时先以低速合法流量确认收包，再记录稳定窗口的 PPS；空 burst 不代表设备故障。退出时停止端口并关闭设备，再释放不再被驱动引用的池。
+
+验证状态：实验方案待执行；未进行真实 DPDK 环境验证。
