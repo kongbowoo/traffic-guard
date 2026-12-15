@@ -4,17 +4,9 @@
 
 ## 29.1 分层检测架构
 
-~~~mermaid
-flowchart TD
- P["Packet parsing / normalization"] --> F["Cheap stateless filters"]
- F --> S["Flow / source / service counters"]
- S --> B["Behavioral features"]
- B --> D["Detection rules / score"]
- D --> E["Evidence record"]
- E --> A["Mitigation policy"]
- A --> M["Allow / rate-limit / drop / challenge upstream"]
- M --> O["Counters + event export"]
-~~~
+![图 29-1 检测证据与缓解闭环](figures/ch29/fig-29-01.zh-CN.svg)
+
+*图 29-1 检测证据与缓解闭环（教学示意）*
 
 快速路径先执行确定性、低成本检查；复杂聚合和模型计算放在 worker-local 累计或低频控制面中。不能在每包路径运行无界正则、同步数据库查询或远程 LLM 调用。
 
@@ -82,3 +74,9 @@ flowchart TD
 3. 为什么复杂统计和远程模型不应进入逐包快路径？
 4. 如何用 hysteresis 防止动态阈值振荡？
 5. 设计一个能够从告警追溯到策略版本和原始计数窗口的证据结构。
+
+## 第二轮深度审校补充
+
+检测评估应避免数据泄漏：训练/调参窗口与评估窗口按时间或业务实体隔离。除 precision/recall 外，报告基准流量下误报率、每分钟误报事件数、检测延迟分布和业务成功率。资源压力是相关信号，不等同攻击因果；需通过受控对照实验验证策略效果。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
