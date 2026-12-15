@@ -26,10 +26,10 @@ main(int argc, char **argv)
     int ret = EXIT_FAILURE;
 
     if (rte_eal_init(argc, argv) < 0)
-        rte_exit(EXIT_FAILURE, "EAL initialization failed\\n");
+        rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
 
     if (rte_timer_subsystem_init() < 0) {
-        fprintf(stderr, "timer subsystem init failed\\n");
+        fprintf(stderr, "timer subsystem init failed\n");
         goto cleanup_eal;
     }
 
@@ -37,14 +37,14 @@ main(int argc, char **argv)
     ticks = rte_get_timer_hz();
     if (rte_timer_reset(&timer, ticks, SINGLE, rte_lcore_id(),
                         timer_callback, NULL) < 0) {
-        fprintf(stderr, "timer reset failed\\n");
+        fprintf(stderr, "timer reset failed\n");
         goto cleanup_timer;
     }
 
     while (!timer_fired)
         rte_timer_manage();
 
-    printf("Timer fired on lcore %u\\n", rte_lcore_id());
+    printf("Timer fired on lcore %u\n", rte_lcore_id());
     ret = EXIT_SUCCESS;
 
 cleanup_timer:
