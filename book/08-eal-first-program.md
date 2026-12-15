@@ -18,6 +18,7 @@ EAL 初始化应在使用 DPDK 的 lcore、内存、设备 API 之前完成。EA
 ~~~c
 #include <stdio.h>
 #include <stdlib.h>
+#include <rte_debug.h>
 #include <rte_eal.h>
 #include <rte_lcore.h>
 
