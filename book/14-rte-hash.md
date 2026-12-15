@@ -36,7 +36,7 @@ Hash key 必须有稳定、确定的字节布局。五元组 key 应显式处理
 ## 14.5 编译与运行
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/05-hash-basic.c \\
+cc -O2 -Wall -Wextra examples/05-hash-basic.c \
   $(pkg-config --cflags --libs libdpdk) -o build/hash-basic
 sudo ./build/hash-basic -l 0 -n 4
 ~~~
