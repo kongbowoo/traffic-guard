@@ -51,4 +51,22 @@ for group in range(4):
         sheet.paste(pair, (x, y))
     sheet.save(OUT / f"contact-sheet-ch{group*12+1:02d}-{group*12+12:02d}.jpg", quality=92)
 
-print(f"Rendered {len(pairs)*2} SVGs and created 4 bilingual contact sheets in {OUT}")
+# Render every supplemental SVG too; the first chapter contains a second figure pair.
+supplemental = []
+for svg in sorted(FIG.rglob("*.svg")):
+    if svg.name.endswith(".en.svg") or svg.name.endswith(".zh-CN.svg"):
+        if svg.name.endswith("-01.en.svg") or svg.name.endswith("-01.zh-CN.svg"):
+            continue
+        lang = "zh" if svg.name.endswith(".zh-CN.svg") else "en"
+        png = OUT / f"{svg.stem}.png"
+        im = render(svg, png)
+        supplemental.append((svg.name, lang, im))
+if supplemental:
+    sheet = Image.new("RGB", (780, 280 * len(supplemental)), "#dfe5eb")
+    draw = ImageDraw.Draw(sheet)
+    for idx, (name, lang, im) in enumerate(supplemental):
+        sheet.paste(im, (0, idx * 280 + 28))
+        draw.text((12, idx * 280 + 5), f"{name} [{lang}]", fill="#172b40", font=font)
+    sheet.save(OUT / "contact-sheet-supplemental.jpg", quality=92)
+
+print(f"Rendered {96 + len(supplemental)} SVGs and created 4 chapter sheets plus supplemental sheet in {OUT}")
