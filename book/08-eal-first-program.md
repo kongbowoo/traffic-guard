@@ -24,7 +24,7 @@ int main(int argc, char **argv)
 {
     int ret = rte_eal_init(argc, argv);
     if (ret < 0) {
-        rte_exit(EXIT_FAILURE, "EAL initialization failed\\n");
+        rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
     }
 
     printf("EAL initialized; main lcore=%u, enabled lcores=%u\\n",
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
 
     ret = rte_eal_cleanup();
     if (ret != 0) {
-        fprintf(stderr, "EAL cleanup returned %d\\n", ret);
+        fprintf(stderr, "EAL cleanup returned %d\n", ret);
         return 1;
     }
     return 0;
