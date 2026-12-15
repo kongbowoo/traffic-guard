@@ -6,15 +6,9 @@
 
 流量分析通常需要定期刷新统计、清理过期 flow、输出快照和检测闲置状态。Timer 可将维护任务挂接到 lcore 的 timer 管理循环，但回调运行在调用 rte_timer_manage() 的上下文中，不应执行长时间阻塞操作。
 
-~~~mermaid
-flowchart TD
-  A["rte_timer_subsystem_init"] --> B["rte_timer_init"]
-  B --> C["rte_timer_reset"]
-  C --> D["Worker loop calls rte_timer_manage"]
-  D --> E["Timer callback"]
-  E --> F["Set flag / enqueue small task"]
-  F --> G["Main loop performs bounded maintenance"]
-~~~
+![图 15-1 定时器到期与实际调度](figures/ch15/fig-15-01.zh-CN.svg)
+
+*图 15-1 定时器到期与实际调度（教学示意）*
 
 ## 15.2 示例
 
@@ -45,3 +39,9 @@ sudo ./build/timer-basic -l 0 -n 4
 1. 将单次 timer 改为周期 timer，并统计触发次数。
 2. 解释为什么不能在 timer callback 中执行阻塞 I/O。
 3. 为 flow timeout 清理设计“回调置位、主循环分批清理”的方案。
+
+## 工程深入与验证
+
+定时器到期不意味着回调立即执行。若 manage 调用间隔为 100 微秒，理想无阻塞条件下额外等待约为 0～100 微秒；实际还受调度、其他回调和处理批次影响。使用同一时钟域记录计划到期和实际执行时刻，统计 P50/P99 延迟。回调仅置位，主循环每次最多清理固定数量的流；停止时确保回调不再引用已释放状态。
+
+验证状态：教学实验尚未执行，性能差异需实测。
