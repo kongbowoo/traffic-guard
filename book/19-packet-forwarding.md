@@ -4,14 +4,9 @@
 
 ## 19.1 转发数据路径
 
-~~~mermaid
-flowchart LR
-  NIC1["Ingress NIC / RX queue"] --> RX["rte_eth_rx_burst"]
-  RX --> BATCH["Validate / classify batch"]
-  BATCH --> TX["rte_eth_tx_burst"]
-  TX --> NIC2["Egress NIC / TX queue"]
-  TX --> FREE["Free unsent mbufs"]
-~~~
+![图 19-1 转发与未发送回收](figures/ch19/fig-19-01.zh-CN.svg)
+
+*图 19-1 转发与未发送回收（教学示意）*
 
 最小转发路径通常是 RX burst → 必要的报文检查/修改 → TX burst。若使用同一 port 做 loopback，必须确认硬件/驱动支持并配置外部或内部回环；不能把 TX 成功误认为报文一定从物理链路返回。
 
@@ -67,3 +62,9 @@ Traffic Analyzer 是分析器而非透明转发器。将它改造成 inline forw
 2. 为什么无限 TX retry 会导致 RX queue 丢包？
 3. 设计一个可观测的 RX → TX 计数器集合。
 4. 区分 L2 bridge 与 L3 forwarding 所需的报文修改。
+
+## 工程深入与验证
+
+以一个 32 包批次为例，分类丢弃 4 个，TX 接受 24 个，则剩余 4 个必须由应用释放或有界重试。静止窗口结束后核对 RX=分类丢弃+TX 接受+未发送释放+仍在途对象；TX 接受不是线缆发送计数。
+
+验证状态：示例推导与测试设计，尚未执行硬件实验。
