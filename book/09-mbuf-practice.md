@@ -4,14 +4,9 @@
 
 ## 9.1 对象生命周期
 
-~~~mermaid
-flowchart LR
-  A["rte_pktmbuf_pool_create"] --> B["rte_pktmbuf_alloc"]
-  B --> C["填充数据 / 更新长度"]
-  C --> D["读取和校验"]
-  D --> E["rte_pktmbuf_free"]
-  E --> F["对象回到 mempool"]
-~~~
+![图 9-1 对象池与所有权循环](figures/ch09/fig-09-01.zh-CN.svg)
+
+*图 9-1 对象池与所有权循环（教学示意）*
 
 ## 9.2 示例代码
 
@@ -64,3 +59,9 @@ sudo ./build/mbuf-pool -l 0 -n 4
 1. 将测试数据改为自定义字符串，并正确设置长度。
 2. 将 pool 对象数量调小，观察分配失败处理。
 3. 解释为什么必须先 free mbuf，再 free mempool。
+
+## 工程深入与验证
+
+对象池耗尽不一定意味着泄漏：缓存、RX 描述符和在途对象都可能持有对象。关闭时先停止生产者并回收所有引用，再释放池。实验中禁用 per-lcore cache，分配直至 NULL，记录成功次数，再逐个释放并验证可用量恢复。append 操作针对最后一段，失败不应改变长度。
+
+验证状态：实验方案待执行；未进行真实 DPDK 环境验证。
