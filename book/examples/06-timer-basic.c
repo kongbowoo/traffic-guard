@@ -4,6 +4,7 @@
 #include <stdlib.h>
 
 #include <rte_cycles.h>
+#include <rte_debug.h>
 #include <rte_eal.h>
 #include <rte_lcore.h>
 #include <rte_timer.h>
