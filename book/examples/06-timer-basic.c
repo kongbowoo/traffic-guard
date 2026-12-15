@@ -50,10 +50,7 @@ main(int argc, char **argv)
 
 cleanup_timer:
     (void)rte_timer_stop(&timer);
-    if (rte_timer_subsystem_finalize() != 0) {
-        fprintf(stderr, "timer subsystem finalize failed\n");
-        ret = EXIT_FAILURE;
-    }
+    rte_timer_subsystem_finalize();
 cleanup_eal:
     if (rte_eal_cleanup() != 0)
         ret = EXIT_FAILURE;
