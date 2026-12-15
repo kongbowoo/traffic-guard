@@ -45,8 +45,8 @@ int main(int argc, char **argv)
 ## 8.3 编译
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/01-eal-hello.c \\
-  $(pkg-config --cflags --libs libdpdk) \\
+cc -O2 -Wall -Wextra examples/01-eal-hello.c \
+  $(pkg-config --cflags --libs libdpdk) \
   -o build/eal-hello
 ~~~
 
