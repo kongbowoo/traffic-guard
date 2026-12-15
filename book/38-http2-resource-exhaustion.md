@@ -4,16 +4,9 @@ HTTP/2 将多个 stream 复用到单条 TCP 连接，协议层的状态管理和
 
 ## 38.1 检测架构与可见性
 
-~~~mermaid
-flowchart TD
- N["Network packets"] --> T["TCP stream reconstruction"]
- T --> H["HTTP/2 frame parser"]
- H --> F["Connection / stream features"]
- F --> R["Rate, reset, continuation, settings patterns"]
- R --> M["Correlate gateway CPU/memory/latency"]
- M --> D["Risk decision"]
- D --> A["Gateway / upstream mitigation"]
-~~~
+![图 38-1 HTTP/2 加密可见性边界](figures/ch38/fig-38-01.zh-CN.svg)
+
+*图 38-1 HTTP/2 加密可见性边界（教学示意）*
 
 HTTP/2 通常运行在 TLS 之上。若没有 TLS 解密或终止点遥测，网络设备无法直接读取加密后的 HTTP/2 frame 类型、stream ID 或 header block。此时只能使用连接/握手元数据、流量速率、包长、方向和服务端资源指标作间接判断，并明确置信度限制。
 
@@ -48,3 +41,9 @@ HTTP/2 通常运行在 TLS 之上。若没有 TLS 解密或终止点遥测，网
 3. 为什么需要把网络连接指标与网关 active-stream 指标关联？
 4. HPACK 资源保护应在哪个协议终止点实施？
 5. 设计一个能够说明加密可见性限制的 HTTP/2 告警事件。
+
+## 第二轮深度审校补充
+
+未解密 TLS 1.2/1.3 流量时，不能从网络包直接读取 HTTP/2 frame type、stream ID、RST_STREAM 或 CONTINUATION。若 TLS 在网关终止，应优先使用网关原生 frame/stream 指标；若传感器位于终止点之后，应明确其是否接收明文。检测报告应将直接观测和推断特征分栏。
+
+审校状态：已补充协议可见性与验证边界；尚未执行目标设备/服务端实验。
