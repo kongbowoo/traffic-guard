@@ -6,13 +6,9 @@
 
 NUMA 系统把 CPU 核心和内存划分为多个节点。一个核心访问本地节点内存通常比访问远端节点内存延迟更低、带宽竞争更少。实际差异取决于平台拓扑、BIOS、内存控制器和负载，必须测量。
 
-~~~mermaid
-flowchart LR
-  NIC["NIC on NUMA 0"] --> Q["RX queue"]
-  Q --> W["Worker lcore on NUMA 0"]
-  W --> M["Mempool on NUMA 0"]
-  W -. remote access .-> R["Memory on NUMA 1"]
-~~~
+![图 17-1 双节点内存访问](figures/ch17/fig-17-01.zh-CN.svg)
+
+*图 17-1 双节点内存访问（教学示意）*
 
 ## 17.2 放置原则
 
@@ -47,3 +43,9 @@ flowchart LR
 1. 在目标主机记录 NIC BDF、NUMA node、worker lcore 和 mempool socket。
 2. 设计双路服务器上两个 NIC 的 worker/mempool 放置方案。
 3. 说明为何 rte_socket_id() 必须在目标 lcore 上下文中调用才有意义。
+
+## 工程深入与验证
+
+NUMA 优化不是简单地指定 socket 参数。记录设备节点、线程实际 CPU、池创建节点和流表分配节点。对比本地与远端内存的随机访问延迟时，工作集应超过末级缓存，固定访问序列并预热；同时记录页放置和 CPU 迁移。虚拟机可能隐藏物理拓扑，不能据虚拟节点直接推断硬件距离。
+
+验证状态：教学实验尚未执行，性能差异需实测。
