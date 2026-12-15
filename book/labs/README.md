@@ -199,8 +199,8 @@ sudo ./build-book/numa-allocation -l 0 -n 4
 ## Lab 14：Token Bucket 限速原语（无网卡）
 
 ~~~bash
-cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude \\
-  book/examples/09-token-bucket.c src/core/token_bucket.c \\
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude \
+  book/examples/09-token-bucket.c src/core/token_bucket.c \
   -o build-book/token-bucket
 ./build-book/token-bucket
 ~~~
