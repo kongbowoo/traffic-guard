@@ -27,7 +27,7 @@ int main(int argc, char **argv)
         rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
     }
 
-    printf("EAL initialized; main lcore=%u, enabled lcores=%u\\n",
+    printf("EAL initialized; main lcore=%u, enabled lcores=%u\n",
            rte_get_main_lcore(), rte_lcore_count());
 
     ret = rte_eal_cleanup();
