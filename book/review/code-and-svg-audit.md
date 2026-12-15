@@ -65,6 +65,15 @@ GitHub Actions 首轮运行已经提供真实执行证据：
 
 首轮运行链接：[DPDK book quality run #49458605585](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49458605585)。该次质量 job 的最终结论是失败（原因仅为上述 7 处文档 shell 续行问题）；不能将其表述为整套质量门禁通过。
 
+## 最新提交的 CI 验收结果
+
+提交 `9e3a21e91a368417da570a3281906860c273f9d3` 对应的 GitHub Actions 已全部完成：
+
+- [DPDK book quality #49459112716](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49459112716)：**success**。Markdown 链接、83 份 Markdown 代码块、98 个 SVG 的 XML/安全检查及 librsvg 渲染全部通过；7 个 DPDK 示例编译、2 个独立示例严格编译及硬件无关 smoke test 通过。
+- [build-and-test #49459112626](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49459112626)：**success**。Linux 非 DPDK 构建与 CTest、9 个教材 C 示例编译与 smoke test、教材 SVG/链接审计三个 job 全部通过。
+
+因此，本轮 C 编译、项目构建/单元测试、Markdown 链接与 SVG 自动化门禁均有成功的 CI 记录。真实 NIC/PMD、硬件卸载、SR-IOV、生产回程和 failover 仍不在 GitHub runner 验收范围内。
+
 ## 工作流与结果状态
 
 - [DPDK book quality workflow](../../.github/workflows/book-quality.yml)
