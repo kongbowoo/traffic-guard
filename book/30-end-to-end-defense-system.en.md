@@ -4,6 +4,10 @@ This chapter combines packet ingress, parsing, state, detection, policy, observa
 
 ## 30.1 Reference architecture
 
+![Figure 30-1 End-to-end defense system boundaries](figures/ch30/fig-30-01.en.svg)
+
+*Figure 30-1 End-to-end defense system boundaries (conceptual).* 
+
 ~~~mermaid
 flowchart TB
  subgraph CP["Control Plane"]
