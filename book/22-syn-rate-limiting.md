@@ -54,8 +54,8 @@ ctest --test-dir build --output-on-failure
 单独编译示例：
 
 ~~~bash
-cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude \\
-  book/examples/09-token-bucket.c src/core/token_bucket.c \\
+cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude \
+  book/examples/09-token-bucket.c src/core/token_bucket.c \
   -o build/token-bucket
 ./build/token-bucket
 ~~~
