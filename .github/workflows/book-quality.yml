@@ -24,9 +24,18 @@ jobs:
       - name: Install SVG renderer and CJK fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 librsvg2-bin fonts-noto-cjk
+          sudo apt-get install -y python3 python3-pil librsvg2-bin fonts-noto-cjk
       - name: Validate Markdown links, SVG XML, safety and rendering
         run: python3 scripts/book_quality_check.py
+      - name: Render SVG review sheets
+        run: python3 scripts/render_svg_review.py
+      - name: Upload SVG review images
+        uses: actions/upload-artifact@v4
+        with:
+          name: svg-visual-review
+          path: build/svg-review/
+          if-no-files-found: error
+          retention-days: 14
 
   compile-book-examples:
     name: Compile DPDK teaching examples
