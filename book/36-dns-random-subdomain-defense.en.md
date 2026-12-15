@@ -1,5 +1,9 @@
 # Chapter 36: DNS Random-Subdomain and Water-Torture Detection
 
+![Figure 36-1](figures/ch36/fig-36-01.en.svg)
+
+*Figure 36-1 (conceptual illustration).*
+
 DNS water-torture attacks generate many changing subdomain queries to force recursive or authoritative DNS infrastructure to perform expensive work. This differs from DGA detection: DGA focuses on domain-generation behavior; water-torture detection focuses on query patterns against DNS infrastructure and their resource impact.
 
 ## Request-side pipeline
