@@ -4,14 +4,9 @@
 
 ## 31.1 实验拓扑
 
-~~~mermaid
-flowchart LR
- GEN["Traffic Generator"] -->|isolated test VLAN| DUT["DPDK DUT"]
- DUT -->|test link| SINK["Receiver / Sink"]
- CTRL["Management Host"] -.->|SSH / API| DUT
- PCAP["PCAP Corpus"] --> REPLAY["Offline Replay"]
- REPLAY --> APP["Analyzer / Detector"]
-~~~
+![图 31-1 隔离实验拓扑](figures/ch31/fig-31-01.zh-CN.svg)
+
+*图 31-1 隔离实验拓扑（教学示意）*
 
 建议分为三条逻辑平面：
 - **管理面：** SSH、配置、监控和结果导出；不与攻击流量共用唯一管理链路。
@@ -70,3 +65,9 @@ grep -E 'HugePages|Hugepagesize' /proc/meminfo
 3. PCAP 离线回放与真实 PMD 收包验证有什么差别？
 4. 一台远程 ECS 只有一张网卡时，哪些 DPDK 实验不应直接进行？
 5. 列出一份可复现实验报告必须保存的环境字段。
+
+## 第二轮深度审校补充
+
+实验流量应仅进入授权隔离链路；管理接口不与测试数据接口共用唯一通道。离线 PCAP 测试和物理 NIC 测试应分开记录。测试开始前验证停止发生器、恢复接口和回滚配置的步骤。
+
+审校状态：已补充边界条件与测试要求；尚未执行物理设备实验。
