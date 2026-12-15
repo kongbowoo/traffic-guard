@@ -1,5 +1,9 @@
 # Chapter 25: DPDK Data-Plane Observability and Diagnosis
 
+![Figure 25-1](figures/ch25/fig-25-01.en.svg)
+
+*Figure 25-1 (conceptual illustration).*
+
 A useful data plane must explain where packets are lost, not merely report a total packet count. Counters should distinguish NIC reception, application polling, parsing, policy decisions, transmission, and resource failures.
 
 ## 25.1 End-to-end counters
