@@ -6,16 +6,9 @@ ACL 规则的难点不仅是匹配速度，还包括更新期间读写并发、�
 
 规则通常包含 rule_id、version、priority、match fields、action、validity 和 counters。规则更新应生成新版本，而不是在数据面原地改写正在被读取的对象。
 
-~~~mermaid
-flowchart TD
- A["Build candidate rule set"] --> B["Validate overlaps / capacity / defaults"]
- B --> C["Publish new immutable generation"]
- C --> D["Workers switch at safe point"]
- D --> E["Workers report quiescent state"]
- E --> F{"All readers passed old generation?"}
- F -->|No| E
- F -->|Yes| G["Reclaim retired generation"]
-~~~
+![图 27-1 规则版本与宽限期回收](figures/ch27/fig-27-01.zh-CN.svg)
+
+*图 27-1 规则版本与宽限期回收（教学示意）*
 
 ## 27.2 原子指针不等于安全回收
 
@@ -70,3 +63,9 @@ DPDK 提供 RCU/QSBR 相关 API（具体接口、头文件和可用性依赖 DPD
 3. 长时间不报告 quiescent state 的 worker 会造成什么问题？
 4. 如何定义跨 Hash、LPM、ACL 的确定性规则优先级？
 5. 设计一个能够回溯历史策略版本的审计事件。
+
+## 第二轮深度审校补充
+
+发布版本与回收版本是两个独立动作。reader 可能在发布瞬间仍持有旧指针；只有所有注册 reader 均越过旧 generation 后才可回收。若 worker 停滞，旧版本内存可能长期滞留，应暴露最老待回收 generation、等待时长和滞留字节数，不能为释放内存而强制 free。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
