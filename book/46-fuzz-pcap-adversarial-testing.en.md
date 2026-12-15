@@ -1,5 +1,9 @@
 # Chapter 46: Fuzzing, PCAP Replay, and Adversarial Regression Testing
 
+![Figure 46-1](figures/ch46/fig-46-01.en.svg)
+
+*Figure 46-1 (conceptual illustration).*
+
 Network parsers process untrusted input. Unit tests validate known boundaries, fuzzing explores unknown combinations, and PCAP replay checks compatibility against traffic corpora. Together they form a continuous quality loop.
 
 ## 46.1 Test loop
