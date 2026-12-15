@@ -4,16 +4,9 @@
 
 ## 43.1 数据路径
 
-~~~mermaid
-flowchart TD
- P["Port capability query"] --> C{"Feature supported?"}
- C -->|Yes| H["Configure RSS / flow steering / offload"]
- C -->|No| S["Software classification fallback"]
- H --> V["Validate rule and queue distribution"]
- S --> V
- V --> M["Measure throughput / loss / CPU"]
- M --> R["Record NIC / PMD / firmware / DPDK"]
-~~~
+![图 43-1 硬件能力探测与软件回退](figures/ch43/fig-43-01.zh-CN.svg)
+
+*图 43-1 硬件能力探测与软件回退（教学示意）*
 
 ## 43.2 RSS
 
@@ -40,3 +33,9 @@ Flow Director 是部分网卡提供的流量分类/队列导向能力；rte_flow
 3. 如何验证流规则实际命中指定 RX queue？
 4. VLAN strip/checksum offload 会如何影响 parser？
 5. 硬件规则表耗尽时如何安全回退到软件分类？
+
+## 第二轮深度审校补充
+
+rte_flow_validate 成功表示规则通过设备/PMD 验证，不等同于规则已经创建或所有动作均由硬件执行。创建后需检查返回值、query/计数器能力和实际队列分布；对部分 offload 或 fallback 需按 API 返回语义处理。记录是否发生软件回退，不能把软件执行结果标成硬件卸载。
+
+审校状态：已补充关键实现边界；尚未执行对应硬件/集群验证。
