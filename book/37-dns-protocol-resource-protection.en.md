@@ -1,5 +1,9 @@
 # Chapter 37: DNS Protocol Security and Resource Protection
 
+![Figure 37-1](figures/ch37/fig-37-01.en.svg)
+
+*Figure 37-1 (conceptual illustration).*
+
 DNS defense must protect parsing, caching, transport and state resources, not just identify malicious names. Handle UDP, TCP, EDNS(0), truncation and TCP fallback explicitly.
 
 ## Safe parsing path
