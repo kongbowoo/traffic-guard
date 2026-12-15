@@ -43,23 +43,23 @@ main(int argc, char **argv)
     uint64_t bytes = 0;
 
     if (rte_eal_init(argc, argv) < 0)
-        rte_exit(EXIT_FAILURE, "EAL initialization failed\\n");
+        rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
 
     signal(SIGINT, handle_signal);
     signal(SIGTERM, handle_signal);
 
     nb_ports = rte_eth_dev_count_avail();
     if (nb_ports == 0) {
-        fprintf(stderr, "No available DPDK Ethernet port\\n");
+        fprintf(stderr, "No available DPDK Ethernet port\n");
         goto cleanup_eal;
     }
     if (!rte_eth_dev_is_valid_port(port_id)) {
-        fprintf(stderr, "Port %u is not valid\\n", port_id);
+        fprintf(stderr, "Port %u is not valid\n", port_id);
         goto cleanup_eal;
     }
 
     if (rte_eth_dev_info_get(port_id, &dev_info) != 0) {
-        fprintf(stderr, "Cannot query port %u information\\n", port_id);
+        fprintf(stderr, "Cannot query port %u information\n", port_id);
         goto cleanup_eal;
     }
     nb_rx_queues = 1;
@@ -68,19 +68,19 @@ main(int argc, char **argv)
     pool = rte_pktmbuf_pool_create("rx_only_pool", NUM_MBUFS, MBUF_CACHE, 0,
                                    RTE_MBUF_DEFAULT_BUF_SIZE, rte_eth_dev_socket_id(port_id));
     if (pool == NULL) {
-        fprintf(stderr, "Cannot create mbuf pool\\n");
+        fprintf(stderr, "Cannot create mbuf pool\n");
         goto cleanup_eal;
     }
 
     ret = rte_eth_dev_configure(port_id, nb_rx_queues, nb_tx_queues, &port_conf);
     if (ret < 0) {
-        fprintf(stderr, "Port configure failed: %d\\n", ret);
+        fprintf(stderr, "Port configure failed: %d\n", ret);
         goto cleanup_pool;
     }
 
     ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_desc, &nb_tx_desc);
     if (ret < 0) {
-        fprintf(stderr, "Descriptor adjustment failed: %d\\n", ret);
+        fprintf(stderr, "Descriptor adjustment failed: %d\n", ret);
         goto cleanup_port;
     }
 
@@ -89,17 +89,17 @@ main(int argc, char **argv)
                                  rte_eth_dev_socket_id(port_id),
                                  &rx_conf, pool);
     if (ret < 0) {
-        fprintf(stderr, "RX queue setup failed: %d\\n", ret);
+        fprintf(stderr, "RX queue setup failed: %d\n", ret);
         goto cleanup_port;
     }
 
     ret = rte_eth_dev_start(port_id);
     if (ret < 0) {
-        fprintf(stderr, "Port start failed: %d\\n", ret);
+        fprintf(stderr, "Port start failed: %d\n", ret);
         goto cleanup_port;
     }
 
-    printf("Receiving on DPDK port %u, RX queue 0. Press Ctrl+C to stop.\\n",
+    printf("Receiving on DPDK port %u, RX queue 0. Press Ctrl+C to stop.\n",
            port_id);
     port_started = 1;
     ret = EXIT_SUCCESS;
@@ -118,10 +118,10 @@ main(int argc, char **argv)
             rte_pause();
 
         if ((packets != 0) && ((packets & ((1U << 20) - 1)) == 0))
-            printf("RX packets=%" PRIu64 " bytes=%" PRIu64 "\\n", packets, bytes);
+            printf("RX packets=%" PRIu64 " bytes=%" PRIu64 "\n", packets, bytes);
     }
 
-    printf("Final RX packets=%" PRIu64 " bytes=%" PRIu64 "\\n", packets, bytes);
+    printf("Final RX packets=%" PRIu64 " bytes=%" PRIu64 "\n", packets, bytes);
 
 cleanup_port:
     if (port_started)
