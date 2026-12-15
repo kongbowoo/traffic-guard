@@ -55,6 +55,16 @@
 
 自动化渲染不能替代人工视觉审稿：文字是否溢出、箭头是否遮挡、图形语义是否准确、中文字体在目标阅读器中的表现，仍需查看渲染图逐项确认。
 
+## 首轮 CI 实测结果（提交 851caa1）
+
+GitHub Actions 首轮运行已经提供真实执行证据：
+
+- DPDK 示例编译 job：**成功**。7 个 DPDK 示例编译通过，2 个独立示例在严格警告选项下编译通过；cache-line 与 Token Bucket 示例运行成功，预期输出匹配。
+- SVG 检查：98 个 SVG 均通过 XML 解析，48 章的 96 个中英文主图文件均被发现；librsvg 对全部文件执行渲染时未报告渲染错误。
+- Markdown 检查：83 个 Markdown 文件完成扫描。质量脚本发现 5 份文档共 7 处 shell 命令续行符双重转义，已逐项修正，等待最新提交重新运行质量门禁。
+
+首轮运行链接：[DPDK book quality run #49458605585](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49458605585)。该次质量 job 的最终结论是失败（原因仅为上述 7 处文档 shell 续行问题）；不能将其表述为整套质量门禁通过。
+
 ## 工作流与结果状态
 
 - [DPDK book quality workflow](../../.github/workflows/book-quality.yml)
