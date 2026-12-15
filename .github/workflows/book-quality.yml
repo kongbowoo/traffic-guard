@@ -64,7 +64,7 @@ jobs:
           do
             name="$(basename "$source" .c)"
             echo "::group::Compile $source"
-            cc -std=gnu11 -O2 -Wall -Wextra "${DPDK_CFLAGS[@]}" "$source" "${DPDK_LIBS[@]}" -o "build-book/$name"
+            cc -std=gnu11 -O2 -Wall -Wextra -Werror "${DPDK_CFLAGS[@]}" "$source" "${DPDK_LIBS[@]}" -o "build-book/$name"
             echo "::endgroup::"
           done
           cc -std=c11 -O2 -Wall -Wextra -Werror book/examples/07-cacheline-counters.c -o build-book/07-cacheline-counters
