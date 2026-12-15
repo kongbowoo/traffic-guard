@@ -11,11 +11,14 @@ HTTP/2 multiplexes streams over a TCP connection. Frame processing, stream lifec
 ~~~mermaid
 flowchart TD
  N["Network packets"] --> T["TCP stream reconstruction"]
- T --> H["HTTP/2 frame parser"]
- H --> F["Connection / stream features"]
- F --> R["Reset / continuation / settings patterns"]
- R --> M["Gateway CPU / memory / latency"]
- M --> D["Risk decision"]
+ T --> V{"TLS termination / decryption visibility?"}
+ V -->|Yes| H["HTTP/2 frame parser at visible endpoint"]
+ V -->|No| C["Encrypted connection features only: rates / sizes / direction / TLS metadata"]
+ H --> F["Frame / stream features"]
+ C --> F
+ F --> R["Reset / continuation / settings patterns, when visible"]
+ R --> M["Gateway CPU / memory / latency telemetry"]
+ M --> D["Risk decision with visibility confidence"]
  D --> A["Gateway / upstream mitigation"]
 ~~~
 
