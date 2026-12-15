@@ -1,5 +1,9 @@
 # Chapter 23: Hierarchical Rate Limiting and SYN Flood Defense
 
+![Figure 23-1](figures/ch23/fig-23-01.en.svg)
+
+*Figure 23-1 (conceptual illustration).*
+
 A per-source token bucket is not sufficient against distributed low-rate traffic or source-address churn. A resilient design applies multiple budgets to each initial SYN and rejects the packet if any applicable layer is exhausted.
 
 ## 23.1 Budget hierarchy
