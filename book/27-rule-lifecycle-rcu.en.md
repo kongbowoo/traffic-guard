@@ -1,5 +1,9 @@
 # Chapter 27: Rule Lifecycle, Read-Mostly Concurrency, and Safe Reclamation
 
+![Figure 27-1](figures/ch27/fig-27-01.en.svg)
+
+*Figure 27-1 (conceptual illustration).*
+
 Fast rule lookup is only part of an ACL engine. Updates must be deterministic, concurrent readers must never observe partial state, and old rule memory must not be freed while a worker still references it.
 
 ## 27.1 Immutable generations
