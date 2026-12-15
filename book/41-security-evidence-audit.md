@@ -4,16 +4,9 @@
 
 ## 41.1 证据流水线
 
-~~~mermaid
-flowchart TD
- O["Packet / flow observations"] --> F["Windowed feature snapshot"]
- F --> D["Detection decision + reason"]
- D --> P["Policy version + rule ID"]
- P --> A["Mitigation action"]
- A --> E["Append-only event"]
- E --> H["Hash / sequence / timestamp"]
- H --> X["Export / audit storage"]
-~~~
+![图 41-1 事件证据与外部锚定](figures/ch41/fig-41-01.zh-CN.svg)
+
+*图 41-1 事件证据与外部锚定（教学示意）*
 
 ## 41.2 事件结构
 
@@ -42,3 +35,9 @@ Hash chain 不能阻止拥有存储控制权的攻击者重写整个链。更强
 3. Hash chain 能证明日志绝对真实且不可抵赖吗？
 4. 哪些观察局限必须随检测结果一起保存？
 5. 设计一个最小 SYN Flood 事件 schema。
+
+## 第二轮深度审校补充
+
+Hash chain 只能证明当前链条内部摘要链接关系，不能单独证明采集数据源真实、设备时钟准确或整条链未被整体重写。应将周期性 Merkle/root digest 通过独立身份与密钥签名后写入权限分离的存储，并保留签名密钥轮换、撤销和验证流程。
+
+审校状态：已补充关键实现边界；尚未执行对应硬件/集群验证。
