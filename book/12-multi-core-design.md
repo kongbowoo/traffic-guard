@@ -8,20 +8,9 @@
 
 ## 12.2 多 worker 目标结构
 
-~~~mermaid
-flowchart TB
-  NIC["NIC"] --> RSS["RSS"]
-  RSS --> Q0["RXQ 0"]
-  RSS --> Q1["RXQ 1"]
-  Q0 --> W0["Worker 0"]
-  Q1 --> W1["Worker 1"]
-  W0 --> L0["Local flow/IP tables + counters"]
-  W1 --> L1["Local flow/IP tables + counters"]
-  L0 --> A["Aggregator"]
-  L1 --> A
-  A --> S["Value-based immutable snapshot"]
-  S --> R["Renderer / exporter"]
-~~~
+![图 12-1 Worker 私有状态与快照](figures/ch12/fig-12-01.zh-CN.svg)
+
+*图 12-1 Worker 私有状态与快照（教学示意）*
 
 ## 12.3 设计原则
 
@@ -60,3 +49,9 @@ flowchart TB
 2. 解释为什么每包更新一个全局 counter 可能产生 cache line 竞争。
 3. 设计一个包含 worker_id、packet_count、byte_count、drop_count 的聚合结构。
 4. 制定从 1 worker 到 2 worker 的基准测试计划。
+
+## 工程深入与验证
+
+多核设计先定义状态所有权，再定义消息边界。聚合线程直接读取普通非原子计数器可能产生 C 数据竞争；应使用同步发布的值快照或适当的原子计数器。独立原子字段不保证整个快照一致。实验以固定流量分布比较单核和双核，记录每核 PPS、队列偏斜和快照延迟。
+
+验证状态：实验方案待执行；未进行真实 DPDK 环境验证。
