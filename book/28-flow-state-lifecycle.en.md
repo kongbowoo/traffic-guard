@@ -1,5 +1,9 @@
 # Chapter 28: Flow-State Lifecycle, Aging, and Resource-Exhaustion Defense
 
+![Figure 28-1](figures/ch28/fig-28-01.en.svg)
+
+*Figure 28-1 (conceptual illustration).*
+
 A flow table must provide fast lookup while bounding memory, controlling expiration work and remaining predictable under adversarial churn.
 
 ## 28.1 Flow key and state
