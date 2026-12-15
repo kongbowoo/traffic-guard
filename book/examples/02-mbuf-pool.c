@@ -7,7 +7,7 @@
 #include <rte_mbuf.h>
 #include <rte_mempool.h>
 
-#define POOL_SIZE 1023
+#define POOL_SIZE 1024
 #define CACHE_SIZE 0
 #define DATA_ROOM_SIZE RTE_MBUF_DEFAULT_BUF_SIZE
 
