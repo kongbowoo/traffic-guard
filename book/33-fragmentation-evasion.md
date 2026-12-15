@@ -4,20 +4,9 @@
 
 ## 33.1 分片处理路径
 
-~~~mermaid
-flowchart TD
- P["IP packet"] --> F{"Fragment?"}
- F -->|No| L4["Validate transport header"]
- F -->|Yes| C["Validate fragment metadata"]
- C --> N{"Initial fragment?"}
- N -->|No| S["No L4 port parsing"]
- N -->|Yes| H["Parse available L4 header cautiously"]
- H --> R["Optional bounded reassembly"]
- S --> R
- R --> B{"Within context/byte/time budget?"}
- B -->|No| X["Drop / expire / mark incomplete"]
- B -->|Yes| A["Reassemble and validate"]
-~~~
+![图 33-1 分片重组资源边界](figures/ch33/fig-33-01.zh-CN.svg)
+
+*图 33-1 分片重组资源边界（教学示意）*
 
 ## 33.2 IPv4 分片
 
@@ -57,3 +46,9 @@ IPv6 分片由源节点生成，路由器不执行分片。Fragment Header 位�
 3. 重组至少需要哪六类资源上限？
 4. 不做重组的设备应如何表达检测能力边界？
 5. 重组完成后为什么还要重新验证协议长度？
+
+## 第二轮深度审校补充
+
+重组 key 必须包含地址族、源/目的地址、协议/next-header 与 fragment identification，并按实现和协议语义隔离接口/租户上下文。需检测重叠、重复、超范围 offset、长度溢出和不一致最终长度；超限 context 采取确定性淘汰并计数。
+
+审校状态：已补充边界条件与测试要求；尚未执行物理设备实验。
