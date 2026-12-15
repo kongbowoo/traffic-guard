@@ -30,7 +30,7 @@ main(void)
 
     for (unsigned int i = 0; i < WORKER_COUNT; i++) {
         printf("worker=%u packets=%" PRIu64 " bytes=%" PRIu64
-               " drops=%" PRIu64 "\\n",
+               " drops=%" PRIu64 "\n",
                i, counters[i].packets, counters[i].bytes, counters[i].drops);
     }
 
