@@ -1,5 +1,9 @@
 # Chapter 32: VLAN, Tunnels, and Encapsulation Parsing
 
+![Figure 32-1](figures/ch32/fig-32-01.en.svg)
+
+*Figure 32-1 (conceptual illustration).*
+
 Security appliances may receive VLAN, QinQ, VXLAN or GRE encapsulated frames. A parser must validate every layer's length, bound encapsulation depth and distinguish packet bytes from NIC-provided metadata.
 
 ## 32.1 Parsing path
