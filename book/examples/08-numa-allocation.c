@@ -30,13 +30,13 @@ main(int argc, char **argv)
 
     memory = rte_malloc_socket("numa_demo", ALLOC_SIZE, ALIGNMENT, (int)socket_id);
     if (memory == NULL) {
-        fprintf(stderr, "rte_malloc_socket failed on socket %d\n", socket_id);
+        fprintf(stderr, "rte_malloc_socket failed on socket %u\n", socket_id);
         goto cleanup;
     }
 
     memset(memory, 0xA5, ALLOC_SIZE);
     printf("lcore=%u socket=%u allocated=%u bytes at %p\n",
-           rte_lcore_id(), socket_id, ALLOC_SIZE, memory);
+           rte_lcore_id(), socket_id, (unsigned int)ALLOC_SIZE, memory);
 
     rte_free(memory);
     ret = EXIT_SUCCESS;
