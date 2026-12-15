@@ -4,17 +4,9 @@
 
 ## 47.1 优化闭环
 
-~~~mermaid
-flowchart TD
- B["Reproducible baseline"] --> P["Profile cycles / cache / branch"]
- P --> I["Identify bottleneck"]
- I --> O["One optimization at a time"]
- O --> T["Correctness + sanitizer tests"]
- T --> M["Benchmark same workload"]
- M --> D{"Improvement without regression?"}
- D -->|Yes| K["Keep and document"]
- D -->|No| R["Revert"]
-~~~
+![图 47-1 性能剖析与优化验证](figures/ch47/fig-47-01.zh-CN.svg)
+
+*图 47-1 性能剖析与优化验证（教学示意）*
 
 ## 47.2 SIMD 与批处理
 
@@ -41,3 +33,9 @@ Prefetch 提前请求可能稍后访问的数据，但地址必须有效，且�
 3. 过度 prefetch 会造成什么问题？
 4. 为什么同时报告 Mpps 和 P99？
 5. 设计一个可复现的优化对比实验。
+
+## 第二轮深度审校补充
+
+SIMD dispatch 应在运行时确认 CPU feature，或为明确部署目标编译并限制运行环境；不能在不支持的 CPU 上执行目标指令。预取地址必须有效且处于可访问对象范围内。优化对比需固定 CPU 亲和、频率策略、NUMA、流量和编译参数，并同时比较吞吐、P99、CPU 和能耗/周期指标。
+
+审校状态：已补充质量门禁与验证边界；真实执行结果待记录。
