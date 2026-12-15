@@ -22,6 +22,14 @@ syn_rate_limiter_init(struct syn_rate_limiter *limiter,
         return -1;
     }
 
+    {
+        struct token_bucket validation_bucket;
+        if (token_bucket_init(&validation_bucket, per_source_burst,
+                              per_source_rate, 0) != 0) {
+            return -1;
+        }
+    }
+
     memset(limiter, 0, sizeof(*limiter));
     limiter->per_source_burst = per_source_burst;
     limiter->per_source_rate = per_source_rate;
