@@ -4,16 +4,9 @@ UDP 无连接、无握手，容易被用于高 PPS 洪泛，也常作为反射�
 
 ## 35.1 检测路径
 
-~~~mermaid
-flowchart TD
- P["Bounded Ethernet/IP/UDP parser"] --> V["Validate IP/UDP lengths"]
- V --> F["Aggregate by destination service"]
- F --> R["PPS / BPS / source / port features"]
- R --> C["Capacity and policy correlation"]
- C --> D["Global + service + source budgets"]
- D --> A["Allow / rate-limit / drop"]
- A --> E["Reason-coded counters and evidence"]
-~~~
+![图 35-1 UDP 洪泛多维检测](figures/ch35/fig-35-01.zh-CN.svg)
+
+*图 35-1 UDP 洪泛多维检测（教学示意）*
 
 ## 35.2 关键特征
 
@@ -42,3 +35,9 @@ DNS、QUIC、实时音视频和游戏流量都可能出现合法突发。按服�
 3. 为什么应先执行无状态检查再分配 flow state？
 4. DNS/QUIC/实时音视频为什么需要不同基线？
 5. 设计一个包含 global/service/source 三层预算的 UDP 防护策略。
+
+## 第二轮深度审校补充
+
+PPS 与 BPS 应按相同采样窗口计算；同时明确 L2、L3 或应用 payload 的字节口径。反射响应的源地址通常是反射器，不代表原始请求者。仅凭目标侧单向报文无法证明请求/响应配对。
+
+审校状态：已补充边界条件与测试要求；尚未执行物理设备实验。
