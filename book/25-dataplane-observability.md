@@ -22,17 +22,9 @@
 
 ## 25.2 数据面诊断路径
 
-~~~mermaid
-flowchart LR
- G["Traffic Generator"] --> N["NIC / PMD RX"]
- N --> Q["RX Queue"]
- Q --> W["Worker RX burst"]
- W --> P["Parser"]
- P --> A["Analyzer / Policy"]
- A --> TX["TX burst"]
- A --> D["Intentional drop"]
- TX --> E["NIC / PMD TX"]
-~~~
+![图 25-1 端到端计数器对账](figures/ch25/fig-25-01.zh-CN.svg)
+
+*图 25-1 端到端计数器对账（教学示意）*
 
 每一段都应有可观测计数。若 NIC RX 明显大于 app RX，检查 RX queue、descriptor、worker 调度和 PMD 统计；若 app RX 大于 parsed，检查 parser error；若 TX accepted 低于待发送量，检查 TX queue 拥塞及未发送 mbuf 的处理。
 
@@ -99,3 +91,9 @@ flowchart LR
 3. 为什么源 IP 不适合作为 Prometheus label？
 4. mbuf pool available 持续下降可能意味着什么？
 5. 设计一个能定位 RX queue 丢包与应用策略丢弃的诊断流程。
+
+## 第二轮深度审校补充
+
+定义统一窗口 [t0,t1)，并考虑窗口边界的在途报文。推荐保存每级单调累计计数器，再由管理面计算窗口差值；避免多个 worker 独立清零导致快照不一致。硬件计数器可能在设备重置后归零，采集器应检测 counter reset 并标记该窗口无效。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
