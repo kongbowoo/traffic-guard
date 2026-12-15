@@ -6,12 +6,9 @@
 
 Ring 是固定大小的 FIFO 指针队列，常用于 worker 之间传递 mbuf 指针、任务描述符或其他对象指针。它本身不复制对象内容；入队成功后，应用应按约定把对象所有权交给消费者。
 
-~~~mermaid
-flowchart LR
-  P["Producer"] -->|"enqueue pointer"| R["rte_ring"]
-  R -->|"dequeue pointer"| C["Consumer"]
-  C -->|"process and free / recycle"| O["Object lifecycle"]
-~~~
+![图 13-1 环形队列容量与回绕](figures/ch13/fig-13-01.zh-CN.svg)
+
+*图 13-1 环形队列容量与回绕（教学示意）*
 
 ## 13.2 并发模式
 
@@ -53,3 +50,9 @@ sudo ./build/ring-basic -l 0 -n 4
 1. 将 ring size 调小，制造 enqueue 失败并统计失败数。
 2. 解释为什么不能在多生产者场景错误使用 SP 模式。
 3. 为 mbuf ring 设计 enqueue/dequeue 的所有权契约。
+
+## 工程深入与验证
+
+默认 size=4 的 ring 容量为 3；第四次单对象入队失败时生产者仍拥有该对象。bulk 与 burst API 的返回语义不同：bulk 通常全有或全无，burst 可以部分成功，应按目标版本文档检查。实验依次入队 A/B/C，验证 D 失败，出队 A 后再入队 D，最后按 B/C/D 顺序取出，验证回绕。停止时先停止生产者，再排空队列。
+
+验证状态：实验方案待执行；未进行真实 DPDK 环境验证。
