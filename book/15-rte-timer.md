@@ -29,8 +29,10 @@
 ## 15.5 编译与运行
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/06-timer-basic.c \
-  $(pkg-config --cflags --libs libdpdk) -o build/timer-basic
+mkdir -p build
+cc -O2 -Wall -Wextra -Werror book/examples/06-timer-basic.c \
+  $(pkg-config --cflags --libs libdpdk) \
+  -o build/timer-basic
 sudo ./build/timer-basic -l 0 -n 4
 ~~~
 
