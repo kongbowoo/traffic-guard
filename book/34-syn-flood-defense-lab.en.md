@@ -1,5 +1,9 @@
 # Chapter 34: SYN Flood Detection and Mitigation Lab
 
+![Figure 34-1](figures/ch34/fig-34-01.en.svg)
+
+*Figure 34-1 (conceptual illustration).*
+
 This chapter combines token buckets, hierarchical budgets, detection, evidence and release gates into an offline SYN-flood defense prototype. Use synthetic packets or authorized PCAPs only; do not send attack traffic to public networks.
 
 ## 34.1 Pipeline
