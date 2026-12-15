@@ -3,6 +3,7 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <rte_ethdev.h>
+#include <rte_memory.h>
 
 /* Ethernet configuration */
 static const struct rte_eth_conf eth_conf = {
@@ -41,7 +42,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     ctx->nb_tx_queues = config->nb_tx_queues;
     strncpy(ctx->port_name, config->port_name, RTE_ETH_NAME_MAX_LEN - 1);
 
-    /* Find the port */
+    /* Find the requested port; never silently attach to another NIC. */
     uint16_t port_id = 0;
     RTE_ETH_FOREACH_DEV(port_id) {
         char name[RTE_ETH_NAME_MAX_LEN];
@@ -53,17 +54,33 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         }
     }
 
-    if (!ctx->port_valid) {
-        /* Use the first available port when the requested name is absent. */
-        RTE_ETH_FOREACH_DEV(port_id) {
-            ctx->port_id = port_id;
-            ctx->port_valid = true;
-            break;
-        }
-    }
-
     if (!ctx->port_valid || !rte_eth_dev_is_valid_port(ctx->port_id)) {
         fprintf(stderr, "No valid DPDK port found\n");
+        return -1;
+    }
+
+    struct rte_eth_dev_info dev_info;
+    if (rte_eth_dev_info_get(ctx->port_id, &dev_info) != 0) {
+        fprintf(stderr, "Cannot query DPDK port %u capabilities\n", ctx->port_id);
+        return -1;
+    }
+    if (config->nb_rx_queues > dev_info.max_rx_queues ||
+        config->nb_tx_queues > dev_info.max_tx_queues) {
+        fprintf(stderr, "Requested queues exceed port %u capabilities (RX=%u TX=%u)\n",
+                ctx->port_id, dev_info.max_rx_queues, dev_info.max_tx_queues);
+        return -1;
+    }
+
+    int socket_id = rte_eth_dev_socket_id(ctx->port_id);
+    if (socket_id == SOCKET_ID_ANY)
+        socket_id = (int)rte_socket_id();
+
+    uint16_t rx_desc = config->rx_ring_size;
+    uint16_t tx_desc = config->tx_ring_size;
+    int ret = rte_eth_dev_adjust_nb_rx_tx_desc(ctx->port_id, &rx_desc, &tx_desc);
+    if (ret < 0) {
+        fprintf(stderr, "Invalid RX/TX descriptor counts for port %u: %d\n",
+                ctx->port_id, ret);
         return -1;
     }
 
@@ -77,7 +94,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         DPDK_MBUF_CACHE_SIZE,
         0,
         DPDK_MBUF_SIZE,
-        rte_socket_id()
+        socket_id
     );
 
     if (!ctx->mbuf_pool) {
@@ -103,7 +120,7 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     tx_conf.tx_thresh.wthresh = 0;
     tx_conf.tx_free_thresh = 32;
 
-    int ret = rte_eth_dev_configure(ctx->port_id,
+    ret = rte_eth_dev_configure(ctx->port_id,
                                      config->nb_rx_queues,
                                      config->nb_tx_queues,
                                      &port_conf);
@@ -114,11 +131,13 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         return -1;
     }
 
+    ctx->port_configured = true;
+
     /* Setup RX queues */
     for (uint16_t q = 0; q < config->nb_rx_queues; q++) {
         ret = rte_eth_rx_queue_setup(ctx->port_id, q,
-                                      config->rx_ring_size,
-                                      rte_socket_id(),
+                                      rx_desc,
+                                      socket_id,
                                       &rx_conf,
                                       ctx->mbuf_pool);
         if (ret < 0) {
@@ -132,8 +151,8 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     /* Setup TX queues */
     for (uint16_t q = 0; q < config->nb_tx_queues; q++) {
         ret = rte_eth_tx_queue_setup(ctx->port_id, q,
-                                      config->tx_ring_size,
-                                      rte_socket_id(),
+                                      tx_desc,
+                                      socket_id,
                                       &tx_conf);
         if (ret < 0) {
             fprintf(stderr, "Failed to setup TX queue %u: %s\n",
@@ -153,8 +172,11 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     }
     ctx->port_started = true;
 
-    /* Set promiscuous mode */
-    rte_eth_promiscuous_enable(ctx->port_id);
+    /* Set promiscuous mode; report unsupported or failed configuration. */
+    ret = rte_eth_promiscuous_enable(ctx->port_id);
+    if (ret < 0)
+        fprintf(stderr, "Warning: promiscuous mode unavailable on port %u: %d\n",
+                ctx->port_id, ret);
 
     ctx->initialized = true;
 
@@ -171,10 +193,14 @@ void dpdk_cleanup(struct dpdk_context *ctx)
         return;
     }
 
-    if (ctx->port_started && ctx->port_valid) {
-        rte_eth_dev_stop(ctx->port_id);
+    if (ctx->port_valid && ctx->port_configured) {
+        if (ctx->port_started && rte_eth_dev_stop(ctx->port_id) < 0)
+            fprintf(stderr, "Warning: failed to stop DPDK port %u\n", ctx->port_id);
+        if (rte_eth_dev_close(ctx->port_id) < 0)
+            fprintf(stderr, "Warning: failed to close DPDK port %u\n", ctx->port_id);
     }
     ctx->port_started = false;
+    ctx->port_configured = false;
     ctx->initialized = false;
 
     if (ctx->mbuf_pool) {
