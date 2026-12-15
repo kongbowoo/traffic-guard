@@ -1,5 +1,9 @@
 # Chapter 40: Dynamic DDoS Policy Optimization and Stable Control
 
+![Figure 40-1](figures/ch40/fig-40-01.en.svg)
+
+*Figure 40-1 (conceptual illustration).*
+
 Static thresholds struggle with legitimate peaks, attack bursts and changing service capacity. This chapter designs a controller driven by traffic, drops and resource feedback. It belongs in the control plane; never call a remote policy API for every packet.
 
 ## 40.1 Closed-loop architecture
