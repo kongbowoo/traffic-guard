@@ -4,20 +4,9 @@
 
 ## 11.1 分层解析原则
 
-~~~mermaid
-flowchart TD
-  A["mbuf packet"] --> B{"Ethernet header available?"}
-  B -- No --> X["Reject / count malformed"]
-  B -- Yes --> C{"EtherType IPv4?"}
-  C -- No --> Y["Unsupported protocol"]
-  C -- Yes --> D{"IPv4 base header available?"}
-  D -- No --> X
-  D -- Yes --> E["Validate version, IHL, total length"]
-  E --> F{"UDP and not non-initial fragment?"}
-  F -- No --> Y
-  F -- Yes --> G["Validate UDP header and length"]
-  G --> H["Expose bounded payload span"]
-~~~
+![图 11-1 逐层长度边界](figures/ch11/fig-11-01.zh-CN.svg)
+
+*图 11-1 逐层长度边界（教学示意）*
 
 ## 11.2 不要直接强转后盲目读取
 
@@ -38,7 +27,7 @@ uint16_t total_len = rte_be_to_cpu_16(ip->total_length);
 3. 检查 EtherType。
 4. 读取 IPv4 基础头，验证 version、IHL 至少为 5。
 5. 验证 IP total length 不小于 IP header length，且不超过 Ethernet payload 可用长度。
-6. 检查分片字段；非首片没有可直接解析的 UDP/TCP 头。
+6. 检查分片字段；本章无重组解析器不解析任何 IPv4 分片的完整 UDP payload。
 7. 读取 UDP header，检查 UDP length 至少为 UDP header 长度且不超过 IP payload 长度。
 8. 仅将通过验证的 payload 范围交给上层解析器。
 
@@ -57,3 +46,9 @@ rte_pktmbuf_read() 可以从 mbuf packet 指定偏移读取指定长度的数据
 3. 构造 total length 超过捕获长度的报文，确认拒绝。
 4. 构造非首片 IPv4 fragment，确认解析器不把 payload 误判为 UDP header。
 5. 使用 AddressSanitizer 在离线 parser 测试中检查越界访问。
+
+## 工程深入与验证
+
+采用减法形式检查范围：offset <= limit 且 length <= limit - offset，避免 offset + length 溢出。IPv4 首片若 MF=1，UDP length 可能大于本片负载；本章无重组解析器应将所有分片归为待重组或不支持，而非直接判定畸形。Ethernet padding 不属于 IP payload。离线测试覆盖截断头、合法 options、分片及跨段读取。
+
+验证状态：实验方案待执行；未进行真实 DPDK 环境验证。
