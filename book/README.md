@@ -86,7 +86,8 @@
 | [示例代码](examples/README.md) | 可独立编译的入门示例 |
 | [实验手册](labs/README.md) | 环境盘点、构建、性能测试与安全边界 |
 | [习题答案](exercises.md) | 第 1～48 章自测题参考答案 |
-| [第二轮深度审校记录](review/second-pass-review.md) | 全书技术审校发现、修订和待验证事项 |\n| [代码与 SVG 自动化审计](review/code-and-svg-audit.md) | C 示例、SVG 和 GitHub Actions 质量门禁 |
+| [第二轮深度审校记录](review/second-pass-review.md) | 全书技术审校发现、修订和待验证事项 |
+| [代码与 SVG 自动化审计](review/code-and-svg-audit.md) | C 示例、SVG 和 GitHub Actions 质量门禁 |
 
 ## 项目代码映射
 
