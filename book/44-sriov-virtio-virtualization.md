@@ -4,20 +4,9 @@
 
 ## 44.1 数据路径
 
-~~~mermaid
-flowchart TB
- subgraph SR["SR-IOV"]
- G1["Guest application"] --> VF["VF driver / VF PMD"]
- VF --> NIC["NIC hardware"]
- NIC --> PF["PF / switch / uplink"]
- end
- subgraph VIRT["Virtio"]
- G2["Guest application"] --> VD["virtio-net"]
- VD --> Q["virtqueue"]
- Q --> VH["vhost-user / vhost-net"]
- VH --> HN["Host NIC / bridge"]
- end
-~~~
+![图 44-1 SR-IOV 与 Virtio 数据路径](figures/ch44/fig-44-01.zh-CN.svg)
+
+*图 44-1 SR-IOV 与 Virtio 数据路径（教学示意）*
 
 ## 44.2 SR-IOV 的 PF/VF 与隔离
 
@@ -46,3 +35,9 @@ Virtio-net 通过 virtqueue 描述符环交换 buffer。传统路径可能经过
 3. Virtio 与 vhost 分别处于数据路径的哪一侧？
 4. 为什么 SR-IOV 可能影响 live migration 和可观测性？
 5. 设计一份同时比较吞吐、P99、CPU、NUMA 和恢复时间的测试报告。
+
+## 第二轮深度审校补充
+
+SR-IOV VF 与 PF 共享物理 NIC 资源，VF 隔离能力不是完整物理隔离；还需考虑 IOMMU group、PF 管理策略、VF reset、队列资源和固件限制。Virtio/vhost 零拷贝与多队列能力依赖协商和实现，不应作为所有部署的默认事实。
+
+审校状态：已补充关键实现边界；尚未执行对应硬件/集群验证。
