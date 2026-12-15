@@ -1,5 +1,9 @@
 # Chapter 44: SR-IOV, Virtio, and Virtualized Data Planes
 
+![Figure 44-1](figures/ch44/fig-44-01.en.svg)
+
+*Figure 44-1 (conceptual illustration).*
+
 This chapter compares two common virtualized networking paths. SR-IOV exposes NIC Virtual Functions (VFs) for near-hardware I/O; Virtio exchanges descriptors and buffers through virtqueues between a guest and a host/vhost backend. Neither is automatically faster in every environment. Support depends on the hypervisor, NIC, IOMMU, driver, PMD and cloud policy.
 
 ## 44.1 Data paths
