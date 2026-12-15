@@ -1,68 +1,59 @@
-# Chapter 48: Capstone — An Auditable DDoS Defense Prototype
+# 第 48 章：综合项目——可取证 DDoS 防护原型
 
-![Figure 48-1](figures/ch48/fig-48-01.en.svg)
+本章把 48 章知识整合为一个可逐步验收的 DPDK 网络流量分析与 DDoS 防护原型。目标是完成可运行的离线分析和受控实验闭环；不把尚未接入的数据面功能描述为生产级防护能力。
 
-*Figure 48-1 (conceptual illustration).*
+## 48.1 总体架构
 
-This chapter integrates the 48-chapter curriculum into a DPDK traffic-analysis and DDoS-defense prototype. The target is a runnable offline-analysis and controlled-lab workflow. Do not describe features that are not connected to the data plane as production defense capabilities.
+![图 48-1 综合防护原型与验收证据](figures/ch48/fig-48-01.zh-CN.svg)
 
-## 48.1 Overall architecture
+*图 48-1 综合防护原型与验收证据（教学示意）*
 
-~~~mermaid
-flowchart TB
- IN["PCAP / libpcap / DPDK RX"] --> PARSE["Bounded protocol parsers"]
- PARSE --> FEAT["Flow and window features"]
- FEAT --> DET["Detection modules"]
- DET --> DEC["Risk decision / reason codes"]
- DEC --> POL["Versioned policy controller"]
- POL --> DP["Rate-limit / forward / drop adapter"]
- DEC --> EV["Evidence event builder"]
- DP --> CNT["Counters / service metrics"]
- CNT --> POL
- EV --> AUD["Append-only audit / export"]
- CTRL["CLI / REST / config"] --> POL
-~~~
+## 48.2 功能边界与实施分期
 
-## 48.2 Delivery phases and capability boundaries
+**阶段 A：可运行基础。** 复用仓库现有 libpcap/DPDK 采集适配、协议解析、流统计和测试框架。先实现离线 PCAP 输入、确定性窗口聚合、统一事件 schema 和可复现报告。
 
-**Phase A — Runnable foundation.** Reuse the repository's existing libpcap/DPDK capture adapters, protocol parsers, flow statistics and test framework. Implement offline PCAP input, deterministic window aggregation, a common event schema and reproducible reports first.
+**阶段 B：检测模块。** 以插件式接口实现 SYN/UDP 速率特征、DNS 随机子域名请求侧特征、TLS ClientHello 可见元数据。HTTP/2 加密流量默认只提供连接级特征；精确 frame 检测需要 TLS 终止点遥测或受控解密。
 
-**Phase B — Detection modules.** Add plugin-style SYN/UDP rate features, DNS random-subdomain request-side features and visible TLS ClientHello metadata. For encrypted HTTP/2, provide connection-level features by default; precise frame detection requires TLS-termination telemetry or controlled decryption.
+**阶段 C：策略仿真。** 建立 NORMAL/WATCH/MITIGATE/RECOVER/MANUAL 状态机、global/service/source 预算、版本化快照、回滚与审计。离线环境先输出 allow/rate-limit/drop 决策，不直接影响生产网络。
 
-**Phase C — Policy simulation.** Implement NORMAL/WATCH/MITIGATE/RECOVER/MANUAL states, global/service/source budgets, versioned snapshots, rollback and audit. In offline mode, emit allow/rate-limit/drop decisions without affecting production networks.
+**阶段 D：受控数据面集成。** 在隔离双网卡或虚拟拓扑中实现 DPDK worker 的策略执行、计数器、故障处理和性能测量。多队列、硬件卸载、BGP 联动与真实转发均需独立验收。
 
-**Phase D — Controlled data-plane integration.** In an isolated dual-NIC or virtual topology, implement DPDK worker policy execution, counters, failure handling and performance measurement. Multiqueue, hardware offload, BGP integration and real forwarding require separate acceptance tests.
+## 48.3 统一接口建议
 
-## 48.3 Suggested common interfaces
+检测插件输入为规范化 packet/flow/window metadata，输出 detection_result：module_id、window、service_id、features、risk_level、confidence、reason_codes 和 visibility_limits。策略执行输入为不可变 policy_snapshot，输出 action、rule_id、policy_version 和 counter_delta。
 
-A detection plugin consumes normalized packet/flow/window metadata and emits detection_result: module_id, window, service_id, features, risk_level, confidence, reason_codes and visibility_limits. A policy executor consumes an immutable policy_snapshot and emits action, rule_id, policy_version and counter_delta.
+事件最少包含 event_id、sensor_id、window、observation_point、sampling/drop state、module_id、features digest、decision、confidence、action、rule_id、policy_version、model/config version 和 rollback reference。
 
-A minimum event contains event_id, sensor_id, window, observation_point, sampling/drop state, module_id, feature digest, decision, confidence, action, rule_id, policy_version, model/config version and rollback reference.
+## 48.4 验收矩阵
 
-## 48.4 Acceptance matrix
-
-| Scenario | Main validation | Metrics |
+| 场景 | 核心验证 | 关键指标 |
 |---|---|---|
-| Normal traffic / peak | Baseline and false positives | false positive, legitimate retention |
-| SYN/UDP flood | Hierarchical budgets | detection latency, drop reason |
-| DNS random labels | QNAME window features | precision/recall, false positives |
-| TLS/PQC | ClientHello advertisement and visible negotiation | parse status, visibility confidence |
-| Encrypted HTTP/2 | Connection risk correlated with endpoint metrics | P99, resource correlation |
-| Policy failure | Version switch, API outage and rollback | convergence, rollback time |
-| Evidence tampering | Hash chain and external anchoring | tamper detection |
-| Performance stress | Fixed workload processing capacity | Mpps, loss, cycles/packet, P99 |
+| 正常流量/业务高峰 | 基线与误报 | false positive、业务保留率 |
+| SYN/UDP 洪泛 | 多级预算与分类 | detection latency、drop reason |
+| DNS 随机标签 | QNAME 窗口特征 | precision/recall、误报 |
+| TLS/PQC | ClientHello 声明与可见协商 | parse status、visibility confidence |
+| HTTP/2 加密流量 | 连接级风险与端点指标关联 | P99、资源相关性 |
+| 策略异常 | 版本切换、API 故障与回滚 | convergence、rollback time |
+| 证据篡改 | hash chain 与外部锚定 | tamper detection |
+| 性能压力 | 固定负载下的处理能力 | Mpps、loss、cycles/packet、P99 |
 
-## 48.5 Deliverables and release gates
+## 48.5 交付物与发布门禁
 
-Deliver source code, architecture diagrams, sample configuration, offline PCAP/synthetic corpus generators, unit/integration tests, lab report, threat model, limitations and reproduction commands. Mark each feature as implemented and tested, offline prototype only, planned design or hardware-dependent.
+交付源代码、架构图、配置样例、离线 PCAP/合成数据生成器、单元与集成测试、实验报告、威胁模型、限制说明和复现命令。每项功能标记：已实现并测试、仅离线原型、设计规划或依赖硬件验证。
 
-Release gates: Linux build and CTest pass; applicable ASan/UBSan tests pass; PCAP regression corpus passes; false-positive/false-negative and performance reports are complete; policy rollback is verified; documentation links and bilingual content agree. CI software tests cannot substitute for real NIC/PMD performance, hardware offload or production failover validation.
+发布前要求：Linux 构建与 CTest 通过；ASan/UBSan 适用测试通过；PCAP 回归集通过；误报/漏报与性能报告齐全；策略回滚可验证；文档链接和中英文内容一致。真实 NIC/PMD 性能、硬件卸载与生产 failover 不能用 CI 软件测试代替。
 
-## 48.6 Capstone exercises
+## 48.6 最终项目练习
 
-1. Diagram the complete path from RX through detection, decision, policy execution and evidence export.
-2. Define one common detection-plugin interface for SYN, UDP, DNS and TLS.
-3. Use offline PCAPs to implement window features and deterministic detection reports.
-4. Implement a versioned policy state machine with last-known-good rollback.
-5. Generate traceable events for every decision and test local tamper detection.
-6. Write performance and false-positive reports, stating which results have not been validated on a physical NIC.
+1. 绘制从 RX 到检测、决策、策略执行和证据导出的完整数据流。
+2. 选择 SYN、UDP、DNS、TLS 四类模块，定义统一检测插件接口。
+3. 用离线 PCAP 实现窗口特征和确定性检测报告。
+4. 实现带版本号的策略状态机和 last-known-good 回滚。
+5. 为每次决策生成可追溯事件，并测试局部篡改检测。
+6. 编写性能与误报评估报告，明确哪些结果尚未在真实 NIC 上验证。
+
+## 第二轮深度审校补充
+
+综合项目的每个能力都应标注成熟度：离线可运行、模拟验证、目标 NIC 验证或生产验证。验收报告需绑定 commit SHA、配置摘要、数据集版本、工具版本和原始结果。若仅有离线 PCAP 结果，不得宣称已验证在线丢包、硬件卸载、回程对称或 failover。
+
+审校状态：已补充质量门禁与验证边界；真实执行结果待记录。
