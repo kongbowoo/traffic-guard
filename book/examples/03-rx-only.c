@@ -37,7 +37,8 @@ main(int argc, char **argv)
     uint16_t nb_rx_queues;
     uint16_t nb_tx_queues;
     uint16_t nb_desc = RX_DESC;
-    uint16_t nb_tx_desc = 0;
+    /* Descriptor adjustment validates both directions even with no TX queue. */
+    uint16_t nb_tx_desc = RX_DESC;
     int ret = EXIT_FAILURE;
     int port_started = 0;
     int port_configured = 0;
