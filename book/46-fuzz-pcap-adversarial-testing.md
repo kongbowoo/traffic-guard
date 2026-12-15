@@ -4,16 +4,9 @@
 
 ## 46.1 测试闭环
 
-~~~mermaid
-flowchart TD
- S["Seed corpus / PCAP"] --> M["Mutation / coverage-guided fuzz"]
- M --> P["Parser under test"]
- P --> O["Crash / timeout / sanitizer / invariant"]
- O --> R["Minimize reproducer"]
- R --> T["Regression test"]
- T --> C["CI corpus and coverage"]
- C --> S
-~~~
+![图 46-1 模糊测试与回归闭环](figures/ch46/fig-46-01.zh-CN.svg)
+
+*图 46-1 模糊测试与回归闭环（教学示意）*
 
 ## 46.2 Harness 设计
 
@@ -42,3 +35,9 @@ PCAP 回放应记录 capture snaplen、时间戳、方向、丢包和链路类�
 3. 如何定义解析器的边界安全属性？
 4. PCAP 回放为什么不等同于 PMD 性能测试？
 5. 每个 fuzz crash 应保存哪些复现信息？
+
+## 第二轮深度审校补充
+
+Fuzz harness 应对输入长度设定合理上限，避免测试框架本身因超大输入耗尽内存。ASan/UBSan 应在独立构建配置启用；DPDK 及第三方库未必都适合与所有 sanitizer 组合。记录 fuzz engine、seed、运行时长、覆盖率、crash artifact 和最小化样本，零 crash 不能证明无漏洞。
+
+审校状态：已补充质量门禁与验证边界；真实执行结果待记录。
