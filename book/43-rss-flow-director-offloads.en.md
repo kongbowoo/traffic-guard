@@ -1,5 +1,9 @@
 # Chapter 43: RSS, Flow Director, and NIC Hardware Offloads
 
+![Figure 43-1](figures/ch43/fig-43-01.en.svg)
+
+*Figure 43-1 (conceptual illustration).*
+
 Hardware offloads can reduce per-packet CPU work, but support depends on NIC, PMD, firmware, driver and DPDK release. Probe capabilities first, then select hardware paths with a tested software fallback.
 
 ## 43.1 Data path
