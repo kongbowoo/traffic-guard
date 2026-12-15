@@ -12,7 +12,7 @@ main(int argc, char **argv)
     struct rte_ring *ring;
     int values[] = {10, 20, 30, 40};
     int *value;
-    void *obj;
+    void *obj = NULL;
     int ret = EXIT_FAILURE;
 
     if (rte_eal_init(argc, argv) < 0)
