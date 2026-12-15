@@ -4,18 +4,9 @@ TLS 指纹可帮助对客户端握手行为进行分类，但指纹不是身份�
 
 ## 39.1 可观测性架构
 
-~~~mermaid
-flowchart TD
- P["Ethernet / IP / TCP parser"] --> T["TCP stream reassembly"]
- T --> C["TLS ClientHello parser"]
- C --> M["Handshake metadata"]
- M --> F["JA4 / normalized fingerprint"]
- M --> G["Supported groups / key share"]
- G --> N["PQC capability evidence"]
- F --> R["Policy / baseline correlation"]
- N --> R
- R --> E["Evidence with visibility confidence"]
-~~~
+![图 39-1 PQC 声明、协商与端点确认](figures/ch39/fig-39-01.zh-CN.svg)
+
+*图 39-1 PQC 声明、协商与端点确认（教学示意）*
 
 TLS ClientHello 可能跨多个 TCP segment，解析前必须先完成有界 TCP stream framing。若流量使用 TLS 1.3，ServerHello 之后的大部分握手消息会被加密；仅观察 ClientHello 通常不足以确认最终协商结果。
 
@@ -49,3 +40,9 @@ PQC 密钥交换可能改变握手消息尺寸、CPU 成本和内存需求，但
 3. TLS 1.3 哪些握手信息在 ServerHello 后通常不可被被动传感器直接读取？
 4. TCP 分段对 ClientHello 解析有什么影响？
 5. 设计一条区分“声明能力、协商证据、端点确认”的审计记录。
+
+## 第二轮深度审校补充
+
+supported_groups 表示客户端支持列表，key_share 表示实际提供的密钥份额；仅见 supported_groups 不能推断协商成功。TLS 1.3 ServerHello 可见所选 key share group，但 Certificate/Finished 等后续消息加密。混合组名称和算法组合需绑定具体 TLS/PQC 标准版本，不应将草案代号与最终标准混用。
+
+审校状态：已补充协议可见性与验证边界；尚未执行目标设备/服务端实验。
