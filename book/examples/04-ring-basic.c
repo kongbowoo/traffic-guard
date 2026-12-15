@@ -15,24 +15,24 @@ main(int argc, char **argv)
     int ret = EXIT_FAILURE;
 
     if (rte_eal_init(argc, argv) < 0)
-        rte_exit(EXIT_FAILURE, "EAL initialization failed\\n");
+        rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
 
     ring = rte_ring_create("demo_ring", 8, rte_socket_id(), 0);
     if (ring == NULL) {
-        fprintf(stderr, "ring create failed: %s\\n", rte_strerror(rte_errno));
+        fprintf(stderr, "ring create failed: %s\n", rte_strerror(rte_errno));
         goto cleanup;
     }
 
     for (unsigned int i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
         if (rte_ring_enqueue(ring, &values[i]) != 0) {
-            fprintf(stderr, "enqueue failed at index %u\\n", i);
+            fprintf(stderr, "enqueue failed at index %u\n", i);
             goto cleanup_ring;
         }
     }
 
     while (rte_ring_dequeue(ring, &obj) == 0) {
         value = obj;
-        printf("dequeued: %d\\n", *value);
+        printf("dequeued: %d\n", *value);
     }
 
     ret = EXIT_SUCCESS;
