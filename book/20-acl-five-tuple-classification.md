@@ -6,16 +6,9 @@
 
 典型五元组包括源 IPv4 / IPv6 地址、目的 IPv4 / IPv6 地址、L4 协议、源端口和目的端口。动作可以是 allow、drop、count、redirect 或 rate-limit。真实产品还需要规则优先级、租户/接口范围、超时、审计和配置版本。
 
-~~~mermaid
-flowchart LR
-  PKT["Parsed packet"] --> KEY["Normalize 5-tuple"]
-  KEY --> ACL["Rule classifier"]
-  ACL --> ACT{"Matched action"}
-  ACT -->|allow| PASS["Continue analysis / forward"]
-  ACT -->|drop| DROP["Drop and count"]
-  ACT -->|rate-limit| LIMIT["Token bucket"]
-  ACT -->|no match| DEFAULT["Explicit default policy"]
-~~~
+![图 20-1 规则优先级与默认动作](figures/ch20/fig-20-01.zh-CN.svg)
+
+*图 20-1 规则优先级与默认动作（教学示意）*
 
 ## 20.2 选择数据结构
 
@@ -68,3 +61,9 @@ DPDK rte_acl 可对多字段规则进行分类，但字段布局、分类结果�
 2. 为什么 ACL 规则更新不应在每包路径上构建？
 3. 设计包含 rule_id、version、action、hit_packets 的审计记录。
 4. 说明 no-match 默认动作对安全策略的影响。
+
+## 工程深入与验证
+
+规则重叠时必须定义确定性优先级。例如允许特定管理地址与拒绝整个网段同时命中时，应按显式优先级决定；同优先级冲突应在控制面拒绝。测试端口范围两端及相邻值，核对默认动作。
+
+验证状态：示例推导与测试设计，尚未执行硬件实验。
