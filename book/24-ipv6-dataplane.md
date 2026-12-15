@@ -14,19 +14,9 @@ IPv6 基本头固定为 40 字节，地址长度为 128 bit。与 IPv4 不同：
 
 ## 24.2 解析流程
 
-~~~mermaid
-flowchart TD
- E["Ethernet header"] --> T{"EtherType"}
- T -->|IPv4| V4["IPv4 parser"]
- T -->|IPv6| V6["Validate 40-byte IPv6 base header"]
- V6 --> P["Check payload length against captured bytes"]
- P --> N{"Next Header"}
- N -->|Hop-by-Hop / Routing / Destination| X["Validate extension length and advance"]
- X --> N
- N -->|Fragment| F["Validate fragment header and classify fragment"]
- N -->|TCP / UDP / ICMPv6| L4["Validate transport header"]
- N -->|Unsupported / malformed| U["Bounded reject or classify unsupported"]
-~~~
+![图 24-1 IPv6 扩展头与分片边界](figures/ch24/fig-24-01.zh-CN.svg)
+
+*图 24-1 IPv6 扩展头与分片边界（教学示意）*
 
 每次读取前都要检查剩余字节数。扩展头长度由各自协议格式定义，不能对所有扩展头使用同一个长度公式。
 
@@ -95,3 +85,9 @@ IPv6 Fragment Header 包含 fragment offset、M flag 和 identification。非首
 3. 为什么扩展头遍历必须设置数量和字节预算？
 4. Payload Length 为 0 是否一定表示没有 payload？解释 jumbogram。
 5. 设计一个同时支持 IPv4 和 IPv6、不会发生地址截断碰撞的 flow key。
+
+## 第二轮深度审校补充
+
+IPv6 Payload Length 不包含 Ethernet padding。解析时维护 cursor 与 end 两个边界，先确认 cursor <= end，再检查待读长度不超过 end-cursor。扩展头数量上限、累计字节上限和解析步数上限应分别计数。若 Payload Length 为 0，需识别 Jumbo Payload option；没有该选项时不能擅自按 jumbogram 解释。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
