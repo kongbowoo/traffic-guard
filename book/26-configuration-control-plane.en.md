@@ -1,5 +1,9 @@
 # Chapter 26: Configuration Management and the DPDK Control Plane
 
+![Figure 26-1](figures/ch26/fig-26-01.en.svg)
+
+*Figure 26-1 (conceptual illustration).*
+
 A configuration system must do more than parse a file: it must safely publish changes to a running high-speed data plane. The control plane validates and versions configuration; workers consume complete, validated snapshots. Packet processing must never parse files or call management APIs.
 
 ## 26.1 Control/data-plane separation
