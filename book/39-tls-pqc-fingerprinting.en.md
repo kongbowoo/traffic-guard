@@ -18,7 +18,8 @@ flowchart TD
  G --> N["PQC capability evidence"]
  F --> R["Policy / baseline correlation"]
  N --> R
- R --> E["Evidence with visibility confidence"]
+ ET["TLS endpoint telemetry"] -.-> E["Evidence with visibility confidence"]
+ R --> E
 ~~~
 
 ClientHello can span TCP segments, so bounded stream framing is required before parsing. In TLS 1.3, most handshake messages after ServerHello are encrypted. A passive sensor that sees only ClientHello generally cannot confirm the final negotiated group.
