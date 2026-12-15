@@ -10,6 +10,10 @@ on:
       - "scripts/book_quality_check.py"
       - ".github/workflows/book-quality.yml"
 
+concurrency:
+  group: book-quality-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
