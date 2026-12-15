@@ -45,8 +45,8 @@
 ## 9.5 编译与运行
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/02-mbuf-pool.c \\
-  $(pkg-config --cflags --libs libdpdk) \\
+cc -O2 -Wall -Wextra examples/02-mbuf-pool.c \
+  $(pkg-config --cflags --libs libdpdk) \
   -o build/mbuf-pool
 
 sudo ./build/mbuf-pool -l 0 -n 4
