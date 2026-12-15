@@ -4,17 +4,9 @@ DNS 随机子域名攻击（常称 DNS water-torture）通过大量变化的子�
 
 ## 36.1 请求侧检测架构
 
-~~~mermaid
-flowchart TD
- Q["DNS request: UDP/TCP 53"] --> P["Bounded DNS parser"]
- P --> N["Normalize QNAME / QTYPE / zone"]
- N --> W["Windowed per-zone features"]
- W --> F["Unique-label ratio / entropy / NXDOMAIN context"]
- F --> R["Correlate query rate and service pressure"]
- R --> D["Risk decision + confidence"]
- D --> A["Allow / rate-limit / policy action"]
- A --> E["Evidence: window, zone, features, policy version"]
-~~~
+![图 36-1 DNS 请求侧证据链](figures/ch36/fig-36-01.zh-CN.svg)
+
+*图 36-1 DNS 请求侧证据链（教学示意）*
 
 ## 36.2 请求侧可观测特征
 
@@ -58,3 +50,9 @@ flowchart TD
 3. 为什么 n-gram/熵不能独立作为阻断依据？
 4. 精确 FQDN 白名单对动态业务有什么风险？
 5. 设计一条包含请求特征、资源反馈和策略版本的证据链。
+
+## 第二轮深度审校补充
+
+在只有请求方向的静态引流设备上，NXDOMAIN ratio、响应放大倍数和最终解析成功率均属于不可直接观测指标。若接入 DNS 网关日志，必须通过请求 ID、五元组/客户端标识和时间窗口定义关联准确度，并记录未匹配比例。n-gram 模型需按 zone/业务类别分层训练，防止把 CDN 或服务发现的合法高基数误判为随机攻击。
+
+审校状态：已补充协议可见性与验证边界；尚未执行目标设备/服务端实验。
