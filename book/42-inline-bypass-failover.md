@@ -4,21 +4,9 @@
 
 ## 42.1 三种部署模式
 
-~~~mermaid
-flowchart TB
- subgraph Inline["Inline"]
- C1["Client"] --> D1["Security appliance"] --> S1["Server"]
- end
- subgraph Mirror["Passive mirror"]
- SW["TAP / SPAN"] -.copy.-> D2["Sensor"]
- SW --> S2["Original path"]
- end
- subgraph Routed["Routed / BGP diversion"]
- U["Upstream"] --> R["Route to protected prefix"]
- R --> D3["Scrubber / DDoS device"]
- D3 --> G["Service gateway"]
- end
-~~~
+![图 42-1 引流路径与回程对称性](figures/ch42/fig-42-01.zh-CN.svg)
+
+*图 42-1 引流路径与回程对称性（教学示意）*
 
 - **Inline：** 原始报文经过设备，具备真实转发/丢弃控制权；设备故障可能影响业务。
 - **Mirror：** 设备只收镜像副本，不能直接阻断原始报文，需联动交换机/路由器/防火墙执行处置。
@@ -47,3 +35,9 @@ flowchart TB
 3. 请求方向-only DNS 设备有哪些观测盲区？
 4. fail-open 与 fail-closed 应如何按业务选择？
 5. 设计一套能验证回程路径的实验方法。
+
+## 第二轮深度审校补充
+
+BGP 引流设计需明确被宣告前缀、下一跳、清洗后转发方式和路由撤销条件。清洗设备若将流量转发回同一上游，需防止再次被引流形成环路。Fail-open/closed 的实际行为还取决于硬件 bypass、链路布线和控制面状态，不能只由软件配置保证。
+
+审校状态：已补充关键实现边界；尚未执行对应硬件/集群验证。
