@@ -17,18 +17,9 @@
 
 ## 28.2 状态生命周期
 
-~~~mermaid
-stateDiagram-v2
- [*] --> New: first packet
- New --> Active: valid activity
- Active --> Active: packet update
- Active --> Expired: idle timeout
- New --> Expired: incomplete / timeout
- Active --> Evicted: resource pressure policy
- Expired --> Reclaimed: safe to free
- Evicted --> Reclaimed: safe to free
- Reclaimed --> [*]
-~~~
+![图 28-1 流状态到期与安全回收](figures/ch28/fig-28-01.zh-CN.svg)
+
+*图 28-1 流状态到期与安全回收（教学示意）*
 
 Expired 不代表可立即 free。若其他模块仍持有指针，必须经过引用生命周期或 worker 安全点回收。
 
@@ -81,3 +72,9 @@ Expired 不代表可立即 free。若其他模块仍持有指针，必须经过�
 3. 如何防止随机五元组攻击造成 flow table 内存耗尽？
 4. 为什么优先采用 flow affinity 和单 worker owner？
 5. 设计一个表满时的 admission/eviction 策略并说明误伤风险。
+
+## 第二轮深度审校补充
+
+将 idle timeout 与最大生命周期分开：活跃流可以不断刷新 idle deadline，但仍可受 max lifetime 或策略版本约束。回收器每轮限制扫描和删除数量，避免到期潮汐导致 CPU 峰值。状态淘汰需区分自然超时、容量压力、策略撤销和异常清理。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
