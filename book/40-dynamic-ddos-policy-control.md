@@ -4,18 +4,9 @@
 
 ## 40.1 闭环架构
 
-~~~mermaid
-flowchart LR
- M["Data-plane metrics"] --> W["Window aggregation"]
- S["Service CPU / memory"] --> W
- W --> D["Detection and capacity model"]
- D --> P["Policy optimizer"]
- P --> G["Guardrails / hysteresis"]
- G --> A["Policy API"]
- A --> V["Versioned policy publish"]
- V --> DP["DPDK workers"]
- DP --> M
-~~~
+![图 40-1 动态策略闭环与回滚](figures/ch40/fig-40-01.zh-CN.svg)
+
+*图 40-1 动态策略闭环与回滚（教学示意）*
 
 输入包括目标 IP 入/出流量、策略实时丢包统计、RX missed、worker CPU、mempool 水位，以及可获得的 API Gateway/服务端 CPU、内存和业务成功率。每个指标都必须定义采样窗口、来源、延迟和缺失值处理。
 
@@ -52,3 +43,9 @@ flowchart LR
 3. hysteresis、cooldown 和最大步长分别解决什么问题？
 4. API 更新失败时如何保证策略一致性？
 5. 设计 NORMAL/WATCH/MITIGATE/RECOVER 状态机的转移条件。
+
+## 第二轮深度审校补充
+
+控制器必须处理迟到、重复和缺失指标，使用窗口 watermark 或最大数据延迟界定决策可信度。自动调整需具备幂等 request_id、策略版本比较（CAS/expected_version）和回滚确认；否则并发控制器可能覆盖人工策略。评估指标应包括策略变更频率和合法流量损失，而不仅是丢包率。
+
+审校状态：已补充协议可见性与验证边界；尚未执行目标设备/服务端实验。
