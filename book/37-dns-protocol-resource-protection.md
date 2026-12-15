@@ -4,15 +4,9 @@ DNS 防护不只是识别恶意域名，还要控制协议解析、缓存、传�
 
 ## 37.1 DNS 处理路径
 
-~~~mermaid
-flowchart TD
- P["UDP/TCP DNS packet"] --> L["Validate IP + transport lengths"]
- L --> D["Validate DNS header and counts"]
- D --> Q["Bounded question/record parsing"]
- Q --> E["EDNS(0) option budget"]
- E --> S["Policy / cache / rate controls"]
- S --> O["Counters and audit"]
-~~~
+![图 37-1 DNS 消息边界与解析预算](figures/ch37/fig-37-01.zh-CN.svg)
+
+*图 37-1 DNS 消息边界与解析预算（教学示意）*
 
 ## 37.2 安全解析边界
 
@@ -41,3 +35,9 @@ TC（Truncated）标志提示响应被截断，客户端可能转用 TCP。若�
 3. EDNS UDP payload size 为什么不等于路径 MTU？
 4. 请求方向-only 设备对 TC 与 TCP fallback 的可见性有什么限制？
 5. 如何防止随机 QNAME 导致缓存 churn？
+
+## 第二轮深度审校补充
+
+DNS name compression pointer 是相对 DNS message 起点的偏移，不是当前 cursor 的相对偏移。解析时应限制 pointer 跳转次数并检测循环；TCP DNS 的两字节长度前缀与 DNS message 分开验证。多条 DNS message 可在 TCP stream 中连续出现，需有界缓存处理半包和粘包。
+
+审校状态：已补充协议可见性与验证边界；尚未执行目标设备/服务端实验。
