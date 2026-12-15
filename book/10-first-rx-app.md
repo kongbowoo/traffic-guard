@@ -33,7 +33,8 @@ RX burst 返回的每个 mbuf 都必须在本轮处理完成后释放，或明�
 ## 10.4 编译与运行
 
 ~~~bash
-cc -O2 -Wall -Wextra examples/03-rx-only.c \
+mkdir -p build
+cc -O2 -Wall -Wextra -Werror book/examples/03-rx-only.c \
   $(pkg-config --cflags --libs libdpdk) \
   -o build/rx-only
 
