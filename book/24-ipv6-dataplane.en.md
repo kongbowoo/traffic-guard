@@ -1,5 +1,9 @@
 # Chapter 24: IPv6 Data-Plane Processing and Safe Parsing
 
+![Figure 24-1](figures/ch24/fig-24-01.en.svg)
+
+*Figure 24-1 (conceptual illustration).*
+
 IPv6 support is not achieved by copying an IPv4 parser and widening two address fields. The parser must understand the fixed 40-byte base header, the Next Header chain, extension-header bounds, and fragmentation semantics.
 
 ## 24.1 Parsing model
