@@ -4,17 +4,9 @@
 
 ## 45.1 控制面与数据面
 
-~~~mermaid
-flowchart TD
- API["Kubernetes API"] --> W["Watch / Informer"]
- W --> N["Normalize Pod / Service / EndpointSlice"]
- N --> P["Policy compiler"]
- P --> V["Versioned policy snapshot"]
- V --> D["DPDK / gateway workers"]
- D --> M["Counters / events"]
- M --> C["Controller feedback"]
- C --> API
-~~~
+![图 45-1 Kubernetes 身份到数据面策略](figures/ch45/fig-45-01.zh-CN.svg)
+
+*图 45-1 Kubernetes 身份到数据面策略（教学示意）*
 
 ## 45.2 资源身份与生命周期
 
@@ -45,3 +37,9 @@ Pod 创建时先登记身份和受限默认策略，再根据 readiness/Endpoint
 3. Watch 断连或 resourceVersion 过期时如何恢复？
 4. 为什么策略快照应原子发布？
 5. 设计一个处理 Pod 删除与 IP 复用的回归测试。
+
+## 第二轮深度审校补充
+
+EndpointSlice 的 endpoint 可包含 ready/serving/terminating 等条件，控制器不应只看地址列表。Watch 断线时用 list/watch 重同步并处理 resourceVersion；事件处理必须幂等。策略撤销与 Pod IP 复用应通过 UID 关联，且为数据面同步延迟设置最大陈旧时间和告警。
+
+审校状态：已补充关键实现边界；尚未执行对应硬件/集群验证。
