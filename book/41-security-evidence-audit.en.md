@@ -1,5 +1,9 @@
 # Chapter 41: Security Events, Evidence Chains, and Auditability
 
+![Figure 41-1](figures/ch41/fig-41-01.en.svg)
+
+*Figure 41-1 (conceptual illustration).*
+
 A detection result is useful for investigation only when it is linked to observations, a time window, policy version and mitigation action. This chapter defines a minimal, verifiable and correlatable evidence model.
 
 ## 41.1 Evidence pipeline
