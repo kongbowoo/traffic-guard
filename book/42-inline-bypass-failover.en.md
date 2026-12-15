@@ -21,6 +21,7 @@ flowchart TB
  U["Upstream"] --> R["Route to protected prefix"]
  R --> D3["Scrubber / DDoS device"]
  D3 --> G["Service gateway"]
+ G -.->|defined return route| D3
  end
 ~~~
 
