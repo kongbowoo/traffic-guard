@@ -4,20 +4,9 @@
 
 ## 34.1 检测与缓解流水线
 
-~~~mermaid
-flowchart TD
- I["PCAP / synthetic packets"] --> P["Bounded Ethernet/IP/TCP parser"]
- P --> S{"Initial SYN?"}
- S -->|No| O["Other traffic counters"]
- S -->|Yes| F["Aggregate by service + time window"]
- F --> D["SYN rate / new-flow / source diversity"]
- D --> G["Global budget"]
- G --> V["Service/VIP budget"]
- V --> H["Source budget"]
- H --> A["Allow / rate-limit / drop"]
- A --> E["Event: rule + policy version + reason"]
- E --> R["Metrics and evaluation report"]
-~~~
+![图 34-1 SYN Flood 检测与证据闭环](figures/ch34/fig-34-01.zh-CN.svg)
+
+*图 34-1 SYN Flood 检测与证据闭环（教学示意）*
 
 ## 34.2 初始 SYN 识别
 
@@ -78,3 +67,9 @@ flowchart TD
 3. 如何降低动态限速的业务误伤？
 4. 列出一个可用于事后复盘的 SYN Flood 证据事件。
 5. 当前仓库进入真实 DPDK DROP 集成前还缺少哪些工程条件？
+
+## 第二轮深度审校补充
+
+初始 SYN 识别要求 TCP 头完整且 SYN=1、ACK=0；若报文分片或截断导致 flags 不可见，应记为 unknown/unsupported，不能当作非 SYN。评估集需同时包含正常突发、SYN-ACK、重传和多源低速场景，报告误伤及恢复时间。
+
+审校状态：已补充边界条件与测试要求；尚未执行物理设备实验。
