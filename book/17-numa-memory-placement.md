@@ -25,7 +25,7 @@ NUMA 系统把 CPU 核心和内存划分为多个节点。一个核心访问本�
 - rte_pktmbuf_pool_create(..., socket_id)：在指定 socket 创建 packet mbuf pool。
 - rte_malloc_socket()：在指定 socket 分配内存。
 - numactl -H：查看 NUMA 节点和内存容量。
-- /sys/bus/pci/devices/<BDF>/numa_node：查看 PCI 设备 NUMA node；-1 表示未知或不适用。
+- `/sys/bus/pci/devices/<BDF>/numa_node`：查看 PCI 设备 NUMA node；-1 表示未知或不适用。
 
 ## 17.4 示例
 
