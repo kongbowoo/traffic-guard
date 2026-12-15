@@ -21,31 +21,31 @@ main(int argc, char **argv)
     int ret = EXIT_FAILURE;
 
     if (rte_eal_init(argc, argv) < 0) {
-        rte_exit(EXIT_FAILURE, "EAL initialization failed\\n");
+        rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
     }
 
     pool = rte_pktmbuf_pool_create("demo_pool", POOL_SIZE, CACHE_SIZE, 0,
                                    DATA_ROOM_SIZE, rte_socket_id());
     if (pool == NULL) {
-        fprintf(stderr, "mempool creation failed: %s\\n", rte_strerror(rte_errno));
+        fprintf(stderr, "mempool creation failed: %s\n", rte_strerror(rte_errno));
         goto out;
     }
 
     m = rte_pktmbuf_alloc(pool);
     if (m == NULL) {
-        fprintf(stderr, "mbuf allocation failed\\n");
+        fprintf(stderr, "mbuf allocation failed\n");
         goto out;
     }
 
     data = (char *)rte_pktmbuf_append(m, sizeof(payload));
     if (data == NULL) {
-        fprintf(stderr, "not enough tailroom\\n");
+        fprintf(stderr, "not enough tailroom\n");
         goto out;
     }
 
     memcpy(data, payload, sizeof(payload));
-    printf("packet length: %u\\n", rte_pktmbuf_pkt_len(m));
-    printf("payload: %s\\n", rte_pktmbuf_mtod(m, char *));
+    printf("packet length: %u\n", rte_pktmbuf_pkt_len(m));
+    printf("payload: %s\n", rte_pktmbuf_mtod(m, char *));
 
     ret = EXIT_SUCCESS;
 
@@ -59,7 +59,7 @@ out:
     {
         int cleanup_ret = rte_eal_cleanup();
         if (cleanup_ret != 0) {
-            fprintf(stderr, "EAL cleanup failed: %d\\n", cleanup_ret);
+            fprintf(stderr, "EAL cleanup failed: %d\n", cleanup_ret);
             ret = EXIT_FAILURE;
         }
     }
