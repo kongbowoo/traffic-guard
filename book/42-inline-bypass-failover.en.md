@@ -1,5 +1,9 @@
 # Chapter 42: Inline Forwarding, Traffic Diversion, and Failover
 
+![Figure 42-1](figures/ch42/fig-42-01.en.svg)
+
+*Figure 42-1 (conceptual illustration).*
+
 Detection and blocking capabilities depend on the actual forwarding topology. Passive mirroring, inline deployment, BGP diversion and request-direction-only observation are not interchangeable.
 
 ## 42.1 Deployment modes
