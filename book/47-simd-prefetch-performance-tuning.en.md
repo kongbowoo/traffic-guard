@@ -1,5 +1,9 @@
 # Chapter 47: SIMD, Prefetching, and Advanced Performance Tuning
 
+![Figure 47-1](figures/ch47/fig-47-01.en.svg)
+
+*Figure 47-1 (conceptual illustration).*
+
 Optimize only after measuring the bottleneck. SIMD, prefetching and batching may improve throughput, but can also regress due to extra memory traffic, branches and code size.
 
 ## 47.1 Optimization loop
