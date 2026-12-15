@@ -14,16 +14,9 @@
 
 ## 23.2 分层决策模型
 
-~~~mermaid
-flowchart TD
- P["Parsed initial SYN"] --> G{"Device global budget"}
- G -->|Reject| GD["Drop: global limit"]
- G -->|Pass| V{"Destination/VIP budget"}
- V -->|Reject| VD["Drop: service limit"]
- V -->|Pass| S{"Source address budget"}
- S -->|Reject| SD["Drop: source limit"]
- S -->|Pass| A["Allow to next pipeline stage"]
-~~~
+![图 23-1 多级预算与拒绝原因](figures/ch23/fig-23-01.zh-CN.svg)
+
+*图 23-1 多级预算与拒绝原因（教学示意）*
 
 对于一个初始 SYN，决策条件为：
 
@@ -94,3 +87,9 @@ capacity 决定允许的瞬时突发，rate 决定长期平均预算。二者必
 3. 全局、服务、源地址三层预算应按什么顺序执行？说明理由。
 4. 源地址表达到容量上限时，为什么仍需要全局预算？
 5. 设计一份能区分三种限速原因的审计记录，并说明如何避免逐包同步 I/O。
+
+## 工程深入与验证
+
+多层限速需明确扣费语义：前层已扣费而后层拒绝时，可定义为尝试预算；若预算只统计最终放行，则需要预检查与一致提交，不能无条件退还共享桶令牌。测试每层拒绝时的计数与剩余预算，确保跨 worker 分片额度之和不超过总预算。
+
+验证状态：示例推导与测试设计，尚未执行硬件实验。
