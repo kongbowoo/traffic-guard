@@ -136,6 +136,28 @@ def shutil_which(command: str) -> str | None:
     return which(command)
 
 
+def check_markdown_code_blocks() -> None:
+    markdown_files = sorted(BOOK.rglob("*.md"))
+    fence_re = re.compile(r"(?ms)^(`{3,}|~{3,})([A-Za-z0-9_+-]*)[^\n]*\n(.*?)^\1\s*$")
+    for md in markdown_files:
+        text = md.read_text(encoding="utf-8")
+        blocks = list(fence_re.finditer(text))
+        for block in blocks:
+            language = block.group(2).lower()
+            body = block.group(3)
+            if language in {"bash", "sh", "shell"}:
+                for line_number, line in enumerate(body.splitlines(), 1):
+                    if re.search(r"\\\\\s*$", line):
+                        error(f"{md.relative_to(ROOT)}: shell code block has a double-backslash line continuation near block line {line_number}")
+            if language in {"c", "h", "cpp"} and re.search(r'"(?:[^"\\\\]|\\\\.)*\\\\\\\\n', body):
+                error(f"{md.relative_to(ROOT)}: C code block contains a double-escaped newline")
+        # An odd number of standalone fence openers usually means a malformed block.
+        fence_lines = [line for line in text.splitlines() if re.match(r"^`{3,}|^~{3,}", line)]
+        if len(fence_lines) % 2:
+            error(f"{md.relative_to(ROOT)}: unbalanced fenced code block delimiters")
+    print(f"Markdown code blocks checked: {len(markdown_files)}")
+
+
 def check_c_examples() -> None:
     examples = sorted((BOOK / "examples").glob("*.c"))
     if len(examples) != 9:
@@ -153,6 +175,7 @@ def check_c_examples() -> None:
 
 def main() -> int:
     check_markdown_links()
+    check_markdown_code_blocks()
     check_svg()
     check_c_examples()
     for warning in WARNINGS:
