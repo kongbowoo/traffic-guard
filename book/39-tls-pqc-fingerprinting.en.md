@@ -1,5 +1,9 @@
 # Chapter 39: TLS Fingerprinting and Post-Quantum Handshake Identification
 
+![Figure 39-1](figures/ch39/fig-39-01.en.svg)
+
+*Figure 39-1 (conceptual illustration).*
+
 TLS fingerprints help classify client handshake behavior, but a fingerprint is neither authentication nor proof of real client capability. For post-quantum cryptography (PQC), distinguish a client advertising an algorithm group from a handshake actually negotiating and using it.
 
 ## 39.1 Visibility architecture
