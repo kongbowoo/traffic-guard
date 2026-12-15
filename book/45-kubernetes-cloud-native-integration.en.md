@@ -1,5 +1,9 @@
 # Chapter 45: Kubernetes and Cloud-Native Traffic Defense Integration
 
+![Figure 45-1](figures/ch45/fig-45-01.en.svg)
+
+*Figure 45-1 (conceptual illustration).*
+
 Cloud workloads are dynamic: Pods roll, scale and move. A Pod IP is not a stable security identity. A defense system should use Kubernetes object identity and labels, then compile them into data-plane policies.
 
 ## 45.1 Control and data planes
