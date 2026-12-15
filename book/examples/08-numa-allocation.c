@@ -5,6 +5,7 @@
 
 #include <rte_eal.h>
 #include <rte_lcore.h>
+#include <rte_memory.h>
 #include <rte_malloc.h>
 
 #define ALLOC_SIZE 4096
@@ -13,7 +14,7 @@
 int
 main(int argc, char **argv)
 {
-    int socket_id;
+    unsigned int socket_id;
     void *memory;
     int ret = EXIT_FAILURE;
 
@@ -21,19 +22,19 @@ main(int argc, char **argv)
         rte_exit(EXIT_FAILURE, "EAL initialization failed\n");
 
     socket_id = rte_socket_id();
-    if (socket_id < 0) {
+    if (socket_id == (unsigned int)SOCKET_ID_ANY) {
         fprintf(stderr, "Current lcore has no valid NUMA socket mapping\n");
         goto cleanup;
     }
 
-    memory = rte_malloc_socket("numa_demo", ALLOC_SIZE, ALIGNMENT, socket_id);
+    memory = rte_malloc_socket("numa_demo", ALLOC_SIZE, ALIGNMENT, (int)socket_id);
     if (memory == NULL) {
         fprintf(stderr, "rte_malloc_socket failed on socket %d\n", socket_id);
         goto cleanup;
     }
 
     memset(memory, 0xA5, ALLOC_SIZE);
-    printf("lcore=%u socket=%d allocated=%u bytes at %p\n",
+    printf("lcore=%u socket=%u allocated=%u bytes at %p\n",
            rte_lcore_id(), socket_id, ALLOC_SIZE, memory);
 
     rte_free(memory);
