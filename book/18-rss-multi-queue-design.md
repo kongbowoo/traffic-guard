@@ -6,20 +6,9 @@
 
 RSS 通常根据报文头字段计算 hash，再通过 indirection table 将流映射到 RX queue。对于支持的协议和配置，相同流通常会稳定落到同一队列，从而保持 flow affinity。实际 hash 字段、算法、key 和队列映射由 NIC、PMD 和配置共同决定。
 
-~~~mermaid
-flowchart LR
-  IN["Ingress packets"] --> H["NIC RSS hash"]
-  H --> I["RSS indirection table"]
-  I --> Q0["RX queue 0"]
-  I --> Q1["RX queue 1"]
-  I --> Q2["RX queue 2"]
-  Q0 --> W0["Worker 0"]
-  Q1 --> W1["Worker 1"]
-  Q2 --> W2["Worker 2"]
-  W0 --> A["Aggregator"]
-  W1 --> A
-  W2 --> A
-~~~
+![图 18-1 RSS 重定向表](figures/ch18/fig-18-01.zh-CN.svg)
+
+*图 18-1 RSS 重定向表（教学示意）*
 
 ## 18.2 配置前必须确认
 
@@ -72,3 +61,9 @@ flowchart LR
 2. 设计 4 个 RX queue 与 4 个 worker 的队列映射表。
 3. 设计验证 RSS flow affinity 的测试流量。
 4. 为当前 Traffic Analyzer 列出启用多队列前必须修改的模块。
+
+## 工程深入与验证
+
+假设四个 RETA 项映射为 0、1、0、1，且哈希均匀，则两队列预期各承担约一半流量；但流大小不均匀时，均匀哈希不代表均匀 PPS。用最大队列 PPS 除以平均队列 PPS 衡量偏斜（均值为零时不计算）。修改 RETA 可能迁移既有流，需同步处理状态迁移或在维护窗口重建状态。实验记录实际 RETA、hash flags、每队列计数和流亲和性。
+
+验证状态：教学实验尚未执行，性能差异需实测。
