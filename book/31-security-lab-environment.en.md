@@ -28,7 +28,8 @@ lscpu -e
 numactl --hardware 2>/dev/null || true
 lspci -nn
 ip -br link
-ethtool -i <interface>
+IFACE="enp1s0"  # replace with an interface shown by: ip -br link
+ethtool -i "$IFACE"
 pkg-config --modversion libdpdk
 grep -E 'HugePages|Hugepagesize' /proc/meminfo
 ~~~
