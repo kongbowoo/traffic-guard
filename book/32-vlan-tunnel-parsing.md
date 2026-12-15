@@ -4,19 +4,9 @@
 
 ## 32.1 封装解析路径
 
-~~~mermaid
-flowchart TD
- E["Ethernet header"] --> V{"VLAN TPID?"}
- V -->|802.1Q / QinQ| VT["Parse bounded VLAN tags"]
- V -->|No| L3["Read EtherType"]
- VT --> L3
- L3 -->|IPv4 / IPv6| IP["Validate L3 header"]
- L3 -->|Unsupported| U["Unsupported / reject"]
- IP --> T{"Tunnel protocol?"}
- T -->|VXLAN / GRE| O["Validate outer header"]
- O --> I["Parse inner Ethernet/IP with depth budget"]
- T -->|No| L4["Transport parser"]
-~~~
+![图 32-1 VLAN 与隧道封装层次](figures/ch32/fig-32-01.zh-CN.svg)
+
+*图 32-1 VLAN 与隧道封装层次（教学示意）*
 
 ## 32.2 VLAN 与 QinQ
 
@@ -55,3 +45,9 @@ VXLAN 通常通过 UDP 承载，外层 IP/UDP 头之后是 VXLAN header 和内�
 3. 为什么不能仅凭 UDP 目的端口就信任 VXLAN？
 4. outer tuple 与 inner tuple 分别适合哪些安全策略？
 5. 如何限制隧道嵌套导致的 CPU 消耗？
+
+## 第二轮深度审校补充
+
+解析器应返回每层 offset、length 和 parse_status，避免下游模块重新猜测偏移。硬件 VLAN stripping 时，线上 tag 可能只存在于 mbuf metadata；需核对 RX offload 配置，防止漏记或重复计入。嵌套封装超预算应返回明确 unsupported_depth。
+
+审校状态：已补充边界条件与测试要求；尚未执行物理设备实验。
