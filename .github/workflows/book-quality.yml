@@ -1,0 +1,68 @@
+name: DPDK book quality
+
+on:
+  push:
+    branches: ["docs/dpdk-learning-book"]
+  pull_request:
+    branches: [main]
+    paths:
+      - "book/**"
+      - "scripts/book_quality_check.py"
+      - ".github/workflows/book-quality.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  documentation-and-svg:
+    name: Markdown links and SVG validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SVG renderer and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3 librsvg2-bin fonts-noto-cjk
+      - name: Validate Markdown links, SVG XML, safety and rendering
+        run: python3 scripts/book_quality_check.py
+
+  compile-book-examples:
+    name: Compile DPDK teaching examples
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install DPDK development toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libdpdk-dev
+      - name: Compile all standalone examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-book
+          read -r -a DPDK_CFLAGS <<< "$(pkg-config --cflags libdpdk)"
+          read -r -a DPDK_LIBS <<< "$(pkg-config --libs libdpdk)"
+          for source in \
+            book/examples/01-eal-hello.c \
+            book/examples/02-mbuf-pool.c \
+            book/examples/03-rx-only.c \
+            book/examples/04-ring-basic.c \
+            book/examples/05-hash-basic.c \
+            book/examples/06-timer-basic.c \
+            book/examples/08-numa-allocation.c
+          do
+            name="$(basename "$source" .c)"
+            echo "::group::Compile $source"
+            cc -std=gnu11 -O2 -Wall -Wextra "${DPDK_CFLAGS[@]}" "$source" "${DPDK_LIBS[@]}" -o "build-book/$name"
+            echo "::endgroup::"
+          done
+          cc -std=c11 -O2 -Wall -Wextra -Werror book/examples/07-cacheline-counters.c -o build-book/07-cacheline-counters
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iinclude book/examples/09-token-bucket.c src/core/token_bucket.c -o build-book/09-token-bucket
+      - name: Run hardware-independent examples
+        run: |
+          set -euo pipefail
+          ./build-book/07-cacheline-counters
+          output="$(./build-book/09-token-bucket)"
+          echo "$output"
+          grep -q "allowed=5 rate_limited=5" <<< "$output"
+          grep -q "after 1s: available=2" <<< "$output"
