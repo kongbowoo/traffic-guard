@@ -4,19 +4,9 @@
 
 ## 26.1 数据面与控制面分离
 
-~~~mermaid
-flowchart LR
- U["CLI / Config file / API"] --> P["Parse + schema validation"]
- P --> V["Semantic validation"]
- V --> C["Config version + immutable snapshot"]
- C --> Q["Bounded update channel"]
- Q --> W1["Worker 0 local config"]
- Q --> W2["Worker 1 local config"]
- Q --> WN["Worker N local config"]
- W1 --> D["Packet fast path"]
- W2 --> D
- WN --> D
-~~~
+![图 26-1 配置发布事务状态机](figures/ch26/fig-26-01.zh-CN.svg)
+
+*图 26-1 配置发布事务状态机（教学示意）*
 
 控制面处理低频、复杂且允许分配内存的任务；数据面处理高频、必须有界且延迟可预测的任务。控制面不应直接修改 worker 正在读取的对象。
 
@@ -109,3 +99,9 @@ sequenceDiagram
 3. 设计 prepare/commit/abort 三阶段配置发布状态机。
 4. 若一个 worker 长时间没有 ACK，系统应如何处理？
 5. 如何证明旧配置快照已经可以安全释放？
+
+## 第二轮深度审校补充
+
+连续配置更新需要序列化或显式 supersede 规则。例如 v12 尚在 prepare 时收到 v13，可拒绝 v13、排队或取消 v12，但不能让不同 worker 激活不一致的版本。每个 ACK 必须携带 worker_id 与 config_version，重复 ACK 应幂等处理。
+
+审校状态：已补充设计边界与验证要求；代码集成、硬件验证及全章逐项核对仍待完成。
