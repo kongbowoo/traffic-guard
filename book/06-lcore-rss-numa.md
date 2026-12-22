@@ -32,7 +32,7 @@ RSS 可帮助同一流稳定落到同一队列，减少跨 worker 状态竞争�
 
 ## 6.5 当前项目到多队列的差距
 
-当前 main.c 只运行一个 packet processor，并拒绝 queues 不等于 1。stats collector 的 Flow/IP/Fingerprint 表遵循单写者模型，snapshot 含借用指针。
+当前数据面依据入口 NUMA 节点分配每队列独占的 worker。单队列镜像的分析表遵循单写者模型，多队列只汇总数值快照。
 
 安全演进至少需要：
 

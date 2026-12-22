@@ -59,26 +59,15 @@ processing worker owns its flow/IP/fingerprint tables and updates them without
 locks. The current snapshot contains borrowed pointers into those tables; it is
 not an immutable cross-thread snapshot.
 
-The current DPDK runtime therefore accepts one RX queue. Configuring additional
-queues while only one worker consumes queue zero would silently drop the intended
-parallelism and would make shared-state assumptions unsafe. The application
-rejects that configuration rather than implying that multi-queue processing works.
+Single-queue mirror owns those tables. In multi-queue mirror and inline mode,
+each ingress queue has one NUMA-affine worker. Inline workers exclusively
+transmit on the same queue index of the peer port. Only unsent buffers remain
+application-owned after TX. Both ports close before either pool is released.
 
-### Safe multi-worker evolution
-
-A future multi-queue implementation should use:
-
-1. RSS or an explicit NIC flow-steering policy to keep each flow on one RX queue.
-2. One lcore per RX queue, with a queue-to-lcore ownership table.
-3. Worker-local flow/IP/fingerprint tables and counters (no shared writes on the fast path).
-4. A periodic aggregator that merges counters and produces immutable, value-based
-   snapshots for renderers/exporters.
-5. NUMA-aware queue, mempool, and worker placement.
-6. Explicit backpressure and bounded memory policies for high-cardinality traffic.
-
-Do not make the current tables concurrently writable by adding locks around each
-packet. That would undermine the DPDK fast path and still leave snapshot lifetime
-and table eviction semantics undefined.
+The main lcore requests cumulative counter copies and waits up to 100 ms
+for all workers to acknowledge. A missed sample defers publication. Workers
+never wait for the reader. Detailed cross-worker flow tables and symmetric
+flow steering are still pending. See [deployment](dpdk-dataplane.md).
 
 ## Parser safety
 

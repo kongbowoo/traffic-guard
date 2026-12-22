@@ -66,6 +66,7 @@ add_unit_test(test_packet_parser
 )
 if(USE_DPDK)
     target_link_libraries(test_packet_parser PkgConfig::DPDK)
+    target_link_libraries(test_protocol PkgConfig::DPDK)
 endif()
 
 # Core: worker-local token bucket rate limiter

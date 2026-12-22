@@ -1,6 +1,6 @@
 # 第 18 章：RSS、多 RX Queue 与多 Worker 负载均衡
 
-本章目标：理解 RSS 如何把流量分配到多个 RX queue，以及如何从当前单队列实现演进到可扩展多核数据面。
+本章目标：理解 RSS 如何把流量分配到多个 RX queue，验证每条队列与 worker 的对应关系。
 
 ## 18.1 RSS 的工作方式
 
@@ -31,7 +31,7 @@ RSS 通常根据报文头字段计算 hash，再通过 indirection table 将流�
 
 ## 18.4 当前 TrafficGuard 的边界
 
-当前项目 DPDK adapter 配置 RSS IPv4 hash field，但实际运行仍限制为单 RX queue / 单 worker。启用 RSS hash 不等于多队列已经工作；要让多个队列被消费，应用还必须完成队列 setup、worker launch、worker-local collector、flow affinity、统计聚合和安全 shutdown。
+当前适配器取网卡支持的 RSS 类型与 IP、TCP、UDP 请求集合的交集。多队列无可用交集时拒绝启动，实验室预分流设备可显式指定 --fixed-queues。
 
 ## 18.5 推荐演进步骤
 

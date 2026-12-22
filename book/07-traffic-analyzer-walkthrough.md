@@ -19,32 +19,32 @@ dpdk_context 保存 port ID、port name、mbuf pool、RX/TX queue 数量和初�
 dpdk_init() 当前主要执行：
 
 1. 校验 context/config；
-2. 按名称查找 port，未匹配时尝试选择首个可用 port；
-3. 创建 packet mbuf pool；
-4. 调用 rte_eth_dev_configure()；
+2. 按名称查找端口，找不到即退出；
+3. 查询队列和 RSS 能力并配置端口；
+4. 调整描述符数量，在目标 NUMA 节点创建 mbuf pool；
 5. 设置 RX queues；
 6. 设置 TX queues；
 7. 调用 rte_eth_dev_start()；
 8. 开启 promiscuous mode 并标记初始化完成。
 
-阅读时评估：名称未匹配时自动回退首个 port 是否符合产品预期；设备能力是否查询充分；所有 API 返回值是否处理；失败路径是否释放已创建资源。
+阅读时评估：两个端口的 TX 环可能持有对端池中的 mbuf，为什么要先关闭所有端口再释放池？
 
 ## 7.4 数据面循环
 
-DPDK 模式下 packet_processor()：
+DPDK 模式下 src/app/dataplane.c 中的 poll_lane()：
 
 1. 准备 burst 指针数组；
-2. 循环调用 dpdk_rx_burst()；
+2. 用 rte_eth_rx_burst() 轮询独占队列；
 3. 对每个 mbuf 调用 packet_parse_mbuf()；
-4. 将有效解析结果交给 stats collector；
-5. 释放当前 mbuf；
-6. 定期生成 snapshot 并刷新 renderer。
+4. 更新本地计数，仅单队列镜像更新详细分析表；
+5. 直路向对端同号队列发送并释放未发送部分，镜像释放全部；
+6. 按请求发布计数快照，或在单队列镜像下刷新终端。
 
 报文解析和统计处理在 mbuf 释放前完成。不能在释放后继续引用 mbuf 数据区。
 
 ## 7.5 当前实现限制
 
-- 单 RX queue / 单 packet worker；
+- 多队列与直路暂不汇总详细流表；
 - collector 分析表遵循单写者约束；
 - snapshot 中表项指针是借用指针，不是跨线程不可变快照；
 - TLS 解析是 packet-local，跨 TCP segment 的 ClientHello 重组尚未实现；
@@ -55,7 +55,7 @@ DPDK 模式下 packet_processor()：
 1. 找出 rte_pktmbuf_pool_create() 的参数来源。
 2. 标出 configure、RX/TX queue setup、port start 的顺序。
 3. 追踪每个 RX mbuf 的释放路径。
-4. 解释应用为什么拒绝多队列配置。
+4. 解释为什么双端口各两队列需要四个 worker。
 5. 设计 worker-local collector 接口草图，但先不要修改生产代码。
 
 ## 工程深入与验证

@@ -4,7 +4,7 @@
 
 ## 12.1 单 worker 模型
 
-当前 TrafficGuard 的 DPDK 路径是单 RX queue、单 packet worker。该 worker 轮询 queue 0，解析报文并更新一个 stats collector。collector 的 flow/IP/fingerprint 表按单写者模型设计。
+TrafficGuard 为每条 RX 队列分配一个 worker。单队列镜像独占详细分析表，多队列和直路由主核请求各 worker 复制本地计数，再汇总数值。
 
 ## 12.2 多 worker 目标结构
 
@@ -41,7 +41,7 @@
 
 ## 12.6 本项目实施前置条件
 
-当前应用明确拒绝 queue 数量大于 1。正式开放多队列前，必须完成 worker-local collector、RSS/队列映射、聚合器、值快照、资源回收和多线程测试。仅修改命令行校验是不正确的实现。
+当前已实现队列独占、NUMA 调度与数值快照。扩展到多队列详细分析时，还需解决分片流表、跨核 Top-N 合并和表项生命周期问题。
 
 ## 练习
 

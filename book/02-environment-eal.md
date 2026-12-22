@@ -44,7 +44,7 @@ sudo ./build/traffic-guard -l 2-3 -n 4 -- \
   --port 0000:01:00.0 --queues 1 --ring-size 512
 ~~~
 
--l、-n 是 EAL 参数示例；--port、--queues、--ring-size 是项目参数。实际 EAL 选项以当前 DPDK 版本的 --help 为准。当前应用拒绝 queues 大于 1；PCI 地址也必须是机器真实存在且受支持的设备。
+-l、-n 是 EAL 参数；--port、--queues、--ring-size 是项目参数。每条 RX 队列独占一个 worker，另留一个主核。PCI 地址必须对应实际数据网卡。
 
 ## 2.5 Hugepages
 
