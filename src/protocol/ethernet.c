@@ -35,9 +35,5 @@ void ether_addr_to_str(const ether_addr_t *addr, char *buf, size_t len)
         return;
     }
 
-#ifdef USE_DPDK
-    rte_ether_format_addr(buf, len, (const struct rte_ether_addr *)addr);
-#else
     ether_addr_to_bytes(addr->addr_bytes, buf, len);
-#endif
 }
