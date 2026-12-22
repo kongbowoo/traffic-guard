@@ -22,6 +22,12 @@ Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored captu
 - **Real-time terminal view:** Traffic, bandwidth, top flows, top IPs, and JA4 fingerprints.
 - **Layered codebase:** Core, protocol, analyzer, stats, display, and application modules.
 
+## DPDK Learning Book
+
+The repository includes a 48-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, reproducible data-plane benchmarking, and a tested token-bucket rate-limiting primitive. The book distinguishes current project capabilities from proposed extensions.
+
+- [DPDK 学习教材（简体中文）](book/README.md)
+
 ## Architecture
 
 The diagram below shows the data path from packet capture through protocol parsing and analysis to terminal rendering. DPDK and libpcap are alternative capture backends. Additional output integrations can be added without coupling them to packet parsing.

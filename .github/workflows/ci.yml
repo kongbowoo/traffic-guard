@@ -2,9 +2,9 @@ name: build-and-test
 
 on:
   push:
-    branches: [main, "refactor/**"]
+    branches: [main, develop]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
   linux-non-dpdk:
@@ -92,3 +92,54 @@ jobs:
         with:
           name: timescale-report
           path: timescale.jsonl
+
+
+  book-svg-and-link-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Audit chapter inventory, local links and Chinese SVG assets
+        run: python book/scripts/audit_book_assets.py
+
+  book-example-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install DPDK development package
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libdpdk-dev
+      - name: Compile all nine teaching examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-book
+          read -r -a DPDK_CFLAGS <<< "$(pkg-config --cflags libdpdk)"
+          read -r -a DPDK_LIBS <<< "$(pkg-config --libs libdpdk)"
+          for src in \
+            book/examples/01-eal-hello.c \
+            book/examples/02-mbuf-pool.c \
+            book/examples/03-rx-only.c \
+            book/examples/04-ring-basic.c \
+            book/examples/05-hash-basic.c \
+            book/examples/06-timer-basic.c \
+            book/examples/08-numa-allocation.c; do
+            name="$(basename "$src" .c)"
+            cc -std=gnu11 -O2 -Wall -Wextra -Werror "${src}" \
+              "${DPDK_CFLAGS[@]}" "${DPDK_LIBS[@]}" -o "build-book/${name}"
+          done
+          cc -std=c11 -O2 -Wall -Wextra -Werror \
+            book/examples/07-cacheline-counters.c -o build-book/07-cacheline-counters
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iinclude \
+            book/examples/09-token-bucket.c src/core/token_bucket.c \
+            -o build-book/09-token-bucket
+      - name: Smoke test hardware-independent examples
+        run: |
+          ./build-book/07-cacheline-counters
+          ./build-book/09-token-bucket

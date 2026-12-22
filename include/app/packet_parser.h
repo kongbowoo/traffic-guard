@@ -37,6 +37,9 @@ struct packet_info {
     bool valid;
     uint8_t  app_protocol;
     uint16_t dst_port;
+    bool tcp_syn;
+    bool tcp_ack;
+    bool tcp_initial_syn;
     struct tls_info tls;
     struct dns_info dns;
 };
