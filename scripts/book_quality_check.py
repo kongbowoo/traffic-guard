@@ -138,7 +138,7 @@ def check_svg() -> None:
             error(f"{md.relative_to(ROOT)}: missing embedded primary {language} chapter SVG")
 
     print(f"SVG files parsed: {len(files)}")
-    print(f"Primary chapter SVG pairs checked: {len(chapter_primary)}")
+    print(f"Primary chapter SVGs checked: {len(chapter_primary)}")
 
 
 def shutil_which(command: str) -> str | None:

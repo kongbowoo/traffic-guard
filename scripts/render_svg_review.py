@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render bilingual chapter SVGs and build paired visual-review contact sheets."""
+"""Build visual review sheets for Chinese chapter figures."""
 from pathlib import Path
 import subprocess
 from PIL import Image, ImageDraw, ImageFont
@@ -14,7 +14,6 @@ FONT_CANDIDATES = [
 ]
 font_path = next((p for p in FONT_CANDIDATES if Path(p).exists()), None)
 font = ImageFont.truetype(font_path, 18) if font_path else ImageFont.load_default()
-small = ImageFont.truetype(font_path, 14) if font_path else ImageFont.load_default()
 
 def render(path: Path, target: Path) -> Image.Image:
     subprocess.run(["rsvg-convert", "--width", "600", "--output", str(target), str(path)], check=True)
@@ -24,49 +23,21 @@ def render(path: Path, target: Path) -> Image.Image:
     canvas.paste(im, ((380-im.width)//2, 24+(220-im.height)//2))
     return canvas
 
-pairs = []
-for chapter in range(1, 49):
-    folder = FIG / f"ch{chapter:02d}"
-    zh = folder / f"fig-{chapter:02d}-01.zh-CN.svg"
-    en = folder / f"fig-{chapter:02d}-01.en.svg"
-    if not zh.is_file() or not en.is_file():
-        raise SystemExit(f"missing bilingual primary figure for chapter {chapter:02d}")
-    zimg = render(zh, OUT / f"ch{chapter:02d}-zh.png")
-    eimg = render(en, OUT / f"ch{chapter:02d}-en.png")
-    pair = Image.new("RGB", (780, 280), "#f2f4f7")
-    pair.paste(zimg, (0, 28))
-    pair.paste(eimg, (390, 28))
-    draw = ImageDraw.Draw(pair)
-    draw.text((12, 5), f"CHAPTER {chapter:02d}", fill="#172b40", font=font)
-    draw.text((12, 258), "ZH-CN", fill="#334155", font=small)
-    draw.text((402, 258), "EN", fill="#334155", font=small)
-    pairs.append(pair)
+primary = [FIG / f"ch{i:02d}" / f"fig-{i:02d}-01.zh-CN.svg" for i in range(1, 49)]
+extra = sorted(set(FIG.rglob("*.zh-CN.svg")) - set(primary))
 
-for group in range(4):
-    selected = pairs[group*12:(group+1)*12]
-    sheet = Image.new("RGB", (2340, 840), "#dfe5eb")
-    for idx, pair in enumerate(selected):
-        x = (idx % 3) * 780
-        y = (idx // 3) * 280
-        sheet.paste(pair, (x, y))
-    sheet.save(OUT / f"contact-sheet-ch{group*12+1:02d}-{group*12+12:02d}.jpg", quality=92)
+def sheet(paths, name):
+    cols = min(3, len(paths))
+    canvas = Image.new("RGB", (390 * cols, 280 * ((len(paths)+cols-1)//cols)), "#dfe5eb")
+    draw = ImageDraw.Draw(canvas)
+    for i, path in enumerate(paths):
+        x, y = (i % cols) * 390, (i // cols) * 280
+        canvas.paste(render(path, OUT / f"{path.stem}.png"), (x, y + 28))
+        draw.text((x + 12, y + 4), path.stem, fill="#172b40", font=font)
+    canvas.save(OUT / f"contact-sheet-{name}.jpg", quality=92)
 
-# Render every supplemental SVG too; the first chapter contains a second figure pair.
-supplemental = []
-for svg in sorted(FIG.rglob("*.svg")):
-    if svg.name.endswith(".en.svg") or svg.name.endswith(".zh-CN.svg"):
-        if svg.name.endswith("-01.en.svg") or svg.name.endswith("-01.zh-CN.svg"):
-            continue
-        lang = "zh" if svg.name.endswith(".zh-CN.svg") else "en"
-        png = OUT / f"{svg.stem}.png"
-        im = render(svg, png)
-        supplemental.append((svg.name, lang, im))
-if supplemental:
-    sheet = Image.new("RGB", (780, 280 * len(supplemental)), "#dfe5eb")
-    draw = ImageDraw.Draw(sheet)
-    for idx, (name, lang, im) in enumerate(supplemental):
-        sheet.paste(im, (0, idx * 280 + 28))
-        draw.text((12, idx * 280 + 5), f"{name} [{lang}]", fill="#172b40", font=font)
-    sheet.save(OUT / "contact-sheet-supplemental.jpg", quality=92)
-
-print(f"Rendered {96 + len(supplemental)} SVGs and created 4 chapter sheets plus supplemental sheet in {OUT}")
+for start in range(0, len(primary), 12):
+    sheet(primary[start:start+12], f"ch{start+1:02d}-{start+12:02d}")
+if extra:
+    sheet(extra, "supplemental")
+print(f"Rendered {len(primary)+len(extra)} SVGs in {OUT}")

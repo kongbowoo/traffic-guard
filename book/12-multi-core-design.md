@@ -4,7 +4,7 @@
 
 ## 12.1 单 worker 模型
 
-当前 Traffic Analyzer 的 DPDK 路径是单 RX queue、单 packet worker。该 worker 轮询 queue 0，解析报文并更新一个 stats collector。collector 的 flow/IP/fingerprint 表按单写者模型设计。
+当前 TrafficGuard 的 DPDK 路径是单 RX queue、单 packet worker。该 worker 轮询 queue 0，解析报文并更新一个 stats collector。collector 的 flow/IP/fingerprint 表按单写者模型设计。
 
 ## 12.2 多 worker 目标结构
 

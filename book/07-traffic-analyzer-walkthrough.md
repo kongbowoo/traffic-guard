@@ -1,4 +1,4 @@
-# 第 7 章：走读 Traffic Analyzer 的 DPDK 实现
+# 第 7 章：走读 TrafficGuard 的 DPDK 实现
 
 本章以当前 main 分支代码为基准。代码更新后，应同步核对本章内容。
 

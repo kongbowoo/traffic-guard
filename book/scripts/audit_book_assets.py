@@ -64,11 +64,8 @@ def check_svgs():
     for chapter in range(1, 49):
         folder = BOOK / "figures" / f"ch{chapter:02d}"
         zh = {p.name.removesuffix(".zh-CN.svg") for p in folder.glob("*.zh-CN.svg")} if folder.exists() else set()
-        en = {p.name.removesuffix(".en.svg") for p in folder.glob("*.en.svg")} if folder.exists() else set()
-        if not (zh & en):
-            error(f"chapter {chapter:02d}: missing matching zh-CN/en SVG pair")
-        elif zh != en:
-            error(f"chapter {chapter:02d}: unmatched language figures; zh-only={sorted(zh-en)}, en-only={sorted(en-zh)}")
+        if f"fig-{chapter:02d}-01" not in zh:
+            error(f"chapter {chapter:02d}: missing primary Chinese SVG")
 
     for md in sorted(BOOK.glob("[0-9][0-9]-*.md")):
         text = strip_code_fences(md.read_text(encoding="utf-8"))

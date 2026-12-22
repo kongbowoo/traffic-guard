@@ -2,7 +2,7 @@
 
 ## Product direction
 
-Traffic Analyzer is a modular network traffic analysis platform. The current release
+TrafficGuard is a modular engine for network traffic detection and defense. The current release
 keeps the fast path in C and DPDK/libpcap, while keeping capture, parsing, analysis,
 statistics, and presentation behind separate build targets and interfaces.
 
@@ -47,7 +47,7 @@ Renderer / future exporters
 | `stats_lib` | Counters and traffic metrics | `core_lib` |
 | `display_lib` | Formatting and renderer interface | `stats_lib`, `analyzer_lib` |
 | `app_lib` | Capture-independent orchestration and DPDK adapter | Lower-level modules |
-| `traffic_analyzer` | Process entry point and runtime wiring | `app_lib` |
+| `traffic_analyzer` (binary: `traffic-guard`) | Process entry point and runtime wiring | `app_lib` |
 
 Each implementation source is compiled once into its owning target. The executable
 links the application library instead of recompiling every module's source files.

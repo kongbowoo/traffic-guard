@@ -32,7 +32,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - name: Audit chapter inventory, local links and bilingual SVG assets
+      - name: Audit chapter inventory, local links and Chinese SVG assets
         run: python book/scripts/audit_book_assets.py
 
   book-example-build:

@@ -118,7 +118,7 @@
 1. **TX burst 未接受的 mbuf 由谁负责？** 仍由应用负责，必须重试或释放；已接受的 mbuf 所有权已转给 PMD。
 2. **为什么不能无限重试 TX？** 可能阻塞 RX worker，导致 RX ring 积压并触发丢包。
 3. **L2 bridge 与 L3 forwarding 有何区别？** L2 通常按二层转发并处理 MAC/VLAN；L3 还需路由查找、TTL/hop limit 和相应 checksum 更新。
-4. **为什么当前 Traffic Analyzer 不能直接视为转发器？** 当前目标是采集和分析，缺少转发拓扑、TX 路径、拥塞和故障处理。
+4. **为什么当前 TrafficGuard 不能直接视为转发器？** 当前目标是采集和分析，缺少转发拓扑、TX 路径、拥塞和故障处理。
 
 ## 第 20 章：ACL 与五元组分类
 

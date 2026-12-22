@@ -1,10 +1,10 @@
-# Traffic Analyzer — Modular Architecture and Refactoring Notes
+# TrafficGuard — Modular Architecture and Refactoring Notes
 
 本文档描述当前 refactor/architecture-v0.2 分支的实际模块划分、构建方式和运行时约束。它取代早期以 dpdkDemo 为根目录、并假设多队列并行已经实现的旧版说明。
 
 ## Repository layout
 
-traffic-analyzer/
+traffic-guard/
 ├── CMakeLists.txt
 ├── README.md
 ├── REFACTORING.md
@@ -45,7 +45,7 @@ traffic-analyzer/
 
 ## Build target dependencies
 
-顶层 CMake 将代码组织为 core_lib、protocol_lib、analyzer_lib、stats_lib、display_lib 和 app_lib，最终链接为 traffic_analyzer 可执行程序。模块源文件由所属 target 编译一次，避免可执行程序重复编译相同实现。
+顶层 CMake 将代码组织为 core_lib、protocol_lib、analyzer_lib、stats_lib、display_lib 和 app_lib，最终链接为 traffic-guard 可执行程序。模块源文件由所属 target 编译一次，避免可执行程序重复编译相同实现。
 
 DPDK 构建时，DPDK 编译定义和头文件配置必须在所有使用相关结构的模块间保持一致；禁用或未检测到 DPDK 时使用 libpcap 构建路径。
 
@@ -78,4 +78,4 @@ DPDK 构建时，DPDK 编译定义和头文件配置必须在所有使用相关�
 
 ## Historical note
 
-早期文档中的 dpdkDemo 是旧工程目录名，不是当前仓库目录，也不是当前构建目标。当前仓库名和项目根目录均为 traffic-analyzer。
+早期文档中的 dpdkDemo 是旧工程目录名，不是当前仓库目录，也不是当前构建目标。当前仓库名和项目根目录均为 traffic-guard。

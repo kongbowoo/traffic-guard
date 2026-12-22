@@ -1,8 +1,10 @@
-# Traffic Analyzer
+# TrafficGuard
 
-**An extensible network traffic analysis platform** written in C, with DPDK-based high-performance capture and a libpcap capture path for development and testing. It provides packet parsing, 5-tuple flow analysis, DNS/TLS metadata extraction, JA4 fingerprint statistics, and real-time terminal output.
+**A network traffic detection and defense engine** written in C, with DPDK-based high-performance capture and a libpcap capture path for development and testing. It provides packet parsing, 5-tuple flow analysis, DNS/TLS metadata extraction, JA4 fingerprint statistics, and real-time terminal output.
 
 [简体中文](README.md) | [English](README.en.md)
+
+Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored capture observes copies of packets. Offline PCAP replay and inline forwarding with enforcement are planned.
 
 > **Current implementation status:** The DPDK data plane currently uses one RX worker, one RX queue, and a single-writer statistics model. Multi-queue parallel processing, TCP stream reassembly, and JSON/Prometheus/REST exporters are future extensions. A configuration option should not be interpreted as proof that a feature is fully implemented.
 
@@ -18,9 +20,8 @@
 
 ## DPDK Learning Book
 
-The repository includes a 22-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, reproducible data-plane benchmarking, and a tested token-bucket rate-limiting primitive. The book distinguishes current project capabilities from proposed extensions.
+The repository includes a 48-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, reproducible data-plane benchmarking, and a tested token-bucket rate-limiting primitive. The book distinguishes current project capabilities from proposed extensions.
 
-- [DPDK Learning Book (English)](book/README.en.md)
 - [DPDK 学习教材（简体中文）](book/README.md)
 
 ## Architecture
@@ -74,7 +75,7 @@ flowchart TB
     STATS["stats_lib<br/>Counters / Traffic Stats"]
     DISPLAY["display_lib<br/>Formatter / Renderer"]
     APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
-    BIN["traffic_analyzer<br/>Application Entry"]
+    BIN["traffic-guard<br/>Application Entry"]
     TESTS["CTest / Unity Tests"]
     CORE --> PROTOCOL
     CORE --> ANALYZER
@@ -97,7 +98,7 @@ For module responsibilities, data ownership, concurrency constraints, and the ev
 ## Repository layout
 
 ```text
-traffic-analyzer/
+traffic-guard/
 ├── CMakeLists.txt
 ├── README.md                  # Simplified Chinese
 ├── README.en.md               # English
@@ -150,7 +151,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 
 # Capture on an interface (usually requires root or CAP_NET_RAW)
-sudo ./build/traffic_analyzer -i eth0
+sudo ./build/traffic-guard -i eth0
 ```
 
 ### DPDK mode
@@ -169,7 +170,7 @@ sudo dpdk-devbind.py --status
 sudo dpdk-devbind.py -b vfio-pci 0000:01:00.0
 
 # EAL options go before --; application options go after --
-sudo ./build/traffic_analyzer -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
+sudo ./build/traffic-guard -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
 ```
 
 > The current release supports one RX worker / RX queue only. Although the queue option is retained, configurations requesting more than one queue are rejected. Safe multi-queue support requires worker-local analyzer tables and statistics aggregation.

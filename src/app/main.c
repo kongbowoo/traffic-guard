@@ -299,7 +299,7 @@ int main(int argc, char *argv[])
         rte_exit(EXIT_FAILURE, "Failed to initialize DPDK\n");
     }
 
-    printf("Starting traffic analyzer on port %s...\n", port_name);
+    printf("Starting TrafficGuard on port %s...\n", port_name);
 #else
     /* Parse non-DPDK arguments */
     const char *interface = "eth0";
@@ -313,7 +313,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    printf("Starting traffic analyzer on interface %s (non-DPDK mode)...\n", interface);
+    printf("Starting TrafficGuard on interface %s (non-DPDK mode)...\n", interface);
 #endif
 
     /* Setup signal handlers */
