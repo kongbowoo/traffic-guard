@@ -1,10 +1,16 @@
-# Traffic Analyzer
+# TrafficGuard
 
-**可扩展的网络流量分析平台**，基于 C 语言构建，支持 DPDK 高性能采集与 libpcap 开发/测试采集路径。项目提供报文解析、五元组流分析、DNS/TLS 元数据提取、JA4 指纹统计和实时终端展示。
+**面向网络流量检测与防御的高性能引擎**，基于 C 语言构建，支持 DPDK 高性能采集与 libpcap 开发/测试采集路径。项目提供报文解析、五元组流分析、DNS/TLS 元数据提取、JA4 指纹统计和实时终端展示。
 
 [简体中文](README.md) | [English](README.en.md)
 
 > **当前版本说明**：当前 DPDK 数据面采用单 RX worker / 单队列和单写者统计模型。多队列多核并行、TCP 流重组、JSON/Prometheus/REST 输出仍属于后续演进方向。请勿将配置参数存在误认为功能已经完整支持。
+
+## 部署方式
+
+目前可通过 libpcap 或 DPDK 接收镜像流量，分析报文并展示统计。镜像口收到的是报文副本，丢弃副本不会阻断原始流量。离线 PCAP 回放和双端口直路转发仍在规划中。直路模式上线前需验证双向转发、限速、丢包计数和故障恢复。
+
+构建后可使用 `traffic-guard`，原命令 `traffic_analyzer` 继续可用。
 
 ## 功能概览
 
@@ -67,7 +73,7 @@ flowchart TB
     STATS["stats_lib<br/>Counters / Traffic Stats"]
     DISPLAY["display_lib<br/>Formatter / Renderer"]
     APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
-    BIN["traffic_analyzer<br/>Application Entry"]
+    BIN["traffic-guard<br/>Application Entry"]
     TESTS["CTest / Unity Tests"]
     CORE --> PROTOCOL
     CORE --> ANALYZER
@@ -90,7 +96,7 @@ flowchart TB
 ## 仓库结构
 
 ```text
-traffic-analyzer/
+traffic-guard/
 ├── CMakeLists.txt
 ├── README.md                  # 简体中文
 ├── README.en.md               # English
@@ -143,7 +149,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 
 # 在指定接口抓包（通常需要 root 或 CAP_NET_RAW）
-sudo ./build/traffic_analyzer -i eth0
+sudo ./build/traffic-guard -i eth0
 ```
 
 ### DPDK 模式
@@ -162,7 +168,7 @@ sudo dpdk-devbind.py --status
 sudo dpdk-devbind.py -b vfio-pci 0000:01:00.0
 
 # EAL 参数在 -- 之前；应用参数在 -- 之后
-sudo ./build/traffic_analyzer -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
+sudo ./build/traffic-guard -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
 ```
 
 > 当前版本只支持一个 RX worker / RX queue。虽然保留队列配置参数，但大于 1 的队列配置会被应用拒绝；安全的多队列实现需要 worker-local 分析表和统计聚合机制。

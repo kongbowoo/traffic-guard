@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(traffic_analyzer VERSION 0.2.0 LANGUAGES C)
+project(traffic_guard VERSION 0.2.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -130,19 +130,25 @@ add_executable(traffic_analyzer src/app/main.c)
 configure_project_target(traffic_analyzer)
 target_link_libraries(traffic_analyzer PRIVATE app_lib)
 
+# Keep the existing target and command for downstream scripts.
+add_custom_command(TARGET traffic_analyzer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:traffic_analyzer>" "$<TARGET_FILE_DIR:traffic_analyzer>/traffic-guard"
+    VERBATIM)
 install(TARGETS traffic_analyzer RUNTIME DESTINATION bin)
+install(PROGRAMS "$<TARGET_FILE:traffic_analyzer>" DESTINATION bin RENAME traffic-guard)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-message(STATUS "Traffic Analyzer ${PROJECT_VERSION}")
+message(STATUS "TrafficGuard ${PROJECT_VERSION}")
 message(STATUS "  DPDK enabled: ${USE_DPDK}")
 message(STATUS "  Build type:  ${CMAKE_BUILD_TYPE}")
 message(STATUS "  C compiler:  ${CMAKE_C_COMPILER}")
 
 add_custom_target(info
-    COMMAND ${CMAKE_COMMAND} -E echo "Traffic Analyzer ${PROJECT_VERSION}"
+    COMMAND ${CMAKE_COMMAND} -E echo "TrafficGuard ${PROJECT_VERSION}"
     COMMAND ${CMAKE_COMMAND} -E echo "DPDK enabled: ${USE_DPDK}"
     COMMAND ${CMAKE_COMMAND} -E echo "Build type: ${CMAKE_BUILD_TYPE}"
 )

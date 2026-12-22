@@ -22,7 +22,7 @@ static void console_init(struct renderer *r)
     }
 
     /* Don't clear screen, just print header */
-    printf("DPDK Traffic Analyzer\n");
+    printf("TrafficGuard\n");
 }
 
 /* Begin rendering frame */
@@ -38,7 +38,7 @@ static void console_render_stats(struct renderer *r, const struct traffic_stats 
 {
     struct console_renderer *cr = (struct console_renderer *)r->private_data;
 
-    printf("DPDK Traffic Analyzer\n\n");
+    printf("TrafficGuard\n\n");
 
     /* Packets and bytes */
     format_bytes(stats->total_bytes, cr->bytes_buf, sizeof(cr->bytes_buf));
