@@ -81,6 +81,8 @@ class Active:
 
     def refresh(self,data):
         doc = json.loads((data/"policy.json").read_text())
+        if type(doc["revision"]) is not int or doc["revision"] < 1:
+            raise ValueError("invalid generation")
         if doc["revision"] <= self.revision:
             return
         candidate = Policy(doc["rules"])
@@ -97,10 +99,13 @@ def serve(data):
             path.unlink()
         listener.bind(str(path))
         listener.settimeout(1)
-        threading.Thread(target=writer,args=(data,),daemon=True).start()
+        worker = threading.Thread(target=writer,args=(data,),daemon=True)
+        worker.start()
         print(f"TG_METRICS_SOCKET={path}",flush=True)
         acknowledged = None
         while True:
+            if not worker.is_alive():
+                raise RuntimeError("outbox writer stopped")
             try:
                 active.refresh(data)
             except (ValueError,OSError,KeyError,TypeError) as error:
