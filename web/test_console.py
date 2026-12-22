@@ -60,8 +60,13 @@ class Console(unittest.TestCase):
         self.post("rule", name="tcp", metric="tcp", threshold=5, enabled=1)
         self.post("rule", name="all", metric="pps", threshold=1, enabled=0)
         t = int(time.time())
+        app.policy.publish(app.DATA,None)
+        active = app.collector.Active()
+        active.refresh(app.DATA)
         for _ in range(2):
-            app.ingest(f"{t} {t-2} 20 3000 10 8".encode())
+            sample = app.collector.parse(f"{t} {t-2} 20 3000 10 8".encode())
+            with app.db() as c:
+                app.collector.save(c,sample,active.policy.match(*sample[1:]))
         result = self.post("report", span=900)
         self.assertEqual(result["series"][0]["packets"], 20)
         self.assertEqual([a["value"] for a in result["alerts"]], [5])

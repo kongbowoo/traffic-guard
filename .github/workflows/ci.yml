@@ -22,6 +22,7 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - run: ./build/bench_window
 
   web-console:
     runs-on: ubuntu-latest
@@ -29,5 +30,49 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check management UI
         run: node --check web/app.js
-      - name: Test roles, reports and C snapshot transport
-        run: python3 -m unittest discover -s web
+      - name: Build C policy library
+        run: |
+          mkdir -p build
+          cc -O3 -Wall -Wextra -Werror -fPIC -shared -Iinclude src/security/{threshold,detection}.c -o build/libtg_policy.so
+      - name: Test roles, policy recovery, reports and C snapshot transport
+        run: TG_PROCESS_TEST=1 python3 -m unittest discover -s web
+      - name: Benchmark SQLite
+        run: set -o pipefail && python3 bench/report.py | tee sqlite.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-report
+          path: sqlite.jsonl
+
+  timescale:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb:2.17.2-pg16
+        env:
+          POSTGRES_PASSWORD: integration
+          POSTGRES_DB: tgtest
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TG_DATABASE_URL: postgresql://postgres:integration@127.0.0.1:5432/tgtest
+      TG_TEST_DB: isolated
+      TG_PROCESS_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install -r web/requirements.txt
+          mkdir -p build
+          cc -O3 -Wall -Wextra -Werror -fPIC -shared -Iinclude src/security/{threshold,detection}.c -o build/libtg_policy.so
+          psql "$TG_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+      - run: python3 -m unittest discover -s web -p test_platform.py
+      - run: |
+          psql "$TG_DATABASE_URL" -c 'CREATE DATABASE tgbench'
+          export TG_DATABASE_URL="${TG_DATABASE_URL%/*}/tgbench"
+          psql "$TG_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+          set -o pipefail
+          TG_BENCH_ROWS=14400 python3 bench/report.py | tee timescale.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timescale-report
+          path: timescale.jsonl
