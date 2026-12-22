@@ -1,7 +1,5 @@
 # DPDK 学习教材：从原理到 Traffic Analyzer 实战
 
-[English](README.en.md)（英文版持续完善中）
-
 本教材以本仓库 Traffic Analyzer 为贯穿案例，学习 DPDK 架构、EAL、Hugepages、mempool/mbuf、Ethdev、RX/TX queue、burst I/O、lcore、RSS、NUMA 与性能验证。目标是能读懂并逐步扩展真实数据面，而不只是记忆 API。
 
 > **实现边界**：DPDK API 和 PMD 能力会随版本变化，示例应以目标机器安装版本的头文件和官方文档为准。本仓库当前运行路径为单 RX queue / 单 worker；应用入口明确拒绝多 RX queue。教材会区分当前实现与教学设计，不把规划功能描述为已完成。
