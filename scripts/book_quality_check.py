@@ -105,7 +105,7 @@ def check_svg() -> None:
             if element.tag == ns + "text" and not "".join(element.itertext()).strip():
                 error(f"{rel}: empty text element")
 
-        match = re.search(r"fig-(\d{2})-01\.(en|zh-CN)\.svg$", svg.name)
+        match = re.search(r"fig-(\d{2})-01\.zh-CN\.svg$", svg.name)
         if match:
             chapter_primary[(match.group(1), "zh-CN")] = svg
 
