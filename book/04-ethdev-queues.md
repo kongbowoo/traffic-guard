@@ -56,7 +56,7 @@ Port ID 是运行时枚举得到的编号；PCI BDF、设备名称和 port ID �
 
 ## 4.6 本项目代码
 
-src/dpdk_adapter.c 中 dpdk_init() 校验配置、查找 port、创建 mbuf pool、配置 port、设置 RX/TX queues 并启动设备。dpdk_cleanup() 停止已启动端口并释放 mempool。
+src/dpdk_adapter.c 中 dpdk_init() 校验配置、查找端口、配置 RSS 和端口、调整描述符、创建内存池、设置队列并启动设备。直路退出时先关闭两个端口，再释放内存池。
 
 include/dpdk_adapter.h 中 dpdk_context 保存 port、pool、queue 数量和初始化状态；dpdk_port_config 表示初始化输入。
 

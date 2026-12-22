@@ -40,9 +40,9 @@ static int poll_lane(void *arg)
     struct rte_mbuf *batch[DPDK_BURST_SIZE];
     struct totals *c = &l->counters;
     const uint64_t interval = rte_get_timer_hz();
-    uint64_t next = rte_get_timer_cycles()+interval;
     while (!atomic_load(l->ready))
         if (!atomic_load(l->running)) return 0;
+    uint64_t next = rte_get_timer_cycles()+interval;
     while (atomic_load_explicit(l->running,memory_order_relaxed)) {
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
         c->rx += n;
@@ -169,7 +169,8 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         if (rte_eal_remote_launch(poll_lane,l,l->core)) goto done;
         launched++;
     }
-    stats_collector_snapshot(collector);
+    /* Baseline starts after port setup, without exporting an empty interval. */
+    collector->current.timestamp = time(NULL);
     atomic_store(&ready,true);
     puts("Dataplane ready");
     fflush(stdout);

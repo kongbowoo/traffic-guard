@@ -40,7 +40,7 @@ PMD 通常将报文 DMA 到应用可访问的 mbuf 数据缓冲区，应用可�
 
 ## 1.6 与 TrafficGuard 的关系
 
-项目将采集适配层与协议解析、分析和展示分开。DPDK 模式通过 src/dpdk_adapter.c 封装设备初始化和 burst 收发；libpcap 路径便于普通 Linux 环境开发与回归测试。当前只有一个 RX worker 处理 queue 0，统计表遵循单写者约束，因此它是学习基本数据路径的起点，而不是已完成的多队列框架。
+项目通过 src/dpdk_adapter.c 初始化端口，src/app/dataplane.c 为每条 RX 队列分配一个 worker。单队列镜像可观察完整分析表，多队列通过本地计数和数值快照避免共享写入。libpcap 路径便于普通 Linux 环境开发与回归测试。
 
 
 ## 1.7 从线速理解为什么需要 DPDK

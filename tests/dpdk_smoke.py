@@ -76,7 +76,9 @@ def run(root, queues, inline):
                     time.sleep(.05)
                 metrics = list(map(int, sock.recv(256).split()))
                 lanes = queues * count
-                assert metrics[2:] == [69*lanes, 64*69*lanes, lanes, lanes], metrics
+                expected_metrics = ([2, 100, 1, 1] if lanes == 1 else
+                                    [69*lanes, 64*69*lanes, lanes, lanes])
+                assert metrics[2:] == expected_metrics, metrics
             finally:
                 proc.send_signal(signal.SIGTERM)
                 try:
@@ -93,6 +95,24 @@ def run(root, queues, inline):
                 assert f"FINAL port=net_pcap{p} q={q} rx=69 tx={len(expected)} unsent=0" in log
 
 
-for n,mode in [(1,True),(2,True),(2,False)]:
+def reject(root, options, diagnostic):
+    cores = ",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(3))
+    write(root/"input", frames(0, 0))
+    command = [str(exe), "--lcores", cores, "--no-huge", "--no-pci", "--no-shconf",
+               "-m", "192", "--vdev", "net_pcap0,rx_pcap=input,tx_pcap=output",
+               "--", "--port", "net_pcap0", "--allow-remote", *options]
+    result = subprocess.run(command, cwd=root, timeout=10, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    assert result.returncode == 1 and diagnostic in result.stdout, result.stdout
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    reject(root, ["--mode", "inline"], "inline requires")
+    reject(root, ["--mode", "inline", "--peer", "net_pcap0"], "duplicate port")
+    reject(root, ["--queues", "3"], "Need 3 workers")
+
+
+for n,mode in [(1,False),(1,True),(2,True),(2,False)]:
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder),n,mode)
