@@ -66,7 +66,7 @@ function draw(){
   const ctx=canvas.getContext('2d')
   ctx.scale(2,2)
   const list=state.series, rates=list.map(x=>8*x.bytes/x.dt/1e6)
-  const max=Math.max(...rates,0.001)
+  const max=Math.max(...list.map(r=>r.peak_bps/1e6),0.001)
   ctx.fillStyle='#526881'
   ctx.font='12px system-ui'
   if(!list.length){ctx.fillText('暂无采样，请检查采集进程与统计套接字',10,104);return}
@@ -81,6 +81,9 @@ function draw(){
   const span=Number($('#span').value)
   rates.forEach((v,i)=>{
     const x=62+(w-66)*(list[i].t-state.end+span)/span
+    ctx.fillStyle='#bf5b17'
+    ctx.fillRect(x,190-list[i].peak_bps/1e6/max*180,Math.max(1,(w-66)/150-1),2)
+    ctx.fillStyle='#0b918d'
     ctx.fillRect(x,190-v/max*180,Math.max(1,(w-66)/150-1),Math.max(1,v/max*180))
   })
 }
@@ -94,13 +97,17 @@ function render(initial){
   $('#node').textContent=settings.title
   all('nav button').forEach((b,i)=>b.hidden=!admin && i>1)
   $('#rule').hidden=!admin
+  $('#revision').textContent='已保存版本 '+state.revision+' · 最近加载版本 '+(state.applied||'暂无')+' · 最多启用 16 条规则'
+  $('#retention').textContent=state.timescale?'保留天数仅适用于告警。时序数据按各级保留策略自动清理。':'缩短保留时间将清理过期流量和告警记录。'
   if(initial){
+    if(state.timescale) $('#span').append(new Option('最近 30 天','2592000'),new Option('最近 365 天','31536000'))
     page(0)
     fill($('#settings'),{...settings,name:settings.title})
   }
-  const x=latest[0], fresh=x && state.end-x.t<=5
+  const x=latest[0], fresh=x && state.now-x.t<=5
   $('#status').textContent=x?(fresh?'● 采集中 · ':'采样中断 · 最后记录 ')+stamp(x.t):'等待采集进程上报'
   const sum=k=>series.reduce((s,r)=>s+r[k],0)
+  $('#peak').textContent=series.length?'橙色标记为采样峰值 · 最高 '+fmt(Math.max(...series.map(r=>r.peak_bps))/1e6)+' Mbps · 有效采样 '+fmt(sum('dt'))+' 秒 · 数据粒度 '+state.width+' 秒':''
   $('#cards').replaceChildren()
   for(const [label,value] of [['当前带宽 · Mbps',fresh?8*x.bytes/x.dt/1e6:null],['当前包速率 · pps',fresh?x.packets/x.dt:null],['区间报文',series.length?sum('packets'):null],['区间流量 · MB',series.length?sum('bytes')/1e6:null]]){
     const tile=document.createElement('div'), num=document.createElement('b')
@@ -126,7 +133,7 @@ async function refresh(){
     const data=await api('report',{span:Number($('#span').value)})
     if(!data || id!==request)return
     const initial=!state
-    state={...data,end:Math.floor(Date.now()/1000)}
+    state=data
     render(initial)
   }catch(e){notice(e.message);$('#status').textContent='连接失败，正在重试'}
   if(id===request)timer=setTimeout(refresh,(state?.settings.refresh||5)*1000)
@@ -147,7 +154,7 @@ for(const form of all('form'))form.onsubmit=async e=>{
   }catch(err){notice(err.message)}
 }
 $('#export').onclick=()=>{
-  const data=['end_unix,seconds,packets,bytes,tcp,udp',...state.series.map(r=>[r.t,r.dt,r.packets,r.bytes,r.tcp,r.udp].join(','))]
+  const data=['end_unix,seconds,packets,bytes,tcp,udp,peak_bps,peak_pps,samples',...state.series.map(r=>[r.t,r.dt,r.packets,r.bytes,r.tcp,r.udp,r.peak_bps,r.peak_pps,r.samples].join(','))]
   const a=document.createElement('a')
   a.href=URL.createObjectURL(new Blob([data.join('\n')],{type:'text/csv'}))
   a.download='traffic-guard.csv'

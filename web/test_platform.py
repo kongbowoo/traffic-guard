@@ -21,6 +21,8 @@ class Platform(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = server.DATA = Path(tmp.name)
+        if storage.DSN and os.environ.get("TG_TEST_DB")!="isolated":
+            self.fail("run tests only in a disposable database")
         server.setup()
         if storage.DSN:
             # Integration job supplies an isolated ephemeral database.

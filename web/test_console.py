@@ -13,6 +13,8 @@ class Console(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         app.DATA = Path(tmp.name)
+        if app.storage.DSN and app.os.environ.get("TG_TEST_DB") != "isolated":
+            self.fail("use isolated test database")
         app.setup()
         self.secret = "test-only-secret"
         with app.db() as c:

@@ -14,6 +14,8 @@ class Transport(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             server.DATA = Path(tmp)
+            if server.storage.DSN and os.environ.get("TG_TEST_DB") != "isolated":
+                self.fail("use isolated test database")
             server.setup()
             path = tmp + "/metrics.sock"
             sock.bind(path)
@@ -42,4 +44,4 @@ int main(void) {
             with server.db() as c:
                 server.collector.save(c,sample,[])
                 row = c.execute("SELECT dt,packets,bytes,tcp,udp FROM samples").fetchone()
-                self.assertEqual(tuple(row), (2,30,2048,18,12))
+                self.assertEqual(tuple(dict(row).values()), (2,30,2048,18,12))
