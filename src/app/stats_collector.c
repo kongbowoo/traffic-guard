@@ -2,6 +2,38 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <stdio.h>
+#include <inttypes.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+/* Optional, single-writer telemetry. Never wait for the management service. */
+static void publish_interval(const struct stats_collector *c)
+{
+    const char *path = getenv("TG_METRICS_SOCKET");
+    struct sockaddr_un dst = { .sun_family = AF_UNIX };
+    if (!path || !*path || strlen(path) >= sizeof(dst.sun_path) ||
+        !c->previous.timestamp || c->current.timestamp <= c->previous.timestamp)
+        return;
+
+    const struct traffic_stats *a = &c->current.stats, *b = &c->previous.stats;
+    char msg[192];
+    int len = snprintf(msg, sizeof(msg),
+        "%jd %jd %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64,
+        (intmax_t)c->current.timestamp, (intmax_t)c->previous.timestamp,
+        a->total_packets - b->total_packets, a->total_bytes - b->total_bytes,
+        a->tcp_packets - b->tcp_packets, a->udp_packets - b->udp_packets);
+    if (len <= 0 || (size_t)len >= sizeof(msg))
+        return;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return;
+    strcpy(dst.sun_path, path);
+    (void)sendto(fd, msg, (size_t)len, MSG_DONTWAIT,
+                 (struct sockaddr *)&dst, sizeof(dst));
+    close(fd);
+}
 
 /* Initialize stats collector */
 struct stats_collector *stats_collector_init(const struct stats_config *config)
@@ -164,6 +196,8 @@ void stats_collector_snapshot(struct stats_collector *collector)
     } else {
         collector->current.bandwidth = 0.0;
     }
+
+    publish_interval(collector);
 
     /* Get top flows */
     flow_table_get_top(collector->flow_table, collector->current.top_flows, 5);

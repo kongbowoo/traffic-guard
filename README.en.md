@@ -4,6 +4,8 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
+
+[Local management console](web/README.md) · Users, threshold alerts, traffic reports, CSV export and settings. Alerting only.
 Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored capture observes copies of packets. Offline PCAP replay and inline forwarding with enforcement are planned.
 
 > **Current implementation status:** The DPDK data plane currently uses one RX worker, one RX queue, and a single-writer statistics model. Multi-queue parallel processing, TCP stream reassembly, and JSON/Prometheus/REST exporters are future extensions. A configuration option should not be interpreted as proof that a feature is fully implemented.

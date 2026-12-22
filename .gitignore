@@ -78,3 +78,5 @@ desktop.ini
 # Test outputs
 test_output/
 *.pcapdpdk/
+
+__pycache__/
