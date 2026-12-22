@@ -22,7 +22,15 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - run: ./build/bench_window
+      - name: Benchmark parser and policy windows
+        run: |
+          set -o pipefail
+          ./build/bench_parser | tee dataplane.jsonl
+          ./build/bench_window | tee -a dataplane.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parser-and-policy
+          path: dataplane.jsonl
 
   web-console:
     runs-on: ubuntu-latest
@@ -76,6 +84,10 @@ jobs:
           psql "$TG_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
           set -o pipefail
           TG_BENCH_ROWS=14400 python3 bench/report.py | tee timescale.jsonl
+          psql "$TG_DATABASE_URL" -c 'CREATE DATABASE tgweek'
+          export TG_DATABASE_URL="${TG_DATABASE_URL%/*}/tgweek"
+          psql "$TG_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+          python3 bench/report.py | tee -a timescale.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: timescale-report

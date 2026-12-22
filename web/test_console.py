@@ -17,6 +17,10 @@ class Console(unittest.TestCase):
             self.fail("use isolated test database")
         app.setup()
         self.secret = "test-only-secret"
+        if app.storage.DSN:
+            with app.db() as c:
+                for table in ["users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                    c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
         http = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
