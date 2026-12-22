@@ -37,7 +37,10 @@ jobs:
       - name: Test roles, policy recovery, reports and C snapshot transport
         run: TG_PROCESS_TEST=1 python3 -m unittest discover -s web
       - name: Benchmark SQLite
-        run: set -o pipefail && python3 bench/report.py | tee sqlite.jsonl
+        run: |
+          set -o pipefail
+          TG_BENCH_ROWS=14400 python3 bench/report.py | tee sqlite.jsonl
+          python3 bench/report.py | tee -a sqlite.jsonl
       - uses: actions/upload-artifact@v4
         with:
           name: sqlite-report
@@ -65,6 +68,7 @@ jobs:
           mkdir -p build
           cc -O3 -Wall -Wextra -Werror -fPIC -shared -Iinclude src/security/{threshold,detection}.c -o build/libtg_policy.so
           psql "$TG_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS timescaledb'
+      - run: python3 -m unittest discover -s web -p test_console.py
       - run: python3 -m unittest discover -s web -p test_platform.py
       - run: |
           psql "$TG_DATABASE_URL" -c 'CREATE DATABASE tgbench'

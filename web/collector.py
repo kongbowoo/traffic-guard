@@ -22,11 +22,7 @@ def parse(data):
 
 
 def save(c, sample, hits):
-    inserted = c.execute("""INSERT INTO samples VALUES(?,?,?,?,?,?)
-                         ON CONFLICT(t) DO NOTHING""",sample).rowcount
-    if inserted:
-        for hit in hits:
-            c.execute("INSERT INTO alerts VALUES(?,?,?,?,?)",(sample[0],*hit))
+    storage.append(c,[(sample,hits)])
 
 
 def prune(c):
@@ -56,8 +52,7 @@ def flush(data, q):
     if not batch:
         return False
     with storage.connect(data) as c:
-        for _, payload in batch:
-            save(c,*json.loads(payload))
+        storage.append(c,[json.loads(payload) for _,payload in batch])
     with q:
         q.executemany("DELETE FROM pending WHERE t=?",[(row[0],) for row in batch])
     return True

@@ -81,3 +81,47 @@ def series(c, end, span):
         sum(tcp) tcp,sum(udp) udp,{fields} FROM {table}
         WHERE t>? AND t<=? GROUP BY (t-1)/? ORDER BY max(t)""", (end-span,end,step))
     return [dict(r) for r in rows], end, width
+
+
+def append(c, batch):
+    """One atomic raw insert and one grouped upsert per affected tier.
+
+    Only rows returned from the deduplicating insert contribute to aggregates
+    and alerts, even if a crash forces an entire outbox batch to be replayed.
+    """
+    if not batch:
+        return
+    unique = {}
+    for sample, hits in batch:
+        unique.setdefault(sample[0], (sample,hits))
+    values = ",".join(["(?,?,?,?,?,?)"]*len(unique))
+    args = [n for sample,_ in unique.values() for n in sample]
+    inserted = c.execute("INSERT INTO samples VALUES "+values+
+                         " ON CONFLICT(t) DO NOTHING RETURNING t", args).fetchall()
+    if not inserted:
+        return
+    samples = []
+    for row in inserted:
+        sample,hits = unique[row["t"]]
+        samples.append(sample)
+        for hit in hits:
+            c.execute("INSERT INTO alerts VALUES(?,?,?,?,?)",(sample[0],*hit))
+    if not DSN:
+        return
+    for table,width,_ in TIERS:
+        bins = {}
+        for t,dt,packets,size,tcp,udp in samples:
+            end = ((t-1)//width+1)*width
+            totals = bins.setdefault(end,[end,0,0,0,0,0,0.,0.,0])
+            for idx,value in enumerate((dt,packets,size,tcp,udp),1):
+                totals[idx] += value
+            totals[6] = max(totals[6],8*size/dt)
+            totals[7] = max(totals[7],packets/dt)
+            totals[8] += 1
+        values = ",".join(["(?,?,?,?,?,?,?,?,?)"]*len(bins))
+        c.execute(f"""INSERT INTO {table} AS a VALUES {values}
+            ON CONFLICT(t) DO UPDATE SET dt=a.dt+excluded.dt, packets=a.packets+excluded.packets,
+            bytes=a.bytes+excluded.bytes, tcp=a.tcp+excluded.tcp, udp=a.udp+excluded.udp,
+            peak_bps=greatest(a.peak_bps,excluded.peak_bps),
+            peak_pps=greatest(a.peak_pps,excluded.peak_pps), n=a.n+excluded.n""",
+            [n for totals in bins.values() for n in totals])
