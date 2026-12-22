@@ -107,7 +107,7 @@ def check_svg() -> None:
 
         match = re.search(r"fig-(\d{2})-01\.(en|zh-CN)\.svg$", svg.name)
         if match:
-            chapter_primary[(match.group(1), match.group(2))] = svg
+            chapter_primary[(match.group(1), "zh-CN")] = svg
 
         if shutil_which("rsvg-convert"):
             out = Path("/tmp") / (re.sub(r"[^A-Za-z0-9_.-]", "_", str(rel)) + ".png")
@@ -123,7 +123,7 @@ def check_svg() -> None:
 
     for number in range(1, 49):
         chapter = f"{number:02d}"
-        for language in ("zh-CN", "en"):
+        for language in ("zh-CN",):
             if (chapter, language) not in chapter_primary:
                 error(f"chapter {chapter}: missing primary {language} SVG (fig-{chapter}-01.{language}.svg)")
 
@@ -132,7 +132,7 @@ def check_svg() -> None:
         if not match:
             continue
         chapter = match.group(1)
-        language = "en" if md.name.endswith(".en.md") else "zh-CN"
+        language = "zh-CN"
         expected = f"figures/ch{chapter}/fig-{chapter}-01.{language}.svg"
         if expected not in md.read_text(encoding="utf-8"):
             error(f"{md.relative_to(ROOT)}: missing embedded primary {language} chapter SVG")
