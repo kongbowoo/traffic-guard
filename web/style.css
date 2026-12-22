@@ -1,0 +1,17 @@
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172e45;font:15px/1.6 system-ui,sans-serif}
+[hidden]{display:none!important}header,.row,nav,form,#cards,#protocol{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{background:#10283f;color:white;padding:16px 5%}strong{font-size:21px;letter-spacing:.3px;margin-right:auto}
+main{width:min(1140px,92%);margin:auto;padding-bottom:50px}nav{margin:20px 0;border-bottom:1px solid #dae3ec;gap:4px}
+button,input,select{font:inherit;border:1px solid #d1dce7;border-radius:7px;background:white;padding:7px 13px;color:inherit;max-width:100%}
+button{background:#066d73;color:white;border-color:transparent;cursor:pointer}
+button:hover{filter:brightness(.88)}nav button,td button,header button{background:transparent;color:inherit}
+nav button{border-radius:0;padding:12px;border-bottom:3px solid transparent}nav .active{color:#006f73;border-bottom-color:currentColor;font-weight:bold}
+h1{font-size:25px;margin:8px 0}h2{font-size:16px;margin:0 0 16px}
+.row,p,label,th,small{color:#526881}.row>*:first-child{margin-right:auto}h1{color:#172e45}
+article,form,#cards>div{background:white;border:1px solid #e0e8ef;border-radius:12px;padding:20px;margin-top:16px;overflow:auto}
+#cards>div{flex:1 1 160px}b{display:block;font-size:25px;font-variant-numeric:tabular-nums}
+canvas{width:100%;height:210px}form{align-items:end}label{display:grid;gap:6px;flex:1;min-width:140px}input{min-width:0;width:100%}
+table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,th{border-bottom:1px solid #edf1f5;padding:9px}td button{color:#066d73}
+#login{display:grid;width:min(420px,92%);margin:14vh auto;padding:36px;gap:20px}#login strong{color:#066d73}
+#notice{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#10283f;color:white;padding:10px 20px;border-radius:9px}
+@media(max-width:620px){nav{justify-content:space-between}nav button{font-size:14px;padding:8px 3px}#cards>div{flex-basis:42%;padding:12px}b{font-size:19px}label{flex-basis:100%}article{padding:12px}#status{width:100%}}

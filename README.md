@@ -6,6 +6,12 @@
 
 > **当前版本说明**：当前 DPDK 数据面采用单 RX worker / 单队列和单写者统计模型。多队列多核并行、TCP 流重组、JSON/Prometheus/REST 输出仍属于后续演进方向。请勿将配置参数存在误认为功能已经完整支持。
 
+## 管理 Web
+
+管理、控制、统计与报文采集进程分别运行。支持 SQLite 和 PostgreSQL + TimescaleDB。可查看[分级报表与故障恢复](web/README.md)和[性能基准与模块扩展](bench/README.md)。
+
+[启动中文管理控制台](web/README.md) · 用户与角色、节点阈值告警、流量报表与 CSV 导出、系统参数。管理服务可选，当前策略仅告警。
+
 ## 部署方式
 
 目前可通过 libpcap 或 DPDK 接收镜像流量，分析报文并展示统计。镜像口收到的是报文副本，丢弃副本不会阻断原始流量。离线 PCAP 回放和双端口直路转发仍在规划中。直路模式上线前需验证双向转发、限速、丢包计数和故障恢复。
@@ -21,6 +27,12 @@
 - **DNS 分析**：统计 DNS 查询和响应信息。
 - **实时展示**：流量、带宽、Top Flow、Top IP 和 JA4 指纹。
 - **模块化构建**：core、protocol、analyzer、stats、display、app 分层组织。
+
+## DPDK 高性能网络编程与安全防御实战
+
+项目正在建设 48 章 DPDK 完整课程，48 章中文教材已编写，进入整体验收阶段，结合 TrafficGuard 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
+
+- [DPDK 学习教材（简体中文）](book/README.md)
 
 ## 系统架构
 
@@ -101,6 +113,11 @@ traffic-guard/
 ├── README.md                  # 简体中文
 ├── README.en.md               # English
 ├── REFACTORING.md
+├── book/                     # DPDK 学习教材（48 章中文教材）
+│   ├── README.md
+│   ├── 01-48 chapters
+│   ├── examples/
+│   └── labs/
 ├── docs/
 │   └── architecture.md
 ├── include/
@@ -193,32 +210,3 @@ ctest --test-dir build --output-on-failure
 ```
 
 测试覆盖 core、protocol、analyzer、stats、display，以及报文解析边界和异常输入。GitHub Actions 当前验证 Linux/libpcap 构建；DPDK PMD、真实网卡收包和吞吐性能需要在目标硬件环境单独验证。
-
-## 当前能力与路线图
-
-| 能力 | 当前状态 |
-|---|---|
-| DPDK / libpcap 采集路径 | 已提供 |
-| IPv4、TCP、UDP、ICMP、DNS、TLS 解析 | 已提供，具体可见性受报文边界影响 |
-| 五元组流、IP、JA4 统计 | 已提供 |
-| DPDK 多 RX 队列并行 | 尚未实现；当前明确限制为单队列 |
-| 跨 TCP 分段 TLS ClientHello 重组 | 尚未实现 |
-| IPv6 深度分析 | 待完善 |
-| JSON / Prometheus / REST API | 扩展方向 |
-| DPDK 实机性能基准 | 待建立 |
-
-## 测试流量生成
-
-仓库提供 `generate_traffic.py`，可按脚本支持的参数生成 HTTP、HTTPS、DNS、ICMP 或混合测试流量：
-
-```bash
-python3 generate_traffic.py --help
-```
-
-## 贡献与反馈
-
-欢迎通过 GitHub Issues 和 Pull Requests 提交问题、功能建议和代码改进。新增协议解析应保持边界安全，并为正常报文、截断报文和异常长度增加测试。
-
-## 许可证
-
-MIT License

@@ -1,0 +1,26 @@
+[Unit]
+Description=TrafficGuard %i
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trafficguard
+Group=trafficguard
+StateDirectory=traffic-guard
+StateDirectoryMode=0700
+WorkingDirectory=/opt/traffic-guard
+Environment=TG_HOME=/var/lib/traffic-guard
+EnvironmentFile=-/etc/traffic-guard/service.env
+ExecStart=/opt/traffic-guard/.venv/bin/python web/server.py %i
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

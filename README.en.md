@@ -4,6 +4,10 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
+
+Separate management, control, telemetry and capture processes support SQLite or PostgreSQL with TimescaleDB. See [benchmarks](bench/README.md).
+
+[Local management console](web/README.md) · Users, threshold alerts, traffic reports, CSV export and settings. Alerting only.
 Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored capture observes copies of packets. Offline PCAP replay and inline forwarding with enforcement are planned.
 
 > **Current implementation status:** The DPDK data plane currently uses one RX worker, one RX queue, and a single-writer statistics model. Multi-queue parallel processing, TCP stream reassembly, and JSON/Prometheus/REST exporters are future extensions. A configuration option should not be interpreted as proof that a feature is fully implemented.
@@ -17,6 +21,12 @@ Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored captu
 - **DNS analysis:** Collects DNS query and response statistics.
 - **Real-time terminal view:** Traffic, bandwidth, top flows, top IPs, and JA4 fingerprints.
 - **Layered codebase:** Core, protocol, analyzer, stats, display, and application modules.
+
+## DPDK Learning Book
+
+The repository includes a 48-chapter DPDK learning book with practical examples and labs. It covers EAL, mbufs, Ethdev, burst I/O, Ring/Hash/Timer, cache locality, NUMA, RSS, forwarding ownership, ACL classification, reproducible data-plane benchmarking, and a tested token-bucket rate-limiting primitive. The book distinguishes current project capabilities from proposed extensions.
+
+- [DPDK 学习教材（简体中文）](book/README.md)
 
 ## Architecture
 

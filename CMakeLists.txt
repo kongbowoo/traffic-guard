@@ -61,6 +61,8 @@ endfunction()
 add_library(core_lib STATIC
     src/core/hash_table.c
     src/core/types.c
+    src/core/token_bucket.c
+    src/core/syn_rate_limiter.c
 )
 configure_project_target(core_lib)
 
@@ -82,6 +84,9 @@ add_library(analyzer_lib STATIC
 )
 configure_project_target(analyzer_lib)
 target_link_libraries(analyzer_lib PUBLIC core_lib)
+
+add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c)
+configure_project_target(security_lib)
 
 add_library(stats_lib STATIC
     src/stats/counters.c
@@ -140,6 +145,26 @@ install(PROGRAMS "$<TARGET_FILE:traffic_analyzer>" DESTINATION bin RENAME traffi
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+    add_executable(test_detection_engine tests/test_detection_engine.c)
+    configure_project_target(test_detection_engine)
+    target_link_libraries(test_detection_engine PRIVATE security_lib)
+    add_test(NAME security_detection_engine COMMAND test_detection_engine)
+    add_executable(test_security_modules tests/test_security_modules.c)
+    configure_project_target(test_security_modules)
+    target_link_libraries(test_security_modules PRIVATE security_lib m)
+    add_test(NAME security_modules COMMAND test_security_modules)
+    add_executable(test_dns_window tests/test_dns_window.c)
+    configure_project_target(test_dns_window)
+    target_link_libraries(test_dns_window PRIVATE security_lib m)
+    add_test(NAME security_dns_window COMMAND test_dns_window)
+    add_executable(test_security_event tests/test_security_event.c)
+    configure_project_target(test_security_event)
+    target_link_libraries(test_security_event PRIVATE security_lib)
+    add_test(NAME security_event COMMAND test_security_event)
+    add_executable(test_tls_features tests/test_tls_features.c)
+    configure_project_target(test_tls_features)
+    target_link_libraries(test_tls_features PRIVATE security_lib)
+    add_test(NAME security_tls_features COMMAND test_tls_features)
 endif()
 
 message(STATUS "TrafficGuard ${PROJECT_VERSION}")
@@ -152,3 +177,16 @@ add_custom_target(info
     COMMAND ${CMAKE_COMMAND} -E echo "DPDK enabled: ${USE_DPDK}"
     COMMAND ${CMAKE_COMMAND} -E echo "Build type: ${CMAKE_BUILD_TYPE}"
 )
+
+add_library(tg_policy SHARED src/security/detection.c src/security/threshold.c)
+configure_project_target(tg_policy)
+install(TARGETS tg_policy LIBRARY DESTINATION lib)
+if(BUILD_TESTING)
+    add_executable(bench_parser bench/parser.c)
+    configure_project_target(bench_parser)
+    target_link_libraries(bench_parser PRIVATE app_lib)
+    add_executable(bench_window bench/window.c)
+    configure_project_target(bench_window)
+    target_link_libraries(bench_window PRIVATE tg_policy)
+    add_test(NAME policy_window_check COMMAND bench_window)
+endif()

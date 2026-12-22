@@ -22,6 +22,7 @@ struct dpdk_context {
     uint16_t nb_tx_queues;
     char port_name[RTE_ETH_NAME_MAX_LEN];
     bool port_valid;
+    bool port_configured;
     bool port_started;
     bool initialized;
 };
