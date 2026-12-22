@@ -29,7 +29,7 @@ RSS 通常根据报文头字段计算 hash，再通过 indirection table 将流�
 
 字段、默认值和可用 API 会随 DPDK 版本及 PMD 变化。先检查设备能力和本机头文件，不要照抄其他网卡的 RSS flags。
 
-## 18.4 当前 Traffic Analyzer 的边界
+## 18.4 当前 TrafficGuard 的边界
 
 当前项目 DPDK adapter 配置 RSS IPv4 hash field，但实际运行仍限制为单 RX queue / 单 worker。启用 RSS hash 不等于多队列已经工作；要让多个队列被消费，应用还必须完成队列 setup、worker launch、worker-local collector、flow affinity、统计聚合和安全 shutdown。
 
@@ -60,7 +60,7 @@ RSS 通常根据报文头字段计算 hash，再通过 indirection table 将流�
 1. 解释为什么开启 RSS 不代表应用已经多核处理。
 2. 设计 4 个 RX queue 与 4 个 worker 的队列映射表。
 3. 设计验证 RSS flow affinity 的测试流量。
-4. 为当前 Traffic Analyzer 列出启用多队列前必须修改的模块。
+4. 为当前 TrafficGuard 列出启用多队列前必须修改的模块。
 
 ## 工程深入与验证
 

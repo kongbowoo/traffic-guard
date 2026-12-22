@@ -18,7 +18,7 @@ lscpu | grep -i numa
 *图 6-1 RSS 队列与本地状态（教学示意）*
 
 
-这是未来多队列设计示意，并非当前 Traffic Analyzer 的运行结构。
+这是未来多队列设计示意，并非当前 TrafficGuard 的运行结构。
 
 ## 6.3 RSS 与流亲和
 

@@ -54,7 +54,7 @@ DPDK 提供 RCU/QSBR 相关 API（具体接口、头文件和可用性依赖 DPD
 
 ## 27.7 项目实现边界
 
-本章介绍设计模式，不代表当前 Traffic Analyzer 已接入 rte_rcu_qsbr 或具备热更新规则引擎。实际集成前，应先定义 worker 生命周期、停止/重启语义和 DPDK 最低版本，再实现独立模块与测试。
+本章介绍设计模式，不代表当前 TrafficGuard 已接入 rte_rcu_qsbr 或具备热更新规则引擎。实际集成前，应先定义 worker 生命周期、停止/重启语义和 DPDK 最低版本，再实现独立模块与测试。
 
 ## 本章练习
 

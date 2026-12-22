@@ -65,7 +65,7 @@
 
 硬件测试必须使用专用可恢复环境。远程 ECS 唯一管理网卡不得直接绑定给 vfio-pci/UIO。
 
-## 30.7 从 Traffic Analyzer 当前状态出发的实施路线
+## 30.7 从 TrafficGuard 当前状态出发的实施路线
 
 建议按以下阶段迭代，而不是一次性把所有能力塞入 packet loop：
 

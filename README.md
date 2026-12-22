@@ -1,10 +1,16 @@
-# Traffic Analyzer
+# TrafficGuard
 
-**可扩展的网络流量分析平台**，基于 C 语言构建，支持 DPDK 高性能采集与 libpcap 开发/测试采集路径。项目提供报文解析、五元组流分析、DNS/TLS 元数据提取、JA4 指纹统计和实时终端展示。
+**面向网络流量检测与防御的高性能引擎**，基于 C 语言构建，支持 DPDK 高性能采集与 libpcap 开发/测试采集路径。项目提供报文解析、五元组流分析、DNS/TLS 元数据提取、JA4 指纹统计和实时终端展示。
 
 [简体中文](README.md) | [English](README.en.md)
 
 > **当前版本说明**：当前 DPDK 数据面采用单 RX worker / 单队列和单写者统计模型。多队列多核并行、TCP 流重组、JSON/Prometheus/REST 输出仍属于后续演进方向。请勿将配置参数存在误认为功能已经完整支持。
+
+## 部署方式
+
+目前可通过 libpcap 或 DPDK 接收镜像流量，分析报文并展示统计。镜像口收到的是报文副本，丢弃副本不会阻断原始流量。离线 PCAP 回放和双端口直路转发仍在规划中。直路模式上线前需验证双向转发、限速、丢包计数和故障恢复。
+
+构建后可使用 `traffic-guard`，原命令 `traffic_analyzer` 继续可用。
 
 ## 功能概览
 
@@ -16,9 +22,9 @@
 - **实时展示**：流量、带宽、Top Flow、Top IP 和 JA4 指纹。
 - **模块化构建**：core、protocol、analyzer、stats、display、app 分层组织。
 
-## DPDK 学习教材
+## DPDK 高性能网络编程与安全防御实战
 
-项目正在建设 48 章 DPDK 完整课程，48 章中文教材已编写，进入整体验收阶段，结合 Traffic Analyzer 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
+项目正在建设 48 章 DPDK 完整课程，48 章中文教材已编写，进入整体验收阶段，结合 TrafficGuard 源码讲解 基础篇、进阶篇、高级篇和网络安全实战篇，覆盖 EAL、mbuf、Ethdev、多核、性能优化、规则生命周期、DDoS/DNS/HTTP/TLS 防护。教材明确区分已实现能力与教学设计，并特别提示云 ECS 网卡绑定风险。
 
 - [DPDK 学习教材（简体中文）](book/README.md)
 
@@ -73,7 +79,7 @@ flowchart TB
     STATS["stats_lib<br/>Counters / Traffic Stats"]
     DISPLAY["display_lib<br/>Formatter / Renderer"]
     APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
-    BIN["traffic_analyzer<br/>Application Entry"]
+    BIN["traffic-guard<br/>Application Entry"]
     TESTS["CTest / Unity Tests"]
     CORE --> PROTOCOL
     CORE --> ANALYZER
@@ -96,7 +102,7 @@ flowchart TB
 ## 仓库结构
 
 ```text
-traffic-analyzer/
+traffic-guard/
 ├── CMakeLists.txt
 ├── README.md                  # 简体中文
 ├── README.en.md               # English
@@ -154,7 +160,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 
 # 在指定接口抓包（通常需要 root 或 CAP_NET_RAW）
-sudo ./build/traffic_analyzer -i eth0
+sudo ./build/traffic-guard -i eth0
 ```
 
 ### DPDK 模式
@@ -173,7 +179,7 @@ sudo dpdk-devbind.py --status
 sudo dpdk-devbind.py -b vfio-pci 0000:01:00.0
 
 # EAL 参数在 -- 之前；应用参数在 -- 之后
-sudo ./build/traffic_analyzer -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
+sudo ./build/traffic-guard -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
 ```
 
 > 当前版本只支持一个 RX worker / RX queue。虽然保留队列配置参数，但大于 1 的队列配置会被应用拒绝；安全的多队列实现需要 worker-local 分析表和统计聚合机制。
@@ -198,33 +204,3 @@ ctest --test-dir build --output-on-failure
 ```
 
 测试覆盖 core、protocol、analyzer、stats、display，以及报文解析边界和异常输入。GitHub Actions 当前验证 Linux/libpcap 构建；DPDK PMD、真实网卡收包和吞吐性能需要在目标硬件环境单独验证。
-
-## DPDK 教材进度\n\nDPDK 教材已完成 48 章规划内容，分为基础篇、进阶篇、高级篇和网络安全实战篇。中文目录、习题及实验手册见 [book/README.md](book/README.md)。教材中的高级硬件路径和安全防护原型设计不代表当前应用已全部实现，具体能力以代码和测试状态为准。\n
-## 当前能力与路线图
-
-| 能力 | 当前状态 |
-|---|---|
-| DPDK / libpcap 采集路径 | 已提供 |
-| IPv4、TCP、UDP、ICMP、DNS、TLS 解析 | 已提供，具体可见性受报文边界影响 |
-| 五元组流、IP、JA4 统计 | 已提供 |
-| DPDK 多 RX 队列并行 | 尚未实现；当前明确限制为单队列 |
-| 跨 TCP 分段 TLS ClientHello 重组 | 尚未实现 |
-| IPv6 深度分析 | 待完善 |
-| JSON / Prometheus / REST API | 扩展方向 |
-| DPDK 实机性能基准 | 待建立 |
-
-## 测试流量生成
-
-仓库提供 `generate_traffic.py`，可按脚本支持的参数生成 HTTP、HTTPS、DNS、ICMP 或混合测试流量：
-
-```bash
-python3 generate_traffic.py --help
-```
-
-## 贡献与反馈
-
-欢迎通过 GitHub Issues 和 Pull Requests 提交问题、功能建议和代码改进。新增协议解析应保持边界安全，并为正常报文、截断报文和异常长度增加测试。
-
-## 许可证
-
-MIT License

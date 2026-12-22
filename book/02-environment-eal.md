@@ -40,7 +40,7 @@ EAL（Environment Abstraction Layer）为 DPDK 应用准备运行环境，涉及
 本项目用 -- 分隔 EAL 参数和应用参数：
 
 ~~~bash
-sudo ./build/traffic_analyzer -l 2-3 -n 4 -- \
+sudo ./build/traffic-guard -l 2-3 -n 4 -- \
   --port 0000:01:00.0 --queues 1 --ring-size 512
 ~~~
 

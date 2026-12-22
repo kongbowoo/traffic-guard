@@ -41,7 +41,7 @@ int main(int argc, char **argv)
 }
 ~~~
 
-这是一个独立教学程序，不依赖 Traffic Analyzer 的内部模块。它只验证 EAL 初始化与清理，不验证网卡或 PMD。
+这是一个独立教学程序，不依赖 TrafficGuard 的内部模块。它只验证 EAL 初始化与清理，不验证网卡或 PMD。
 
 ## 8.3 编译
 

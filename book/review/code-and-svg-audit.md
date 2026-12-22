@@ -1,5 +1,6 @@
 # 教材代码与 SVG 自动化审计
 
+> 历史记录。双语阶段的数量与检查结果仅适用于当时的提交。当前教材只维护 48 章中文正文和 49 幅中文 SVG，检查规则见 [编写规范](../editorial-standard.md)。
 本记录描述本轮实际修改、自动化门禁覆盖范围和尚未获得的验证结果。**创建工作流不等于工作流已经通过**；只有 GitHub Actions 的成功运行记录才能将相应门禁标记为通过。
 
 ## 审计范围
@@ -63,22 +64,22 @@ GitHub Actions 首轮运行已经提供真实执行证据：
 - SVG 检查：98 个 SVG 均通过 XML 解析，48 章的 96 个中英文主图文件均被发现；librsvg 对全部文件执行渲染时未报告渲染错误。
 - Markdown 检查：83 个 Markdown 文件完成扫描。质量脚本发现 5 份文档共 7 处 shell 命令续行符双重转义，已逐项修正，等待最新提交重新运行质量门禁。
 
-首轮运行链接：[DPDK book quality run #49458605585](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49458605585)。该次质量 job 的最终结论是失败（原因仅为上述 7 处文档 shell 续行问题）；不能将其表述为整套质量门禁通过。
+首轮运行链接：[DPDK book quality run #49458605585](https://github.com/kongbowoo/traffic-guard/actions/runs/49458605585)。该次质量 job 的最终结论是失败（原因仅为上述 7 处文档 shell 续行问题）；不能将其表述为整套质量门禁通过。
 
 ## 最新提交的 CI 验收结果
 
 提交 `9e3a21e91a368417da570a3281906860c273f9d3` 对应的 GitHub Actions 已全部完成：
 
-- [DPDK book quality #49459112716](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49459112716)：**success**。Markdown 链接、83 份 Markdown 代码块、98 个 SVG 的 XML/安全检查及 librsvg 渲染全部通过；7 个 DPDK 示例编译、2 个独立示例严格编译及硬件无关 smoke test 通过。
-- [build-and-test #49459112626](https://github.com/kongbowoo/traffic-analyzer/actions/runs/49459112626)：**success**。Linux 非 DPDK 构建与 CTest、9 个教材 C 示例编译与 smoke test、教材 SVG/链接审计三个 job 全部通过。
+- [DPDK book quality #49459112716](https://github.com/kongbowoo/traffic-guard/actions/runs/49459112716)：**success**。Markdown 链接、83 份 Markdown 代码块、98 个 SVG 的 XML/安全检查及 librsvg 渲染全部通过；7 个 DPDK 示例编译、2 个独立示例严格编译及硬件无关 smoke test 通过。
+- [build-and-test #49459112626](https://github.com/kongbowoo/traffic-guard/actions/runs/49459112626)：**success**。Linux 非 DPDK 构建与 CTest、9 个教材 C 示例编译与 smoke test、教材 SVG/链接审计三个 job 全部通过。
 
 因此，本轮 C 编译、项目构建/单元测试、Markdown 链接与 SVG 自动化门禁均有成功的 CI 记录。真实 NIC/PMD、硬件卸载、SR-IOV、生产回程和 failover 仍不在 GitHub runner 验收范围内。
 
 ## 工作流与结果状态
 
 - [DPDK book quality workflow](../../.github/workflows/book-quality.yml)
-- [GitHub Actions runs](https://github.com/kongbowoo/traffic-analyzer/actions)
-- [教材 PR #2](https://github.com/kongbowoo/traffic-analyzer/pull/2)
+- [GitHub Actions runs](https://github.com/kongbowoo/traffic-guard/actions)
+- [教材 PR #2](https://github.com/kongbowoo/traffic-guard/pull/2)
 
 当前审计记录不预先宣称 CI 通过。应以最新分支提交对应的 `DPDK book quality` 和 `build-and-test` 工作流结论为准。
 
