@@ -92,7 +92,7 @@ def build_icmp_echo_request(seq=1):
 def build_http_request(path='/', method='GET'):
     http_request = f"{method} {path} HTTP/1.1\r\n"
     http_request += "Host: example.com\r\n"
-    http_request += "User-Agent: DPDK-Traffic-Analyzer\r\n"
+    http_request += "User-Agent: TrafficGuard\r\n"
     http_request += "Accept: */*\r\n"
     http_request += "Connection: close\r\n"
     http_request += "\r\n"
