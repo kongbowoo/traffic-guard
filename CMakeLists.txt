@@ -107,7 +107,7 @@ set(APP_SOURCES
     src/app/stats_collector.c
 )
 if(USE_DPDK)
-    list(APPEND APP_SOURCES src/dpdk_adapter.c)
+    list(APPEND APP_SOURCES src/dpdk_adapter.c src/app/dataplane.c)
 endif()
 
 add_library(app_lib STATIC ${APP_SOURCES})

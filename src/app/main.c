@@ -19,7 +19,7 @@
     #include <rte_debug.h>
     #include <rte_cycles.h>
 
-    #include "dpdk_adapter.h"
+    #include "app/dataplane.h"
     #define DPDK_MODE 1
 #else
     #define DPDK_MODE 0
@@ -33,7 +33,12 @@
 #include "../analyzer/geolocation.h"
 
 /* Global state */
+#ifdef USE_DPDK
+_Static_assert(ATOMIC_BOOL_LOCK_FREE == 2, "signal-safe stop requires lock-free bool");
+static atomic_bool g_running = true;
+#else
 static volatile sig_atomic_t g_running = 1;
+#endif
 static struct stats_collector *g_collector = NULL;
 static struct renderer *g_renderer = NULL;
 
@@ -45,60 +50,11 @@ static void signal_handler(int signum)
 }
 
 #ifdef USE_DPDK
-/* Worker thread function for DPDK */
-static int packet_processor(void *arg)
+static uint16_t positive_u16(const char *s)
 {
-    struct dpdk_context *dpdk_ctx = (struct dpdk_context *)arg;
-    struct rte_mbuf *pkts[DPDK_BURST_SIZE];
-    struct packet_info info;
-
-    printf("Worker thread started on core %u\n", rte_lcore_id());
-
-    time_t last_display = time(NULL);
-
-    while (g_running) {
-        /* Receive burst of packets */
-        uint16_t nb_rx = dpdk_rx_burst(dpdk_ctx, pkts, DPDK_BURST_SIZE, 0);
-
-        /* Process each packet */
-        for (uint16_t i = 0; i < nb_rx; i++) {
-            if (packet_parse_mbuf(pkts[i], &info) == 0 && info.valid) {
-                stats_collector_process(g_collector, &info, info.total_len);
-            }
-
-            /* Free the packet */
-            dpdk_pkt_free(pkts[i]);
-        }
-
-        /* Update display every second */
-        time_t now = time(NULL);
-        if (now - last_display >= 1) {
-            stats_collector_snapshot(g_collector);
-
-            const struct stats_snapshot *snapshot = stats_collector_get_snapshot(g_collector);
-            const struct geo_db *geo_db = stats_collector_get_geo_db(g_collector);
-            if (snapshot && g_renderer) {
-                renderer_render_all(g_renderer,
-                                    &snapshot->stats,
-                                    snapshot->bandwidth,
-                                    (struct flow_entry **)snapshot->top_flows,
-                                    (struct ip_entry **)snapshot->top_src_ips,
-                                    (struct ip_entry **)snapshot->top_dst_ips,
-                                    (struct fingerprint_entry **)snapshot->top_fingerprints,
-                                    geo_db);
-            }
-
-            last_display = now;
-        }
-
-        /* Small sleep to prevent busy loop */
-        if (nb_rx == 0) {
-            usleep(1000);
-        }
-    }
-
-    printf("Worker thread exiting on core %u\n", rte_lcore_id());
-    return 0;
+    if (!*s || strspn(s,"0123456789") != strlen(s)) return 0;
+    unsigned long n=strtoul(s,NULL,10);
+    return n<=UINT16_MAX ? (uint16_t)n : 0;
 }
 #else
 /* Packet capture using libpcap (non-DPDK mode) */
@@ -202,6 +158,10 @@ static void print_usage(const char *prog_name)
     printf("  --file-prefix    Prefix for hugepage files\n");
     printf("\nAPP options:\n");
     printf("  --port NAME      DPDK port name (default: 0000:00:01.0)\n");
+    printf("  --mode mirror|inline  Default mirror; inline requires --port and --peer\n");
+    printf("  --peer NAME      Second port for bidirectional forwarding\n");
+    printf("  --allow-remote   Allow remote workers or an unknown NIC NUMA node\n");
+    printf("  --fixed-queues   Pre-steered RX queues without RSS (lab only)\n");
     printf("  --queues N       Number of RX/TX queues (default: 1)\n");
     printf("  --ring-size N    RX/TX ring size (default: 512)\n");
 #else
@@ -222,84 +182,35 @@ int main(int argc, char *argv[])
     int ret = 0;
 
 #ifdef USE_DPDK
-    /* Parse application arguments */
-    const char *port_name = "0000:00:01.0";
-    uint16_t nb_queues = 1;
-    uint16_t ring_size = 512;
-
-    /* Find "--" separator */
-    int app_argc = 0;
-    char **app_argv = NULL;
-
-    for (int i = 0; i < argc; i++) {
-        if (strcmp(argv[i], "--") == 0) {
-            app_argc = argc - i - 1;
-            app_argv = &argv[i + 1];
-            break;
+    struct tg_options options = {.queues=1,.ring=512};
+    int split=1;
+    while (split<argc && strcmp(argv[split],"--")) split++;
+    for (int i=split+1;i<argc;i++) {
+        const char *key=argv[i];
+        if (!strcmp(key,"--allow-remote")) options.allow_remote=true;
+        else if (!strcmp(key,"--fixed-queues")) options.fixed_queues=true;
+        else if (!strcmp(key,"--help") || !strcmp(key,"-h")) {
+            print_usage(argv[0]);
+            return 0;
+        } else {
+            if (++i==argc) return EXIT_FAILURE;
+            const char *value=argv[i];
+            if (!strcmp(key,"--port")) options.port=value;
+            else if (!strcmp(key,"--peer")) options.peer=value;
+            else if (!strcmp(key,"--queues")) options.queues=positive_u16(value);
+            else if (!strcmp(key,"--ring-size")) options.ring=positive_u16(value);
+            else if (!strcmp(key,"--mode") && !strcmp(value,"inline")) options.inline_mode=true;
+            else if (!strcmp(key,"--mode") && !strcmp(value,"mirror")) options.inline_mode=false;
+            else { print_usage(argv[0]); return EXIT_FAILURE; }
         }
     }
-
-    /* Parse app arguments */
-    if (app_argv) {
-        for (int i = 0; i < app_argc; i++) {
-            if (strcmp(app_argv[i], "--port") == 0 && i + 1 < app_argc) {
-                port_name = app_argv[++i];
-            } else if (strcmp(app_argv[i], "--queues") == 0 && i + 1 < app_argc) {
-                nb_queues = atoi(app_argv[++i]);
-            } else if (strcmp(app_argv[i], "--ring-size") == 0 && i + 1 < app_argc) {
-                ring_size = atoi(app_argv[++i]);
-            } else if (strcmp(app_argv[i], "--help") == 0 || strcmp(app_argv[i], "-h") == 0) {
-                print_usage(argv[0]);
-                return 0;
-            }
-        }
-    }
-
-    /* The current collector is single-writer; do not advertise unused RX queues. */
-    if (nb_queues != 1) {
-        fprintf(stderr, "This release supports one RX queue. Multi-queue workers require worker-local collectors and an aggregator.\n");
+    if (!options.queues || !options.ring ||
+        (options.inline_mode ? (!options.port || !options.peer) : options.peer!=NULL)) {
+        print_usage(argv[0]);
         return EXIT_FAILURE;
     }
-
-    /* Initialize EAL */
-    ret = rte_eal_init(argc, argv);
-    if (ret < 0) {
-        rte_exit(EXIT_FAILURE, "Cannot initialize EAL\n");
-    }
-
-    printf("EAL initialized with %u cores\n", rte_lcore_count());
-
-    /* Check available lcores */
-    unsigned main_lcore = rte_get_main_lcore();
-    unsigned worker_lcore = RTE_MAX_LCORE;
-
-    RTE_LCORE_FOREACH_SLAVE(lcore) {
-        worker_lcore = lcore;
-        break;
-    }
-
-    if (worker_lcore >= RTE_MAX_LCORE) {
-        rte_exit(EXIT_FAILURE, "No available worker lcore\n");
-    }
-
-    printf("Main lcore: %u, Worker lcore: %u\n", main_lcore, worker_lcore);
-
-    /* Initialize DPDK context */
-    struct dpdk_context dpdk_ctx;
-    struct dpdk_port_config port_cfg = {
-        .port_name = port_name,
-        .nb_rx_queues = nb_queues,
-        .nb_tx_queues = nb_queues,
-        .rx_ring_size = ring_size,
-        .tx_ring_size = ring_size,
-        .num_mbufs = DPDK_NUM_MBUFS
-    };
-
-    if (dpdk_init(&dpdk_ctx, &port_cfg) < 0) {
-        rte_exit(EXIT_FAILURE, "Failed to initialize DPDK\n");
-    }
-
-    printf("Starting TrafficGuard on port %s...\n", port_name);
+    if (!options.port) options.port="0000:00:01.0";
+    if (rte_eal_init(argc,argv)<0) return EXIT_FAILURE;
 #else
     /* Parse non-DPDK arguments */
     const char *interface = "eth0";
@@ -310,7 +221,7 @@ int main(int argc, char *argv[])
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
-        }
+        } else { print_usage(argv[0]); return EXIT_FAILURE; }
     }
 
     printf("Starting TrafficGuard on interface %s (non-DPDK mode)...\n", interface);
@@ -347,19 +258,7 @@ int main(int argc, char *argv[])
     }
 
 #ifdef USE_DPDK
-    /* Launch worker on slave core */
-    rte_eal_remote_launch(packet_processor, &dpdk_ctx, worker_lcore);
-
-    /* Main loop - just wait for signal */
-    while (g_running) {
-        sleep(1);
-    }
-
-    /* Wait for worker to finish */
-    rte_eal_wait_lcore(worker_lcore);
-
-    /* Cleanup DPDK */
-    dpdk_cleanup(&dpdk_ctx);
+    ret=tg_run(&options,&g_running,g_collector,g_renderer);
     rte_eal_cleanup();
 #else
     /* Run raw socket receiver */

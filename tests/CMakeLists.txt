@@ -78,3 +78,5 @@ add_unit_test(test_syn_rate_limiter
     ${CMAKE_SOURCE_DIR}/src/core/syn_rate_limiter.c
     ${CMAKE_SOURCE_DIR}/src/core/token_bucket.c
 )
+
+add_unit_test(test_queue_plan)
