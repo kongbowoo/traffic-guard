@@ -22,3 +22,12 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  web-console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check management UI
+        run: node --check web/app.js
+      - name: Test roles, reports and C snapshot transport
+        run: python3 -m unittest discover -s web

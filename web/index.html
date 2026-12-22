@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrafficGuard · 管理控制台</title><link rel="stylesheet" href="/style.css">
+<body>
+<form id="login" hidden><strong>◈ TrafficGuard</strong><h1>登录管理控制台</h1>
+<label>用户名<input name="name" autocomplete="username" required></label>
+<label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+<button>登录</button></form>
+<div id="console" hidden>
+<header><strong>◈ TrafficGuard</strong><span id="account"></span><button id="logout">退出</button></header>
+<main>
+<nav><button>流量报表</button><button>防护策略</button><button>用户管理</button><button>系统参数</button></nav>
+<div class="row"><h1></h1><span id="node"></span></div>
+<section>
+<div class="row"><span id="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
+<div id="cards"></div>
+<article><h2>带宽趋势 · Mbps</h2><canvas></canvas><div class="row" id="time"></div></article>
+<article><h2>协议分布 · 报文数</h2><div id="protocol"></div></article>
+<article><h2>阈值告警 · 最近 100 条</h2><div id="alerts"></div></article>
+</section>
+<section hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
+<form id="rule"><label>策略名<input name="name" required maxlength="32"></label>
+<label>监测指标<select name="metric"><option value="pps">总包速率 · pps</option><option value="bps">带宽 · bps</option><option value="tcp">TCP · pps</option><option value="udp">UDP · pps</option></select></label>
+<label>告警阈值<input name="threshold" type="number" min="1" max="1000000000000000" required></label>
+<label>状态<select name="enabled"><option value="1">启用</option><option value="0">停用</option></select></label><button>保存策略</button></form>
+<article><h2>策略列表</h2><div id="rules"></div></article></section>
+<section hidden><p>新建用户须设置 12～128 位密码。编辑时留空保留原密码，修改后该用户须重新登录。</p>
+<form id="user"><label>用户名<input name="name" required maxlength="32"></label>
+<label>角色<select name="role"><option value="viewer">只读用户</option><option value="admin">管理员</option></select></label>
+<label>密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>
+<label>状态<select name="enabled"><option value="1">启用</option><option value="0">停用</option></select></label><button>保存用户</button></form>
+<article><h2>用户列表</h2><div id="users"></div></article></section>
+<section hidden><p>参数仅作用于管理服务。缩短保留时间将清理过期流量和告警记录。</p>
+<form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
+<label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
+<label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
+</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script></body></html>
