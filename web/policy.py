@@ -13,6 +13,12 @@ CAPACITY = 16
 class Policy:
     def __init__(self, rules):
         self.rules = rules
+        if not isinstance(rules,list) or any(
+            not isinstance(r,dict) or not isinstance(r.get("name"),str)
+            or r.get("metric") not in METRICS or type(r.get("threshold")) is not int
+            or not 1 <= r["threshold"] <= 10**15 for r in rules
+        ):
+            raise ValueError("invalid rule fields")
         n = len(rules)
         if n > CAPACITY:
             raise ValueError("policy capacity exceeded")
@@ -65,6 +71,6 @@ def serve(data):
     while True:
         try:
             revision = publish(data, revision)
-        except storage.ERRORS + (OSError, ValueError) as exc:
+        except storage.ERRORS + (OSError, ValueError, TypeError, KeyError) as exc:
             print("Policy unchanged:", exc, flush=True)
         time.sleep(1)

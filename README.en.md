@@ -5,6 +5,8 @@
 [简体中文](README.md) | [English](README.en.md)
 
 
+Separate management, control, telemetry and capture processes support SQLite or PostgreSQL with TimescaleDB. See [benchmarks](bench/README.md).
+
 [Local management console](web/README.md) · Users, threshold alerts, traffic reports, CSV export and settings. Alerting only.
 Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored capture observes copies of packets. Offline PCAP replay and inline forwarding with enforcement are planned.
 

@@ -8,6 +8,8 @@
 
 ## 管理 Web
 
+管理、控制、统计与报文采集进程分别运行。支持 SQLite 和 PostgreSQL + TimescaleDB。可查看[分级报表与故障恢复](web/README.md)和[性能基准与模块扩展](bench/README.md)。
+
 [启动中文管理控制台](web/README.md) · 用户与角色、节点阈值告警、流量报表与 CSV 导出、系统参数。管理服务可选，当前策略仅告警。
 
 ## 部署方式

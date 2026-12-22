@@ -185,7 +185,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    role = sys.argv[1] if len(sys.argv)==2 else "web"
+    role = sys.argv[1] if len(sys.argv)==2 else "web" if len(sys.argv)==1 else None
     private_dir()
     if role not in ("init","control","collector","web"):
         sys.exit("usage: server.py init|control|collector|web")

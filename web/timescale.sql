@@ -15,5 +15,3 @@ BEGIN
         PERFORM create_hypertable(tier::regclass,'t',chunk_time_interval=>chunk_seconds,if_not_exists=>true);
     END LOOP;
 END $$;
-
-DROP TRIGGER IF EXISTS tg_rollup_insert ON samples;

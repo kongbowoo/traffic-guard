@@ -51,6 +51,16 @@ class Platform(unittest.TestCase):
                 self.assertEqual(sum(r["samples"] for r in rows),2)
             collector.prune(c)
 
+    def test_overflow_and_validation(self):
+        with closing(collector.spool(self.data)) as q, patch.object(collector,"MAX_PENDING",2):
+            for i in (1,2,3):
+                collector.enqueue(q,(i,1,0,0,0,0),[])
+            self.assertEqual(q.execute("SELECT t FROM pending ORDER BY t").fetchall(),[(2,),(3,)])
+        for bad in (-1,0,True,10**16):
+            with self.assertRaises(ValueError):
+                policy.Policy([dict(name="bad",metric="pps",threshold=bad)])
+
+
     def test_generation(self):
         with server.db() as c:
             for key in policy.METRICS:
