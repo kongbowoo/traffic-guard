@@ -15,8 +15,15 @@ cpus = sorted(os.sched_getaffinity(0))
 
 def frames(port, q):
     # Deliberately include an unsupported EtherType. No forwarding dependency on parsing.
-    return [bytes.fromhex("020000000001020000000002") + typ + bytes([port,q,i]) + bytes(47)
+    packets = [bytes.fromhex("020000000001020000000002") + typ + bytes([port,q,i]) + bytes(47)
             for i,typ in enumerate([b"\x08\x06",b"\x88\xb5",b"\x81\x00"]*23)]
+    for i, proto in enumerate((6, 17)):
+        ip = bytes.fromhex("450000320000000040") + bytes([proto]) + bytes.fromhex("0000c0000201c0000202")
+        transport = (bytes.fromhex("12342345") + bytes(8) + bytes.fromhex("5010") + bytes(6)
+                     if proto == 6 else bytes.fromhex("12342345001e0000"))
+        packets[i] = (packets[i][:12] + bytes.fromhex("0800") + ip + transport
+                      + bytes([port, q])).ljust(64, b"\x00")
+    return packets
 
 
 def write(path, packets):
@@ -67,7 +74,9 @@ def run(root, queues, inline):
                     if all((root/f"out{p}{q}").exists() for p in range(count) for q in range(queues)):
                         break
                     time.sleep(.05)
-                assert len(sock.recv(256).split())==6
+                metrics = list(map(int, sock.recv(256).split()))
+                lanes = queues * count
+                assert metrics[2:] == [69*lanes, 64*69*lanes, lanes, lanes], metrics
             finally:
                 proc.send_signal(signal.SIGTERM)
                 try:

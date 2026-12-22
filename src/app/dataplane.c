@@ -17,8 +17,8 @@ struct lane {
     atomic_bool *running, *ready;
     uint16_t q;
     unsigned core;
-    /* One producer. The main lcore acknowledges after copying the snapshot. */
-    atomic_bool published;
+    /* Main requests a copy. The worker clears the flag after publishing it. */
+    atomic_bool requested;
     struct totals snapshot;
     struct totals counters;
 } __rte_cache_aligned;
@@ -39,7 +39,7 @@ static int poll_lane(void *arg)
     struct lane *l = arg;
     struct rte_mbuf *batch[DPDK_BURST_SIZE];
     struct totals *c = &l->counters;
-    const uint64_t interval = rte_get_timer_hz() / (l->detail ? 1 : 100);
+    const uint64_t interval = rte_get_timer_hz();
     uint64_t next = rte_get_timer_cycles()+interval;
     while (!atomic_load(l->ready))
         if (!atomic_load(l->running)) return 0;
@@ -63,14 +63,15 @@ static int poll_lane(void *arg)
             c->unsent += n-sent;
         }
         for (uint16_t i=sent;i<n;i++) rte_pktmbuf_free(batch[i]);
-        uint64_t now = rte_get_timer_cycles();
-        if (now >= next) {
-            if (l->detail) render_detail(l);
-            else if (!atomic_load_explicit(&l->published,memory_order_acquire)) {
-                l->snapshot = *c;
-                atomic_store_explicit(&l->published,true,memory_order_release);
+        if (l->detail) {
+            uint64_t now = rte_get_timer_cycles();
+            if (now >= next) {
+                render_detail(l);
+                next = now + interval;
             }
-            next = now+interval;
+        } else if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
+            l->snapshot = *c;
+            atomic_store_explicit(&l->requested, false, memory_order_release);
         }
     }
     return 0;
@@ -79,8 +80,17 @@ static int poll_lane(void *arg)
 static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector)
 {
     struct traffic_stats sum = {0};
-    for (unsigned i=0; i<count; ++i) {
-        if (!atomic_load_explicit(&lanes[i].published,memory_order_acquire)) return;
+    /* Skip a cycle if a previously requested snapshot is still pending. */
+    for (unsigned i = 0; i < count; ++i)
+        if (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) return;
+    for (unsigned i = 0; i < count; ++i)
+        atomic_store_explicit(&lanes[i].requested, true, memory_order_release);
+    uint64_t deadline = rte_get_timer_cycles() + rte_get_timer_hz() / 10;
+    for (unsigned i = 0; i < count; ++i) {
+        while (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) {
+            if (rte_get_timer_cycles() >= deadline) return;
+            rte_delay_us_sleep(50);
+        }
         const struct totals t = lanes[i].snapshot;
         sum.total_packets += t.rx;
         sum.total_bytes += t.bytes;
@@ -91,7 +101,6 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
     stats_collector_snapshot(collector);
     printf("Aggregate RX=%" PRIu64 " bytes=%" PRIu64 " TCP=%" PRIu64 " UDP=%" PRIu64 "\n",
            sum.total_packets,sum.total_bytes,sum.tcp_packets,sum.udp_packets);
-    for (unsigned i=0;i<count;i++) atomic_store_explicit(&lanes[i].published,false,memory_order_release);
 }
 
 int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
@@ -150,7 +159,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         l->q=i%o->queues;
         l->ready=&ready;
         l->running=running;
-        atomic_init(&l->published,false);
+        atomic_init(&l->requested,false);
         if (count==1) {
             l->detail=collector;
             l->renderer=renderer;
@@ -160,12 +169,13 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         if (rte_eal_remote_launch(poll_lane,l,l->core)) goto done;
         launched++;
     }
+    stats_collector_snapshot(collector);
     atomic_store(&ready,true);
     puts("Dataplane ready");
     fflush(stdout);
     while (atomic_load(running)) {
         sleep(1);
-        if (count>1) aggregate(lanes,count,collector);
+        if (count>1 && atomic_load(running)) aggregate(lanes,count,collector);
     }
     rc=EXIT_SUCCESS;
 done:
