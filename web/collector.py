@@ -1,0 +1,122 @@
+"""Single-node telemetry worker. A bounded local outbox survives remote DB outages."""
+import json
+import socket
+import sqlite3
+import threading
+import time
+from contextlib import closing
+
+import storage
+from policy import Policy
+
+MAX_PENDING = 86400
+
+
+def parse(data):
+    t, start, packets, size, tcp, udp = map(int, data.split())
+    dt = t-start
+    if (abs(time.time()-t)>10 or not 1 <= dt <= 86400 or tcp+udp>packets
+            or not all(0 <= n <= 10**15 for n in (packets,size,tcp,udp))):
+        raise ValueError("invalid interval")
+    return t,dt,packets,size,tcp,udp
+
+
+def save(c, sample, hits):
+    inserted = c.execute("""INSERT INTO samples VALUES(?,?,?,?,?,?)
+                         ON CONFLICT(t) DO NOTHING""",sample).rowcount
+    if inserted:
+        for hit in hits:
+            c.execute("INSERT INTO alerts VALUES(?,?,?,?,?)",(sample[0],*hit))
+
+
+def prune(c):
+    days = c.execute("SELECT days FROM settings").fetchone()["days"]
+    storage.expire(c,int(time.time()),days)
+
+
+def spool(data):
+    q = sqlite3.connect(data/"pending.db")
+    q.execute("PRAGMA journal_mode=WAL")
+    q.execute("CREATE TABLE IF NOT EXISTS pending(t INTEGER PRIMARY KEY, payload TEXT)")
+    return q
+
+
+def enqueue(q, sample, hits):
+    with q:
+        q.execute("INSERT OR IGNORE INTO pending VALUES(?,?)",
+                  (sample[0],json.dumps([sample,hits])))
+        removed = q.execute("""DELETE FROM pending WHERE t <=
+            (SELECT t FROM pending ORDER BY t DESC LIMIT 1 OFFSET ?)""",(MAX_PENDING,)).rowcount
+        if removed:
+            print("Outbox full, expired oldest intervals:",removed,flush=True)
+
+
+def flush(data, q):
+    batch = q.execute("SELECT t,payload FROM pending ORDER BY t LIMIT 120").fetchall()
+    if not batch:
+        return False
+    with storage.connect(data) as c:
+        for _, payload in batch:
+            save(c,*json.loads(payload))
+    with q:
+        q.executemany("DELETE FROM pending WHERE t=?",[(row[0],) for row in batch])
+    return True
+
+
+def writer(data):
+    deadline = 0
+    with closing(spool(data)) as q:
+        while True:
+            try:
+                if time.monotonic() >= deadline:
+                    with storage.connect(data) as c:
+                        prune(c)
+                    deadline = time.monotonic()+3600
+                if not flush(data,q):
+                    time.sleep(.2)
+            except storage.ERRORS as error:
+                print("Storage unavailable; retrying:",error,flush=True)
+                time.sleep(2)
+
+
+class Active:
+    def __init__(self):
+        self.policy = Policy([])
+        self.revision = 0
+
+    def refresh(self,data):
+        doc = json.loads((data/"policy.json").read_text())
+        if doc["revision"] <= self.revision:
+            return
+        candidate = Policy(doc["rules"])
+        old, self.policy = self.policy, candidate
+        self.revision = doc["revision"]
+        old.close()
+
+
+def serve(data):
+    active = Active()
+    path = data/"metrics.sock"
+    with closing(spool(data)) as q, socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as listener:
+        if path.is_socket():
+            path.unlink()
+        listener.bind(str(path))
+        listener.settimeout(1)
+        threading.Thread(target=writer,args=(data,),daemon=True).start()
+        print(f"TG_METRICS_SOCKET={path}",flush=True)
+        acknowledged = None
+        while True:
+            try:
+                active.refresh(data)
+            except (ValueError,OSError,KeyError,TypeError) as error:
+                print("Keeping current policy:",error,flush=True)
+            if acknowledged != active.revision:
+                tmp = data/"active.tmp"
+                tmp.write_text(str(active.revision))
+                tmp.replace(data/"active")
+                acknowledged = active.revision
+            try:
+                sample = parse(listener.recv(256))
+                enqueue(q,sample,active.policy.match(*sample[1:]))
+            except (TimeoutError,ValueError):
+                continue

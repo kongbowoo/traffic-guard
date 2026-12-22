@@ -38,7 +38,8 @@ int main(void) {
 }
 """)
             subprocess.run([binary], env=dict(os.environ, TG_METRICS_SOCKET=path), check=True)
-            server.ingest(sock.recv(256))
+            sample = server.collector.parse(sock.recv(256))
             with server.db() as c:
+                server.collector.save(c,sample,[])
                 row = c.execute("SELECT dt,packets,bytes,tcp,udp FROM samples").fetchone()
                 self.assertEqual(tuple(row), (2,30,2048,18,12))

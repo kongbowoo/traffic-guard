@@ -5,12 +5,15 @@ import json
 import os
 import re
 import secrets
-import socket
+import fcntl
+import collector
+import policy
+import storage
 import sqlite3
 import sys
-import threading
+
 import time
-from contextlib import contextmanager, closing
+
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,34 +21,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TG_HOME", "~/.traffic-guard")).expanduser().resolve()
 PORT = 8765
-METRICS = ("pps", "bps", "tcp", "udp")
+METRICS = policy.METRICS
 
 
-@contextmanager
 def db():
-    with closing(sqlite3.connect(DATA / "console.db")) as conn:
-        conn.row_factory = sqlite3.Row
-        with conn:
-            yield conn
+    return storage.connect(DATA)
 
 
-def setup():
+def private_dir():
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     if DATA.stat().st_uid != os.getuid() or DATA.stat().st_mode & 0o077:
         sys.exit("TG_HOME must be a private directory owned by you (0700)")
+
+
+def setup():
+    private_dir()
     with db() as c:
-        c.executescript("""
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, password TEXT, role TEXT, enabled INTEGER);
-        CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, name TEXT, expires INTEGER);
-        CREATE TABLE IF NOT EXISTS rules(name TEXT PRIMARY KEY, metric TEXT, threshold INTEGER, enabled INTEGER);
-        CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, title TEXT, refresh INTEGER, days INTEGER);
-        INSERT OR IGNORE INTO settings VALUES(1,'本地采集节点',5,7);
-        CREATE TABLE IF NOT EXISTS samples(t INTEGER PRIMARY KEY, dt INTEGER, packets INTEGER,
-          bytes INTEGER, tcp INTEGER, udp INTEGER);
-        CREATE TABLE IF NOT EXISTS alerts(t INTEGER, name TEXT, metric TEXT, value REAL, threshold INTEGER);
-        CREATE INDEX IF NOT EXISTS alert_time ON alerts(t);
-        """)
+        storage.initialize(c)
 
 
 def password(value, salt=None):
@@ -56,59 +48,26 @@ def password(value, salt=None):
                                        r=8, p=1, maxmem=67108864).hex()
 
 
-def ingest(data):
-    t, start, packets, size, tcp, udp = map(int, data.split())
-    dt = t - start
-    if (abs(time.time()-t) > 10 or not 1 <= dt <= 86400 or tcp+udp > packets
-            or not all(0 <= n <= 10**15 for n in (packets, size, tcp, udp))):
-        return
-    rates = dict(zip(METRICS, (packets/dt, size*8/dt, tcp/dt, udp/dt)))
-    with db() as c:
-        if not c.execute("INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?)",
-                         (t, dt, packets, size, tcp, udp)).rowcount:
-            return
-        for name, key, limit, _ in c.execute("SELECT * FROM rules WHERE enabled=1"):
-            if rates[key] >= limit:
-                c.execute("INSERT INTO alerts VALUES(?,?,?,?,?)", (t, name, key, rates[key], limit))
-
-
-def prune(c):
-    cutoff = int(time.time()) - c.execute("SELECT days FROM settings").fetchone()[0]*86400
-    c.execute("DELETE FROM samples WHERE t < ?", (cutoff,))
-    c.execute("DELETE FROM alerts WHERE t < ?", (cutoff,))
-    c.execute("DELETE FROM sessions WHERE expires <= ?", (time.time(),))
-
-
-def collect(sock):
-    next_run = 0
-    sock.settimeout(60)
-    while True:
-        try:
-            if time.monotonic() >= next_run:
-                with db() as c:
-                    prune(c)
-                next_run = time.monotonic()+3600
-            ingest(sock.recv(256))
-        except (ValueError, TimeoutError):
-            continue
-        except sqlite3.Error as error:
-            print(error, file=sys.stderr)
-
-
 def report(c, span, user):
-    if span not in (900, 3600, 86400, 604800):
+    spans = (900,3600,86400,604800,2592000,31536000) if storage.DSN else (900,3600,86400,604800)
+    if type(span) is not int or span not in spans:
         raise ValueError
-    since = int(time.time())-span
+    now = int(time.time())
+    points, end, width = storage.series(c,now,span)
+    try:
+        applied = int((DATA/"active").read_text())
+    except (OSError,ValueError):
+        applied = 0
     def rows(sql, args=()):
         return [dict(x) for x in c.execute(sql, args)]
     return dict(user=dict(user), settings=rows("SELECT * FROM settings")[0],
+                applied=applied,revision=rows("SELECT revision FROM policy_state")[0]["revision"],
+                timescale=bool(storage.DSN),end=end,width=width,now=now,
                 users=rows("SELECT name,role,enabled FROM users ORDER BY name") if user["role"]=="admin" else [],
                 rules=rows("SELECT * FROM rules ORDER BY name"),
                 latest=rows("SELECT * FROM samples ORDER BY t DESC LIMIT 1"),
-                alerts=rows("SELECT * FROM alerts WHERE t>? ORDER BY t DESC LIMIT 100", (since,)),
-                series=rows("""SELECT max(t) t,sum(dt) dt,sum(packets) packets,sum(bytes) bytes,
-                    sum(tcp) tcp,sum(udp) udp FROM samples WHERE t>? GROUP BY t/? ORDER BY t""",
-                            (since, span//150)))
+                alerts=rows("SELECT * FROM alerts WHERE t>? ORDER BY t DESC LIMIT 100",(now-span,)),
+                series=points)
 
 
 def number(d, key, lo, hi):
@@ -122,13 +81,20 @@ def change(c, action, d, actor):
     name = d["name"]
     if not isinstance(name, str) or not re.fullmatch(r"[\w.-]{1,32}", name):
         raise ValueError
+    if action in ("rule","remove"):
+        c.execute("UPDATE policy_state SET revision=revision+1")
     if action == "settings":
         c.execute("UPDATE settings SET title=?,refresh=?,days=?",
                   (name, number(d,"refresh",2,60), number(d,"days",1,30)))
-        prune(c)
+        if not storage.DSN:
+            collector.prune(c)
+        else:
+            c.execute("DELETE FROM alerts WHERE t<?",(int(time.time())-d["days"]*86400,))
     elif action == "rule" and d["metric"] in METRICS:
-        c.execute("INSERT OR REPLACE INTO rules VALUES(?,?,?,?)",
+        c.execute("INSERT INTO rules VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET metric=excluded.metric,threshold=excluded.threshold,enabled=excluded.enabled",
                   (name,d["metric"],number(d,"threshold",1,10**15),number(d,"enabled",0,1)))
+        if c.execute("SELECT count(*) AS n FROM rules WHERE enabled=1").fetchone()["n"] > policy.CAPACITY:
+            raise ValueError
     elif action == "remove":
         c.execute("DELETE FROM rules WHERE name=?", (name,))
     elif action == "user" and d["role"] in ("admin","viewer"):
@@ -136,8 +102,8 @@ def change(c, action, d, actor):
         if name == actor and (not enabled or d["role"] != "admin"):
             raise ValueError
         old = c.execute("SELECT password FROM users WHERE name=?", (name,)).fetchone()
-        digest = old[0] if old and d["password"]=="" else password(d["password"])
-        c.execute("INSERT OR REPLACE INTO users VALUES(?,?,?,?)",(name,digest,d["role"],enabled))
+        digest = old["password"] if old and d["password"]=="" else password(d["password"])
+        c.execute("INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET password=excluded.password,role=excluded.role,enabled=excluded.enabled",(name,digest,d["role"],enabled))
         c.execute("DELETE FROM sessions WHERE name=?", (name,))
     else:
         raise ValueError
@@ -145,7 +111,7 @@ def change(c, action, d, actor):
 
 class Handler(BaseHTTPRequestHandler):
     def send(self, code, result, mime="application/json", cookie=None):
-        body = result if isinstance(result,bytes) else json.dumps(result).encode()
+        body = result if isinstance(result,bytes) else json.dumps(result,default=int).encode()
         self.send_response(code)
         self.send_header("Content-Type",mime+"; charset=utf-8")
         self.send_header("Cache-Control","no-store")
@@ -180,7 +146,11 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                c.execute("BEGIN IMMEDIATE")
+                if self.path == "/report":
+                    c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                              if storage.DSN else "BEGIN")
+                elif not storage.DSN:
+                    c.execute("BEGIN IMMEDIATE")
                 if self.path == "/login":
                     row = c.execute("SELECT * FROM users WHERE name=? AND enabled=1",(d["name"],)).fetchone()
                     digest = password(d["password"], row["password"].split(":")[0] if row else None)
@@ -188,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(401,{})
                     token = secrets.token_hex(32)
                     c.execute("INSERT INTO sessions VALUES(?,?,?)",
-                              (hashlib.sha256(token.encode()).hexdigest(),row["name"],time.time()+28800))
+                              (hashlib.sha256(token.encode()).hexdigest(),row["name"],int(time.time())+28800))
                     c.commit()
                     return self.send(200,{},cookie=token)
                 if self.path == "/logout":
@@ -196,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
                     c.commit()
                     return self.send(200,{},cookie="")
                 user = c.execute("""SELECT name,role FROM users JOIN sessions USING(name)
-                    WHERE id=? AND enabled=1 AND expires>?""",(sid,time.time())).fetchone()
+                    WHERE id=? AND enabled=1 AND expires>?""",(sid,int(time.time()))).fetchone()
                 if not user:
                     return self.send(401,{})
                 if self.path == "/report":
@@ -209,23 +179,31 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200,result)
         except (KeyError,TypeError,ValueError,sqlite3.ProgrammingError,RecursionError):
             self.send(400,{})
+        except storage.ERRORS:
+            self.send(503,{})
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    setup()
-    with db() as conn:
-        if not conn.execute("SELECT 1 FROM users").fetchone():
-            first = getpass.getpass("首次启动，请设置 admin 密码（12～128 位）: ")
-            if first != getpass.getpass("再次输入密码: "):
-                sys.exit("密码不一致")
-            conn.execute("INSERT INTO users VALUES('admin',?,'admin',1)",(password(first),))
-            del first
-    with ThreadingHTTPServer(("127.0.0.1",PORT),Handler) as server, socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as listener:
-        path = DATA/"metrics.sock"
-        if path.is_socket():
-            path.unlink()
-        listener.bind(str(path))
-        threading.Thread(target=collect,args=(listener,),daemon=True).start()
-        print(f"http://127.0.0.1:{PORT}   TG_METRICS_SOCKET={path}",flush=True)
+    role = sys.argv[1] if len(sys.argv)==2 else "web"
+    private_dir()
+    if role not in ("init","control","collector","web"):
+        sys.exit("usage: server.py init|control|collector|web")
+    lock = (DATA/(role+".lock")).open("a")
+    fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if role=="control":
+        policy.serve(DATA)
+    if role=="collector":
+        collector.serve(DATA)
+    if role=="init":
+        setup()
+        with db() as conn:
+            if not conn.execute("SELECT 1 FROM users").fetchone():
+                first = getpass.getpass("首次启动，请设置 admin 密码（12～128 位）: ")
+                if first != getpass.getpass("再次输入密码: "):
+                    sys.exit("密码不一致")
+                conn.execute("INSERT INTO users VALUES('admin',?,'admin',1)",(password(first),))
+        sys.exit(0)
+    with ThreadingHTTPServer(("127.0.0.1",PORT),Handler) as server:
+        print(f"http://127.0.0.1:{PORT}",flush=True)
         server.serve_forever()
