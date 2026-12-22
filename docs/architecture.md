@@ -41,7 +41,7 @@ Renderer / future exporters
 
 | Target | Responsibility | Depends on |
 |---|---|---|
-| `core_lib` | Shared types and hash primitives | C runtime |
+| `core_lib` | Shared types, hash primitives, token bucket and bounded SYN limiter | C runtime |
 | `protocol_lib` | Ethernet, IP, ICMP, DNS and TLS parsing | `core_lib` |
 | `analyzer_lib` | Flow, IP, fingerprint and geolocation state | `core_lib` |
 | `stats_lib` | Counters and traffic metrics | `core_lib` |
@@ -121,3 +121,15 @@ exporter interfaces should consume immutable snapshots and support:
 - libpcap: used when DPDK is disabled or unavailable.
 - Tests: CTest; run the same parser/analyzer tests in the non-DPDK CI build.
 
+
+
+## SYN rate-limiting primitives
+
+The parser exposes TCP SYN, ACK, and initial-SYN metadata. The core library also
+provides a fixed-capacity, worker-local IPv4 source limiter (256 sets × 4 ways).
+Each source entry owns a token bucket; idle entries are reinitialized and
+same-set collisions replace the least-recently-seen entry.
+
+These are reusable primitives, not yet wired into the DPDK worker's packet-drop
+path. A production integration must combine per-source limits with a global
+destination/service cap, expose counters, and define a safe runtime configuration.

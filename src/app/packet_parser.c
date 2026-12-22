@@ -113,6 +113,10 @@ int packet_parse_buffer(const uint8_t *packet, size_t len, struct packet_info *i
             return -1;
         }
 
+        info->tcp_syn = tcp_is_syn(tcp);
+        info->tcp_ack = tcp_is_ack(tcp);
+        info->tcp_initial_syn = info->tcp_syn && !info->tcp_ack;
+
         info->key.src_port = tcp_src_port(tcp);
         info->key.dst_port = tcp_dst_port(tcp);
         info->dst_port = info->key.dst_port;

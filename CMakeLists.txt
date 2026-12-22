@@ -61,6 +61,8 @@ endfunction()
 add_library(core_lib STATIC
     src/core/hash_table.c
     src/core/types.c
+    src/core/token_bucket.c
+    src/core/syn_rate_limiter.c
 )
 configure_project_target(core_lib)
 
