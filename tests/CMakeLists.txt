@@ -65,7 +65,8 @@ add_unit_test(test_packet_parser
     ${CMAKE_SOURCE_DIR}/src/protocol/tls.c
 )
 if(USE_DPDK)
-    target_link_libraries(test_packet_parser PRIVATE PkgConfig::DPDK)
+    target_link_libraries(test_packet_parser PkgConfig::DPDK)
+    target_link_libraries(test_protocol PkgConfig::DPDK)
 endif()
 
 # Core: worker-local token bucket rate limiter
@@ -78,3 +79,5 @@ add_unit_test(test_syn_rate_limiter
     ${CMAKE_SOURCE_DIR}/src/core/syn_rate_limiter.c
     ${CMAKE_SOURCE_DIR}/src/core/token_bucket.c
 )
+
+add_unit_test(test_queue_plan)

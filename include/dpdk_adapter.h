@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <rte_eal.h>
+#include <rte_errno.h>
 #include <rte_ethdev.h>
 #include <rte_mbuf.h>
 #include <rte_mempool.h>
@@ -34,9 +35,12 @@ struct dpdk_port_config {
     uint16_t rx_ring_size;
     uint16_t tx_ring_size;
     uint32_t num_mbufs;
+    bool fixed_queues;
+    int pool_socket;
 };
 
 int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config);
+int dpdk_close_port(struct dpdk_context *ctx);
 void dpdk_cleanup(struct dpdk_context *ctx);
 
 uint16_t dpdk_rx_burst(struct dpdk_context *ctx, struct rte_mbuf **pkts,

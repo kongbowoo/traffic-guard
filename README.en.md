@@ -8,9 +8,9 @@
 Separate management, control, telemetry and capture processes support SQLite or PostgreSQL with TimescaleDB. See [benchmarks](bench/README.md).
 
 [Local management console](web/README.md) · Users, threshold alerts, traffic reports, CSV export and settings. Alerting only.
-Use `traffic-guard` or the compatible `traffic_analyzer` command. Mirrored capture observes copies of packets. Offline PCAP replay and inline forwarding with enforcement are planned.
+Use traffic-guard or the compatible traffic_analyzer command. Mirror mode observes copies. Inline mode forwards frames between two explicit data ports. Enforcement and automatic bypass remain pending.
 
-> **Current implementation status:** The DPDK data plane currently uses one RX worker, one RX queue, and a single-writer statistics model. Multi-queue parallel processing, TCP stream reassembly, and JSON/Prometheus/REST exporters are future extensions. A configuration option should not be interpreted as proof that a feature is fully implemented.
+> **DPDK status**: NUMA-aware workers own individual RX queues. Single-queue mirror retains detailed analytics. Multi-queue mirror and inline forwarding report aggregate counters.
 
 ## Features
 
@@ -177,7 +177,7 @@ sudo dpdk-devbind.py -b vfio-pci 0000:01:00.0
 sudo ./build/traffic-guard -c 0x3 -n 4 -- --port 0000:01:00.0 --queues 1
 ```
 
-> The current release supports one RX worker / RX queue only. Although the queue option is retained, configurations requesting more than one queue are rejected. Safe multi-queue support requires worker-local analyzer tables and statistics aggregation.
+> Two queues per inline port need four workers plus a main lcore. See the [deployment guide](docs/dpdk-dataplane.md) for examples and limitations.
 
 ### Common CMake options
 

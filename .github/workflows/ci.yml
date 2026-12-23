@@ -143,3 +143,21 @@ jobs:
         run: |
           ./build-book/07-cacheline-counters
           ./build-book/09-token-bucket
+
+  dpdk-dataplane:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install DPDK with PCAP PMD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdpdk-dev dpdk-dev libpcap-dev
+          pkg-config --modversion libdpdk
+      - name: Build real DPDK targets
+        run: |
+          cmake -S . -B build -DUSE_DPDK=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j 2
+          ctest --test-dir build --output-on-failure
+      - name: Verify both directions and queue ownership
+        run: python3 tests/dpdk_smoke.py ./build/traffic-guard

@@ -1,0 +1,199 @@
+#include <netinet/in.h>
+#include "app/dataplane.h"
+#include "app/queue_plan.h"
+#include "dpdk_adapter.h"
+#include <rte_cycles.h>
+#include <rte_launch.h>
+#include <rte_lcore.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <unistd.h>
+
+struct totals { uint64_t rx, bytes, tcp, udp, tx, unsent; };
+struct lane {
+    struct dpdk_context *in, *out;
+    struct stats_collector *detail;
+    struct renderer *renderer;
+    atomic_bool *running, *ready;
+    uint16_t q;
+    unsigned core;
+    /* Main requests a copy. The worker clears the flag after publishing it. */
+    atomic_bool requested;
+    struct totals snapshot;
+    struct totals counters;
+} __rte_cache_aligned;
+
+static void render_detail(struct lane *l)
+{
+    stats_collector_snapshot(l->detail);
+    const struct stats_snapshot *s = stats_collector_get_snapshot(l->detail);
+    if (s)
+        renderer_render_all(l->renderer,&s->stats,s->bandwidth,
+            (struct flow_entry **)s->top_flows,(struct ip_entry **)s->top_src_ips,
+            (struct ip_entry **)s->top_dst_ips,(struct fingerprint_entry **)s->top_fingerprints,
+            stats_collector_get_geo_db(l->detail));
+}
+
+static int poll_lane(void *arg)
+{
+    struct lane *l = arg;
+    struct rte_mbuf *batch[DPDK_BURST_SIZE];
+    struct totals *c = &l->counters;
+    const uint64_t interval = rte_get_timer_hz();
+    while (!atomic_load(l->ready))
+        if (!atomic_load(l->running)) return 0;
+    uint64_t next = rte_get_timer_cycles()+interval;
+    while (atomic_load_explicit(l->running,memory_order_relaxed)) {
+        uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
+        c->rx += n;
+        for (uint16_t i=0; i<n; ++i) {
+            struct packet_info info;
+            c->bytes += rte_pktmbuf_pkt_len(batch[i]);
+            if (!packet_parse_mbuf(batch[i],&info) && info.valid) {
+                c->tcp += info.ip_protocol == IPPROTO_TCP;
+                c->udp += info.ip_protocol == IPPROTO_UDP;
+                if (l->detail) stats_collector_process(l->detail,&info,info.total_len);
+            }
+        }
+        /* TX takes ownership of exactly the accepted prefix. Mirror frees all. */
+        uint16_t sent = 0;
+        if (n && l->out) {
+            sent = rte_eth_tx_burst(l->out->port_id,l->q,batch,n);
+            c->tx += sent;
+            c->unsent += n-sent;
+        }
+        for (uint16_t i=sent;i<n;i++) rte_pktmbuf_free(batch[i]);
+        if (l->detail) {
+            uint64_t now = rte_get_timer_cycles();
+            if (now >= next) {
+                render_detail(l);
+                next = now + interval;
+            }
+        } else if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
+            l->snapshot = *c;
+            atomic_store_explicit(&l->requested, false, memory_order_release);
+        }
+    }
+    return 0;
+}
+
+static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector)
+{
+    struct traffic_stats sum = {0};
+    /* Skip a cycle if a previously requested snapshot is still pending. */
+    for (unsigned i = 0; i < count; ++i)
+        if (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) return;
+    for (unsigned i = 0; i < count; ++i)
+        atomic_store_explicit(&lanes[i].requested, true, memory_order_release);
+    uint64_t deadline = rte_get_timer_cycles() + rte_get_timer_hz() / 10;
+    for (unsigned i = 0; i < count; ++i) {
+        while (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) {
+            if (rte_get_timer_cycles() >= deadline) return;
+            rte_delay_us_sleep(50);
+        }
+        const struct totals t = lanes[i].snapshot;
+        sum.total_packets += t.rx;
+        sum.total_bytes += t.bytes;
+        sum.tcp_packets += t.tcp;
+        sum.udp_packets += t.udp;
+    }
+    collector->stats = sum;
+    stats_collector_snapshot(collector);
+    printf("Aggregate RX=%" PRIu64 " bytes=%" PRIu64 " TCP=%" PRIu64 " UDP=%" PRIu64 "\n",
+           sum.total_packets,sum.total_bytes,sum.tcp_packets,sum.udp_packets);
+}
+
+int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
+           struct renderer *renderer)
+{
+    const unsigned np = o->inline_mode ? 2 : 1, count = np*o->queues;
+    const char *names[] = {o->port,o->peer};
+    struct dpdk_context ports[2] = {0};
+    struct lane lanes[RTE_MAX_LCORE] = {0};
+    int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
+    uint16_t ids[2];
+    unsigned cores[RTE_MAX_LCORE], nc=0, core, launched=0;
+    atomic_bool ready = false;
+    int rc = EXIT_FAILURE;
+    RTE_LCORE_FOREACH_WORKER(core) {
+        cores[nc] = core;
+        sockets[nc++] = (int)rte_lcore_to_socket_id(core);
+    }
+    for (unsigned p=0;p<np;p++) {
+        if (rte_eth_dev_get_port_by_name(names[p],&ids[p]) || (p && ids[0]==ids[1])) {
+            fprintf(stderr,"Unknown or duplicate port: %s\n",names[p]);
+            return EXIT_FAILURE;
+        }
+        nodes[p] = rte_eth_dev_socket_id(ids[p]);
+    }
+    if (tg_plan(nodes,np,o->queues,sockets,nc,o->allow_remote,assignment)) {
+        fprintf(stderr,"Need %u workers plus main, with local NUMA placement unless --allow-remote\n",count);
+        return EXIT_FAILURE;
+    }
+    for (unsigned p=0;p<np;p++) {
+        struct dpdk_port_config cfg = {
+            .port_name=names[p], .nb_rx_queues=o->queues, .nb_tx_queues=o->queues,
+            .rx_ring_size=o->ring, .tx_ring_size=o->ring, .num_mbufs=DPDK_NUM_MBUFS,
+            .fixed_queues=o->fixed_queues,
+            .pool_socket=nodes[p]<0 ? sockets[assignment[p*o->queues]] : nodes[p]
+        };
+        if (dpdk_init(&ports[p],&cfg)) goto done;
+        if (o->inline_mode && rte_eth_promiscuous_get(ids[p]) != 1) {
+            fprintf(stderr,"Inline requires promiscuous mode on %s\n",names[p]);
+            goto done;
+        }
+    }
+    if (o->inline_mode) {
+        uint16_t a,b;
+        if (dpdk_get_mtu(&ports[0],&a) || dpdk_get_mtu(&ports[1],&b) || a!=b) {
+            fprintf(stderr,"Inline ports require equal known MTUs\n");
+            goto done;
+        }
+    }
+    for (unsigned i=0;i<count;i++) {
+        unsigned p=i/o->queues;
+        struct lane *l=&lanes[i];
+        l->in=&ports[p];
+        l->out=o->inline_mode ? &ports[1-p] : NULL;
+        l->core=cores[assignment[i]];
+        l->q=i%o->queues;
+        l->ready=&ready;
+        l->running=running;
+        atomic_init(&l->requested,false);
+        if (count==1) {
+            l->detail=collector;
+            l->renderer=renderer;
+        }
+        printf("RX=%s q=%u node=%d lcore=%u cpu_node=%d TX=%s\n",
+               names[p],l->q,nodes[p],l->core,sockets[assignment[i]],l->out?names[1-p]:"mirror");
+        if (rte_eal_remote_launch(poll_lane,l,l->core)) goto done;
+        launched++;
+    }
+    /* Baseline starts after port setup, without exporting an empty interval. */
+    collector->current.timestamp = time(NULL);
+    atomic_store(&ready,true);
+    puts("Dataplane ready");
+    fflush(stdout);
+    while (atomic_load(running)) {
+        sleep(1);
+        if (count>1 && atomic_load(running)) aggregate(lanes,count,collector);
+    }
+    rc=EXIT_SUCCESS;
+done:
+    atomic_store(running,false);
+    for (unsigned i=0;i<launched;i++) {
+        struct lane *l=&lanes[i];
+        if (rte_eal_wait_lcore(l->core)) rc=EXIT_FAILURE;
+        printf("FINAL port=%s q=%u rx=%" PRIu64 " tx=%" PRIu64 " unsent=%" PRIu64 "\n",
+               l->in->port_name,l->q,l->counters.rx,l->counters.tx,l->counters.unsent);
+    }
+    bool closed=true;
+    for (unsigned p=0;p<np;p++)
+        if (dpdk_close_port(&ports[p])) closed=false;
+    if (!closed) {
+        fprintf(stderr,"Port shutdown incomplete; retaining pools until exit\n");
+        return EXIT_FAILURE;
+    }
+    for (unsigned p=0;p<np;p++) dpdk_cleanup(&ports[p]);
+    return rc;
+}

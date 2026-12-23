@@ -5,7 +5,7 @@
 
 本教材以本仓库 TrafficGuard 为贯穿案例，学习 DPDK 架构、EAL、Hugepages、mempool/mbuf、Ethdev、RX/TX queue、burst I/O、lcore、RSS、NUMA 与性能验证。目标是能读懂并逐步扩展真实数据面，而不只是记忆 API。
 
-> **实现边界**：DPDK API 和 PMD 能力会随版本变化，示例应以目标机器安装版本的头文件和官方文档为准。本仓库当前运行路径为单 RX queue / 单 worker；应用入口明确拒绝多 RX queue。教材会区分当前实现与教学设计，不把规划功能描述为已完成。
+> **实现边界**：当前支持多队列与双向透传，详细分析表限单队列镜像使用。参见[部署与验证](../docs/dpdk-dataplane.md)。
 
 ## 学习目标
 
@@ -14,7 +14,7 @@
 3. 理解 mempool、mbuf、headroom、data room、segment 和 packet length。
 4. 配置 Ethdev 端口与队列，掌握 burst 收发和 mbuf 所有权。
 5. 解释 lcore、CPU affinity、RSS、流亲和与 NUMA 本地性。
-6. 读懂本项目 DPDK adapter，规划从单队列向多队列演进。
+6. 读懂 DPDK adapter，验证多队列和工作核映射。
 
 ## 前置知识
 
@@ -98,7 +98,7 @@
 | EAL、mempool、Ethdev 初始化 | src/dpdk_adapter.c | dpdk_init、dpdk_cleanup |
 | Burst 收发 | src/dpdk_adapter.c | dpdk_rx_burst、dpdk_tx_burst |
 | 报文处理和 mbuf 释放 | src/app/main.c | packet_processor |
-| 多队列约束 | src/app/main.c | 当前拒绝 queues 不等于 1 |
+| 多队列调度 | src/app/dataplane.c | 按入口 NUMA 节点分配独占 worker |
 | 并发约束 | docs/architecture.md | 单写者与未来 worker-local 设计 |
 
 ## 学习方法

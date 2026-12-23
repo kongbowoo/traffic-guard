@@ -5,23 +5,6 @@
 #include <rte_ethdev.h>
 #include <rte_memory.h>
 
-/* Ethernet configuration */
-static const struct rte_eth_conf eth_conf = {
-    .rxmode = {
-        .max_rx_pkt_len = RTE_ETHER_MAX_LEN,
-        .split_hdr_size = 0,
-    },
-    .rx_adv_conf = {
-        .rss_conf = {
-            .rss_key = NULL,
-            .rss_hf = ETH_RSS_IP,
-        },
-    },
-    .txmode = {
-        .mq_mode = ETH_MQ_TX_NONE,
-    },
-};
-
 /* Initialize DPDK environment and context */
 int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
 {
@@ -71,67 +54,52 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
         return -1;
     }
 
-    int socket_id = rte_eth_dev_socket_id(ctx->port_id);
-    if (socket_id == SOCKET_ID_ANY)
-        socket_id = (int)rte_socket_id();
-
+    int socket_id = config->pool_socket;
     uint16_t rx_desc = config->rx_ring_size;
     uint16_t tx_desc = config->tx_ring_size;
-    int ret = rte_eth_dev_adjust_nb_rx_tx_desc(ctx->port_id, &rx_desc, &tx_desc);
+    struct rte_eth_conf port_conf = {0};
+    if (config->nb_rx_queues > 1 && !config->fixed_queues) {
+        uint64_t rss = (RTE_ETH_RSS_IP | RTE_ETH_RSS_TCP | RTE_ETH_RSS_UDP)
+                       & dev_info.flow_type_rss_offloads;
+        if (!rss) {
+            fprintf(stderr, "Port %u has no usable RSS hash types\n", ctx->port_id);
+            return -1;
+        }
+        port_conf.rxmode.mq_mode = RTE_ETH_MQ_RX_RSS;
+        port_conf.rx_adv_conf.rss_conf.rss_hf = rss;
+    }
+    struct rte_eth_rxconf rx_conf = dev_info.default_rxconf;
+    struct rte_eth_txconf tx_conf = dev_info.default_txconf;
+    rx_conf.offloads = port_conf.rxmode.offloads;
+    tx_conf.offloads = port_conf.txmode.offloads;
+    int ret = rte_eth_dev_configure(ctx->port_id,config->nb_rx_queues,
+                                    config->nb_tx_queues,&port_conf);
     if (ret < 0) {
-        fprintf(stderr, "Invalid RX/TX descriptor counts for port %u: %d\n",
-                ctx->port_id, ret);
+        fprintf(stderr,"Port %u configure: %s\n",ctx->port_id,rte_strerror(-ret));
         return -1;
     }
-
-    /* Create mbuf pool */
-    char pool_name[64];
-    snprintf(pool_name, sizeof(pool_name), "mbuf_pool_%u", ctx->port_id);
-
-    ctx->mbuf_pool = rte_pktmbuf_pool_create(
-        pool_name,
-        config->num_mbufs,
-        DPDK_MBUF_CACHE_SIZE,
-        0,
-        DPDK_MBUF_SIZE,
-        socket_id
-    );
-
-    if (!ctx->mbuf_pool) {
-        fprintf(stderr, "Failed to create mbuf pool\n");
-        dpdk_cleanup(ctx);
-        return -1;
-    }
-
-    /* Configure the port */
-    struct rte_eth_conf port_conf = eth_conf;
-    struct rte_eth_rxconf rx_conf;
-    struct rte_eth_txconf tx_conf;
-
-    memset(&rx_conf, 0, sizeof(rx_conf));
-    rx_conf.rx_thresh.pthresh = 8;
-    rx_conf.rx_thresh.hthresh = 4;
-    rx_conf.rx_thresh.wthresh = 4;
-    rx_conf.rx_free_thresh = 32;
-
-    memset(&tx_conf, 0, sizeof(tx_conf));
-    tx_conf.tx_thresh.pthresh = 32;
-    tx_conf.tx_thresh.hthresh = 0;
-    tx_conf.tx_thresh.wthresh = 0;
-    tx_conf.tx_free_thresh = 32;
-
-    ret = rte_eth_dev_configure(ctx->port_id,
-                                     config->nb_rx_queues,
-                                     config->nb_tx_queues,
-                                     &port_conf);
-    if (ret < 0) {
-        fprintf(stderr, "Failed to configure port %u: %s\n",
-                ctx->port_id, rte_strerror(-ret));
-        dpdk_cleanup(ctx);
-        return -1;
-    }
-
     ctx->port_configured = true;
+    ret = rte_eth_dev_adjust_nb_rx_tx_desc(ctx->port_id,&rx_desc,&tx_desc);
+    if (ret < 0) {
+        dpdk_cleanup(ctx);
+        return -1;
+    }
+    uint64_t need = (uint64_t)config->nb_rx_queues *
+                    (rx_desc + tx_desc + 4*DPDK_BURST_SIZE + 2*DPDK_MBUF_CACHE_SIZE);
+    if (need > UINT32_MAX) {
+        dpdk_cleanup(ctx);
+        return -1;
+    }
+    char pool_name[32];
+    snprintf(pool_name,sizeof(pool_name),"tg_pool_%u",ctx->port_id);
+    ctx->mbuf_pool = rte_pktmbuf_pool_create(pool_name,
+        need > config->num_mbufs ? (uint32_t)need : config->num_mbufs,
+        DPDK_MBUF_CACHE_SIZE,0,RTE_MBUF_DEFAULT_BUF_SIZE,socket_id);
+    if (!ctx->mbuf_pool) {
+        fprintf(stderr,"Port %u pool on NUMA %d: %s\n",ctx->port_id,socket_id,rte_strerror(rte_errno));
+        dpdk_cleanup(ctx);
+        return -1;
+    }
 
     /* Setup RX queues */
     for (uint16_t q = 0; q < config->nb_rx_queues; q++) {
@@ -186,23 +154,21 @@ int dpdk_init(struct dpdk_context *ctx, const struct dpdk_port_config *config)
     return 0;
 }
 
-/* Cleanup DPDK resources */
-void dpdk_cleanup(struct dpdk_context *ctx)
+/* A peer TX ring may still hold mbufs allocated by this port. */
+int dpdk_close_port(struct dpdk_context *ctx)
 {
-    if (!ctx) {
-        return;
-    }
-
-    if (ctx->port_valid && ctx->port_configured) {
-        if (ctx->port_started && rte_eth_dev_stop(ctx->port_id) < 0)
-            fprintf(stderr, "Warning: failed to stop DPDK port %u\n", ctx->port_id);
-        if (rte_eth_dev_close(ctx->port_id) < 0)
-            fprintf(stderr, "Warning: failed to close DPDK port %u\n", ctx->port_id);
-    }
+    if (!ctx || !ctx->port_configured) return 0;
+    if (ctx->port_started && rte_eth_dev_stop(ctx->port_id) < 0) return -1;
     ctx->port_started = false;
+    if (rte_eth_dev_close(ctx->port_id) < 0) return -1;
     ctx->port_configured = false;
     ctx->initialized = false;
+    return 0;
+}
 
+void dpdk_cleanup(struct dpdk_context *ctx)
+{
+    if (!ctx || dpdk_close_port(ctx) < 0) return;
     if (ctx->mbuf_pool) {
         rte_mempool_free(ctx->mbuf_pool);
         ctx->mbuf_pool = NULL;
@@ -266,11 +232,7 @@ int dpdk_get_mtu(struct dpdk_context *ctx, uint16_t *mtu)
         return -1;
     }
 
-    struct rte_eth_dev_info dev_info;
-    rte_eth_dev_info_get(ctx->port_id, &dev_info);
-    *mtu = dev_info.mtu;
-
-    return 0;
+    return rte_eth_dev_get_mtu(ctx->port_id, mtu);
 }
 
 /* Set promiscuous mode */
