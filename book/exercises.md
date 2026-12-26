@@ -315,6 +315,8 @@
 3. **如何验证队列导向？** 观察每队列计数、规则计数器、抓包和多流 hash 分布。
 4. **VLAN/checksum offload 影响？** 标签可能进入 mbuf metadata；checksum 状态可能由硬件标记，解析器要正确使用元数据。
 5. **硬件表满如何回退？** 保留软件分类规则，按优先级迁移或拒绝新增硬件规则，并记录回退原因与性能影响。
+6. **将 TCP 443 定向改为两队列 RSS？** 保持 TCP 目的端口的 pattern 不变，将 QUEUE 动作改为 RSS，配置 rte_flow_action_rss 的 types、queue={0,1}、queue_num=2，以及 PMD 接受的 func、level 和 key 参数。调用 validate 验证完整规则组合，再调用 create。
+7. **为何不能依赖创建顺序？** 同组同优先级的重叠规则匹配顺序不确定。使用设备支持的不同 priority（数值越小优先级越高）或采用互斥 pattern，并实际验证命中及默认路径。
 
 
 ## 第 44 章：SR-IOV、Virtio 与虚拟化数据面

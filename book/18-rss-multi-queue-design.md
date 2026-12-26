@@ -29,6 +29,85 @@ RSS 通常根据报文头字段计算 hash，再通过 indirection table 将流�
 
 字段、默认值和可用 API 会随 DPDK 版本及 PMD 变化。先检查设备能力和本机头文件，不要照抄其他网卡的 RSS flags。
 
+
+### DPDK 21.11 LTS 实例：创建端口级 RSS
+
+下面以四个 RX 队列、一个 TX 队列为例（队列编号从 0 开始）。调用之前应完成 EAL 初始化，并创建 NUMA 本地、容量足够的 mbuf pool。下面是可集成到第 10 章收包程序中的初始化函数，不是完整的独立应用；应由调用者处理初始化失败时的端口关闭和资源释放。
+
+~~~c
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <rte_ethdev.h>
+#include <rte_mempool.h>
+#include <rte_memory.h>
+
+int init_port_rss(uint16_t port_id, struct rte_mempool *pool)
+{
+    struct rte_eth_dev_info info = {0};
+    struct rte_eth_conf conf = {0};
+    uint16_t nb_rxd = 1024, nb_txd = 1024;
+    const uint16_t n_rxq = 4, n_txq = 1;
+    const uint64_t requested = RTE_ETH_RSS_IP |
+                               RTE_ETH_RSS_TCP |
+                               RTE_ETH_RSS_UDP;
+    int ret, socket;
+
+    ret = rte_eth_dev_info_get(port_id, &info);
+    if (ret < 0)
+        return ret;
+    if (info.max_rx_queues < n_rxq || info.max_tx_queues < n_txq)
+        return -ENOTSUP;
+
+    conf.rxmode.mq_mode = RTE_ETH_MQ_RX_RSS;
+    conf.rx_adv_conf.rss_conf.rss_hf =
+        requested & info.flow_type_rss_offloads;
+    if (conf.rx_adv_conf.rss_conf.rss_hf == 0)
+        return -ENOTSUP;
+    /* NULL：请求驱动选择默认密钥。 */
+    conf.rx_adv_conf.rss_conf.rss_key = NULL;
+
+    ret = rte_eth_dev_configure(port_id, n_rxq, n_txq, &conf);
+    if (ret < 0)
+        return ret;
+
+    ret = rte_eth_dev_adjust_nb_rx_tx_desc(port_id, &nb_rxd, &nb_txd);
+    if (ret < 0)
+        return ret;
+
+    socket = rte_eth_dev_socket_id(port_id);
+    if (socket < 0)
+        socket = SOCKET_ID_ANY;
+
+    for (uint16_t q = 0; q < n_rxq; ++q) {
+        struct rte_eth_rxconf rxconf = info.default_rxconf;
+        rxconf.offloads = conf.rxmode.offloads;
+        ret = rte_eth_rx_queue_setup(port_id, q, nb_rxd,
+                                     socket, &rxconf, pool);
+        if (ret < 0)
+            return ret;
+    }
+
+    struct rte_eth_txconf txconf = info.default_txconf;
+    txconf.offloads = conf.txmode.offloads;
+    ret = rte_eth_tx_queue_setup(port_id, 0, nb_txd, socket, &txconf);
+    if (ret < 0)
+        return ret;
+
+    return rte_eth_dev_start(port_id);
+}
+~~~
+
+初始化顺序：能力查询 → 配置 RSS 和队列数量 → 调整 descriptor 数量 → 创建 RX/TX 队列 → 启动端口 → 由 worker 轮询队列。示例采用能力交集而非强制开启所有协议的 RSS：如果应用要求 IPv4/TCP 五元组分流，还必须明确检查 `RTE_ETH_RSS_NONFRAG_IPV4_TCP` 是否保留，而不是仅检查交集非零。
+
+RSS（Receive Side Scaling，接收侧扩展）的典型硬件路径是：报文头字段 → RSS hash（常见 Toeplitz）→ RETA（Redirection Table，重定向表）→ RX queue → 绑定的 worker。不能用简单的 hash % queue 数代替对真实 RETA 的检查。端口启动后可用 `rte_eth_dev_rss_hash_conf_get()` 查询 RSS 配置、用 `rte_eth_dev_rss_reta_query()` 查询 RETA（按设备的 reta_size 分配表并设置查询 mask）。如需重新映射，则在 PMD 支持时调用 `rte_eth_dev_rss_reta_update()`，且要考虑既有流迁移。mbuf 的 `hash.rss` 只有在 `ol_flags` 包含 `RTE_MBUF_F_RX_RSS_HASH` 时才可作为有效 RSS 元数据读取。
+
+普通端口级 RSS 不是唯一配置方式：DPDK 21.11 还支持在 `rte_flow_create()` 中使用 `RTE_FLOW_ACTION_TYPE_RSS`，仅对命中规则的流量进行多队列哈希分流。与单队列 `QUEUE` 动作的区别、两者的创建和删除示例见[第 43 章](43-rss-flow-director-offloads.md)。
+
+**验证方法**：确认配置的 4 个队列均有 worker 轮询；先重复输入同一五元组的普通 TCP 报文，检查队列亲和；再输入多组不同源 IP/端口的普通流，读取每队列的收包计数并计算偏斜程度。不要求四队列严格等分，单一大流也不能证明扩展性。只有一个 TX 队列时，不应由多个 worker 无锁并发发送，除非 PMD 支持并启用了相应能力或由应用串行化；本例仅演示 RX 配置。
+
+版本参考：[DPDK 21.11 Ethdev API](https://doc.dpdk.org/api-21.11/rte__ethdev_8h.html)。代码已按 21.11 API 编写，尚未在该版本 SDK 或真实网卡上编译、运行。
+
 ## 18.4 当前 TrafficGuard 的边界
 
 当前适配器取网卡支持的 RSS 类型与 IP、TCP、UDP 请求集合的交集。多队列无可用交集时拒绝启动，实验室预分流设备可显式指定 --fixed-queues。

@@ -53,7 +53,7 @@
 | [15 rte_timer](15-rte-timer.md) | 定时器与周期性维护任务 |
 | [16 CPU Cache 与伪共享](16-cache-and-false-sharing.md) | Cache Line、数据布局与 worker-local 计数器 |
 | [17 NUMA 内存放置](17-numa-memory-placement.md) | CPU、网卡、mempool 与内存本地性 |
-| [18 RSS 与多队列](18-rss-multi-queue-design.md) | RSS、队列映射和多 worker 演进 |
+| [18 RSS 与多队列](18-rss-multi-queue-design.md) | 端口级 RSS（DPDK 21.11 初始化）、队列映射和多 worker 演进 |
 | [19 DPDK 高性能转发](19-packet-forwarding.md) | RX/TX 所有权、转发路径与拥塞处理 |
 | [20 ACL 与五元组分类](20-acl-five-tuple-classification.md) | Hash、LPM、ACL 与规则生命周期 |
 | [21 数据面性能测试](21-dataplane-benchmarking.md) | Mpps、丢包、尾延迟与可复现实验 |
@@ -78,7 +78,7 @@
 | [40 DDoS 动态策略优化](40-dynamic-ddos-policy-control.md) | 资源反馈闭环、hysteresis 与安全回滚 |
 | [41 安全事件与可取证设计](41-security-evidence-audit.md) | 证据链、时间同步、hash chain 与审计 |
 | [42 串联、旁路与故障切换](42-inline-bypass-failover.md) | BGP 引流、回程对称与 fail-open/closed |
-| [43 RSS、Flow Director 与硬件卸载](43-rss-flow-director-offloads.md) | rte_flow、硬件能力探测与软件回退 |
+| [43 RSS、Flow Director 与硬件卸载](43-rss-flow-director-offloads.md) | DPDK 21.11 rte_flow QUEUE / RSS 创建与销毁、硬件能力探测、实验及软件回退 |
 | [44 SR-IOV、Virtio 与虚拟化数据面](44-sriov-virtio-virtualization.md) | PF/VF、IOMMU、virtqueue、vhost |
 | [45 Kubernetes 与云原生联动](45-kubernetes-cloud-native-integration.md) | Pod UID、EndpointSlice、Watch 与策略同步 |
 | [46 Fuzz、PCAP 与对抗测试](46-fuzz-pcap-adversarial-testing.md) | Harness、Sanitizer、语料与回归 |
