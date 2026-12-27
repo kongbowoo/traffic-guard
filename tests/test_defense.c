@@ -37,6 +37,8 @@ static void classifier(void)
     b[36] = 0x01; b[37] = 0xbb; b[46] = 0x50; b[47] = 2;
     CHECK(tg_def_classify(b, 74, 74, &p));
     CHECK(p.src == 0xc0000201 && p.dst == 0xc6336402 && p.ip_bytes == 60);
+    CHECK(p.tcp_valid && p.tcp_flags == 2 && p.src_port == 0x1234 && p.dst_port == 443);
+    CHECK(p.tcp_seq == 0 && p.tcp_ack == 0 && p.tcp_payload == 20);
     CHECK(p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_SYN)|CAT(TG_DEF_TLS_PORT)));
     b[47] = 0x12;
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_SYN_ACK)) &&
@@ -51,7 +53,7 @@ static void classifier(void)
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_TCP_MALFORMED)));
     b[20] = 0x20;
     CHECK(tg_def_classify(b, 74, 74, &p) &&
-          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_TCP_FRAG)));
+          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_TCP_FRAG)) && !p.tcp_valid);
     b[20] = 0; b[21] = 1;
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_TCP_FRAG)));
     CHECK(!tg_def_classify(b, 74, 73, &p));

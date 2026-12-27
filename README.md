@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-> **数据面进度**：DPDK 支持多核多队列、按入口 NUMA 节点选核和双端口双向转发。单队列镜像保留详细分析，多队列和直路提供汇总计数，并可配置 IPv4 防护对象、协议包速率/带宽限速。参见[部署与验证](docs/dpdk-dataplane.md)。
+> **数据面进度**：DPDK 支持多核多队列、按入口 NUMA 节点选核和双端口双向转发。单队列镜像保留详细分析，多队列和直路提供汇总计数，并可配置 IPv4 防护对象、协议包速率/带宽限速及跨核 TCP 会话、新建和并发控制。参见[部署与验证](docs/dpdk-dataplane.md)。
 
 ## 管理 Web
 
@@ -32,6 +32,7 @@
 
 - [AntiDDoS 功能研发路线、覆盖边界及策略配置指南](docs/antiddos-development.md)
 - [实验防护策略文件](deploy/defense.example.conf)
+- [TCP 会话跟踪与连接攻击防御](docs/tcp-session.md)及[实验会话策略文件](deploy/tcp-session.example.conf)
 
 默认观察模式，仅显式开启直路执行后才丢弃超限流量。
 

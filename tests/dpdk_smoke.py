@@ -185,3 +185,96 @@ def test_defense(root, mode, inline):
 for mode, inline in [("monitor", False), ("monitor", True), ("enforce", True)]:
     with tempfile.TemporaryDirectory() as folder:
         test_defense(Path(folder), mode, inline)
+
+
+def tcp_frame(src, dst, sport, dport, flags, seq, ack=0):
+    ip = bytes.fromhex("450000280000000040060000") + socket.inet_aton(src) + socket.inet_aton(dst)
+    tcp = struct.pack("!HHIIBBHHH", sport, dport, seq, ack, 0x50, flags, 4096, 0, 0)
+    return (bytes.fromhex("0200000000010200000000020800") + ip + tcp).ljust(64, b"\0")
+
+
+def test_tcp_sessions(root, mode, multi=False):
+    queues = 2 if multi else 1
+    lanes = queues * 2
+    cores = ",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(1+lanes))
+    args = [str(exe), "--lcores", cores, "--no-huge", "--no-pci", "--no-shconf", "-m", "192"]
+    client, server = "198.51.100.2", "192.0.2.2"
+    inputs = {}
+    for port in range(2):
+        vdev = f"net_pcap{port}"
+        for q in range(queues):
+            if multi:
+                inputs[port,q] = [tcp_frame(client, server, 2000+port*4+q*2+i, 443, 2, 100)
+                                  for i in range(2)]
+            elif port == 0:
+                syn = tcp_frame(client, server, 1000, 443, 2, 100)
+                inputs[port,q] = [
+                    syn, syn,
+                    tcp_frame(server, client, 443, 1000, 18, 200, 101),
+                    tcp_frame(client, server, 1000, 443, 16, 101, 201),
+                    tcp_frame(client, server, 1001, 443, 2, 300),
+                    tcp_frame(client, server, 1002, 443, 16, 1, 1),
+                ]
+            else:
+                inputs[port,q] = [tcp_frame(client, "192.0.2.99", 1000, 443, 16, 1, 1)]
+            write(root/f"in{port}{q}", inputs[port,q])
+            vdev += f",rx_pcap=in{port}{q},tx_pcap=out{port}{q}"
+        args += ["--vdev", vdev]
+    policy = ("object web 192.0.2.2/32\ntcp_session web strict 3 30\n"
+              f"tcp_concurrent web object {2 if multi else 1}\n")
+    (root/"policy").write_text(policy)
+    args += ["--", "--port", "net_pcap0", "--peer", "net_pcap1", "--mode", "inline",
+             "--queues", str(queues), "--allow-remote", "--defense-policy", "policy",
+             "--defense-mode", mode]
+    if multi:
+        args += ["--fixed-queues"]
+    received = sum(map(len, inputs.values()))
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
+        sock.bind(str(root/"metrics"))
+        sock.settimeout(12)
+        with subprocess.Popen(args,cwd=root,env=dict(os.environ,TG_METRICS_SOCKET=str(root/"metrics")),
+                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
+            try:
+                metrics = list(map(int,sock.recv(256).split()))
+                assert metrics[2:] == [received, received*64, received, 0], metrics
+            finally:
+                proc.send_signal(signal.SIGTERM)
+                try:
+                    log = proc.communicate(timeout=8)[0]
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+                print(log)
+        assert proc.returncode == 0
+
+    if not multi:
+        expected = inputs[0,0] if mode == "monitor" else inputs[0,0][:4]
+        assert read(root/"out10") == expected
+        assert read(root/"out00") == inputs[1,0]
+        expected_new = 1 if mode == "enforce" else 2
+        assert (f"FINAL TCP port=net_pcap0 q=0 TCP_SESSION new={expected_new} "
+                "established=1 retransmit=1 orphan=1") in log
+        assert f"concurrent=1 resource=0 dropped={2 if mode=='enforce' else 0}" in log
+    else:
+        sent = 0
+        for port in range(2):
+            for q in range(queues):
+                forwarded = read(root/f"out{port}{q}")
+                expected = inputs[1-port,q]
+                assert all(p in expected for p in forwarded)
+                assert len(forwarded) == len(set(forwarded))
+                assert forwarded == [p for p in expected if p in forwarded]
+                count = len(forwarded)
+                sent += count
+                # The TX on this port is the RX lane on the other port.
+                assert f"FINAL port=net_pcap{1-port} q={q} rx=2 tx={count} unsent=0" in log
+                assert f"policy_drop={2-count}" in next(
+                    l for l in log.splitlines() if l.startswith(f"FINAL DEFENSE port=net_pcap{1-port} q={q} "))
+        # A strict resource failure may reject an admission under contention;
+        # the shared concurrency limit must never be oversubscribed.
+        assert 1 <= sent <= 2, sent
+
+
+for mode,multi in [("monitor",False),("enforce",False),("enforce",True)]:
+    with tempfile.TemporaryDirectory() as folder:
+        test_tcp_sessions(Path(folder),mode,multi)

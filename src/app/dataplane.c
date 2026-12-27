@@ -3,6 +3,7 @@
 #include "app/queue_plan.h"
 #include "dpdk_adapter.h"
 #include "security/defense.h"
+#include "security/tcp_session.h"
 #include <rte_malloc.h>
 #include <rte_random.h>
 #include <time.h>
@@ -16,12 +17,15 @@
 struct totals {
     uint64_t rx, bytes, tcp, udp, tx, unsent;
     uint64_t defense_hits, policy_drop, state_miss, unclassified;
+    uint64_t tcp_new, tcp_established, tcp_retransmit, tcp_orphan, tcp_invalid;
+    uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing;
 };
 struct lane {
     struct dpdk_context *in, *out;
     struct stats_collector *detail;
     struct renderer *renderer;
     struct tg_def_worker *defense;
+    struct tg_tcp_table *sessions;
     bool enforce;
     atomic_bool *running, *ready;
     uint16_t q;
@@ -44,6 +48,36 @@ static void defense_report(const struct totals *c)
     printf("DEFENSE hits=%" PRIu64 " policy_drop=%" PRIu64
            " state_miss=%" PRIu64 " unclassified=%" PRIu64 "\n",
            c->defense_hits,c->policy_drop,c->state_miss,c->unclassified);
+}
+
+static void tcp_lane_report(const struct totals *c)
+{
+    printf("TCP_SESSION new=%" PRIu64 " established=%" PRIu64 " retransmit=%" PRIu64
+           " orphan=%" PRIu64 " invalid=%" PRIu64 " rate=%" PRIu64 " concurrent=%" PRIu64
+           " resource=%" PRIu64 " dropped=%" PRIu64 " closing=%" PRIu64 "\n",
+           c->tcp_new,c->tcp_established,c->tcp_retransmit,c->tcp_orphan,c->tcp_invalid,
+           c->tcp_rate,c->tcp_concurrent,c->tcp_resource,c->tcp_drop,c->tcp_closing);
+}
+
+static void tcp_table_report(struct tg_tcp_table *sessions)
+{
+    struct tg_tcp_stats s = tg_tcp_snapshot(sessions);
+    printf("TCP_TABLE active=%u established=%u closing=%u expired=%" PRIu64 "\n",
+           s.active,s.established,s.closing,s.expired);
+}
+
+static void tcp_count(struct totals *c, struct tg_tcp_result r, bool enforce)
+{
+    c->tcp_new += !!(r.events & TG_TCP_NEW);
+    c->tcp_established += !!(r.events & TG_TCP_ESTABLISHED);
+    c->tcp_retransmit += !!(r.events & TG_TCP_RETRANSMIT);
+    c->tcp_orphan += !!(r.events & TG_TCP_ORPHAN);
+    c->tcp_invalid += !!(r.events & TG_TCP_INVALID);
+    c->tcp_rate += !!(r.events & TG_TCP_RATE);
+    c->tcp_concurrent += !!(r.events & TG_TCP_CONCURRENT);
+    c->tcp_resource += !!(r.events & TG_TCP_RESOURCE);
+    c->tcp_closing += !!(r.events & TG_TCP_CLOSING);
+    c->tcp_drop += r.block && enforce;
 }
 
 static void render_detail(struct lane *l)
@@ -91,6 +125,12 @@ static int poll_lane(void *arg)
                 } else {
                     bool miss;
                     bool hit = tg_def_exceeds(l->defense, &p, now_ns, &miss);
+                    if (l->sessions && (!hit || !l->enforce)) {
+                        struct tg_tcp_result r = tg_tcp_process(l->sessions, &p, now_ns, l->enforce);
+                        tcp_count(c, r, l->enforce);
+                        hit |= r.block;
+                        miss |= !!(r.events & TG_TCP_RESOURCE);
+                    }
                     c->state_miss += miss;
                     c->defense_hits += hit;
                     drop = hit && l->enforce;
@@ -117,6 +157,7 @@ static int poll_lane(void *arg)
             if (now >= next) {
                 render_detail(l);
                 if (l->defense) defense_report(c);
+                if (l->sessions) tcp_lane_report(c);
                 next = now + interval;
             }
         } else if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
@@ -151,12 +192,23 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         security.policy_drop += t.policy_drop;
         security.state_miss += t.state_miss;
         security.unclassified += t.unclassified;
+        security.tcp_new += t.tcp_new;
+        security.tcp_established += t.tcp_established;
+        security.tcp_retransmit += t.tcp_retransmit;
+        security.tcp_orphan += t.tcp_orphan;
+        security.tcp_invalid += t.tcp_invalid;
+        security.tcp_rate += t.tcp_rate;
+        security.tcp_concurrent += t.tcp_concurrent;
+        security.tcp_resource += t.tcp_resource;
+        security.tcp_drop += t.tcp_drop;
+        security.tcp_closing += t.tcp_closing;
     }
     collector->stats = sum;
     stats_collector_snapshot(collector);
     printf("Aggregate RX=%" PRIu64 " bytes=%" PRIu64 " TCP=%" PRIu64 " UDP=%" PRIu64 "\n",
            sum.total_packets,sum.total_bytes,sum.tcp_packets,sum.udp_packets);
     if (lanes[0].defense) defense_report(&security);
+    if (lanes[0].sessions) tcp_lane_report(&security);
 }
 
 int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
@@ -166,6 +218,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     const char *names[] = {o->port,o->peer};
     struct dpdk_context ports[2] = {0};
     struct tg_def_config policy;
+    struct tg_tcp_table *sessions = NULL;
     struct lane lanes[RTE_MAX_LCORE] = {0};
     int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
     uint16_t ids[2];
@@ -195,7 +248,19 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         }
         uint64_t now_ns = monotonic_ns();
         if (!now_ns) return EXIT_FAILURE;
+        bool needs_sessions = false;
+        for (unsigned i=0; i<policy.objects; ++i) needs_sessions |= policy.object[i].tcp.enabled;
+        if (needs_sessions) {
+            sessions = rte_zmalloc_socket("tcp_sessions", tg_tcp_table_size(),
+                                         RTE_CACHE_LINE_SIZE, rte_socket_id());
+            if (!sessions || tg_tcp_init(sessions, &policy, (uint32_t)rte_rand(), now_ns)) {
+                fprintf(stderr, "TCP session table initialization rejected\n");
+                goto done;
+            }
+            printf("TCP sessions capacity=%u bytes=%zu\n", TG_TCP_MAX_FLOWS,tg_tcp_table_size());
+        }
         for (unsigned i=0; i<count; ++i) {
+            lanes[i].sessions = sessions;
             lanes[i].defense = rte_zmalloc_socket("defense", sizeof(struct tg_def_worker),
                                   RTE_CACHE_LINE_SIZE, sockets[assignment[i]]);
             if (!lanes[i].defense ||
@@ -256,6 +321,11 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     while (atomic_load(running)) {
         sleep(1);
         if (count>1 && atomic_load(running)) aggregate(lanes,count,collector);
+        if (sessions && atomic_load(running)) {
+            uint64_t now_ns = monotonic_ns();
+            if (now_ns) tg_tcp_sweep(sessions, now_ns);
+            tcp_table_report(sessions);
+        }
     }
     rc=EXIT_SUCCESS;
 done:
@@ -265,6 +335,10 @@ done:
         if (rte_eal_wait_lcore(l->core)) rc=EXIT_FAILURE;
         printf("FINAL port=%s q=%u rx=%" PRIu64 " tx=%" PRIu64 " unsent=%" PRIu64 "\n",
                l->in->port_name,l->q,l->counters.rx,l->counters.tx,l->counters.unsent);
+        if (l->sessions) {
+            printf("FINAL TCP port=%s q=%u ", l->in->port_name,l->q);
+            tcp_lane_report(&l->counters);
+        }
         if (l->defense) {
             printf("FINAL DEFENSE port=%s q=%u hits=%" PRIu64 " policy_drop=%" PRIu64
                    " state_miss=%" PRIu64 " unclassified=%" PRIu64 "\n",
@@ -279,6 +353,8 @@ done:
             }
         }
     }
+    if (sessions && launched) tcp_table_report(sessions);
+    rte_free(sessions);
     for (unsigned i=0; i<count; ++i) rte_free(lanes[i].defense);
     bool closed=true;
     for (unsigned p=0;p<np;p++)

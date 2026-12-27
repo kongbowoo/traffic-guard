@@ -69,8 +69,7 @@ application-owned after TX. Both ports close before either pool is released.
 
 The main lcore requests cumulative counter copies and waits up to 100 ms
 for all workers to acknowledge. A missed sample defers publication. Workers
-never wait for the reader. Detailed cross-worker flow tables and symmetric
-flow steering are still pending. See [deployment](dpdk-dataplane.md).
+never wait for the reader. Detailed cross-worker analytics and symmetric flow steering are still pending. The optional shared [TCP connection table](tcp-session.md) canonicalizes endpoints across workers and applies shared admission quotas. See [deployment](dpdk-dataplane.md).
 
 ## Parser safety
 

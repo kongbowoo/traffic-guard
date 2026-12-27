@@ -12,6 +12,7 @@
 #define TG_DEF_PREFIX_BYTES 160
 #define TG_DEF_SETS 1024
 #define TG_DEF_WAYS 4
+#define TG_TCP_MAX_FLOWS 32768u
 #define TG_DEF_IDLE_NS UINT64_C(60000000000)
 
 /* A packet may belong to several categories (e.g. IP, TCP, SYN).
@@ -24,13 +25,17 @@ enum tg_def_selector {
     TG_DEF_HTTP_PORT, TG_DEF_TLS_PORT, TG_DEF_QUIC_PORT, TG_DEF_SIP_PORT,
     TG_DEF_SELECTORS
 };
-enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC };
+enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC, TG_DEF_SCOPES };
 enum tg_def_unit { TG_DEF_PPS, TG_DEF_KBPS };
 
 struct tg_def_packet {
     uint32_t src, dst; /* host order */
     uint32_t ip_bytes;
     uint32_t categories;
+    bool tcp_valid; /* complete, unfragmented and structurally valid TCP header */
+    uint8_t tcp_flags;
+    uint16_t src_port, dst_port, tcp_payload;
+    uint32_t tcp_seq, tcp_ack;
 };
 struct tg_def_rule {
     uint16_t object;
@@ -39,11 +44,18 @@ struct tg_def_rule {
     enum tg_def_unit unit;
     uint64_t rate; /* pps or decimal kbps */
 };
+struct tg_tcp_policy {
+    bool enabled, strict;
+    uint32_t syn_seconds, idle_seconds, close_seconds;
+    uint64_t new_rate[TG_DEF_SCOPES];
+    uint32_t concurrent[TG_DEF_SCOPES];
+};
 struct tg_def_object {
     char name[TG_DEF_NAME];
     uint32_t network, mask;
     unsigned prefix, count;
     uint16_t rules[TG_DEF_RULES];
+    struct tg_tcp_policy tcp;
 };
 struct tg_def_config {
     unsigned objects, rules;
@@ -86,6 +98,8 @@ int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
  * counted; object-level rules remain active. A frame is charged once per rule. */
 bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
                     uint64_t now_ns, bool *state_miss);
+/* Longest prefix, without parent inheritance; -1 if unmatched. */
+int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip);
 const char *tg_def_selector_name(enum tg_def_selector selector);
 
 #endif

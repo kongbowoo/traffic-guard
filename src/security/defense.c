@@ -76,6 +76,13 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
             else if (flags & 16u)
                 *cat |= BIT(TG_DEF_ACK);
             uint16_t src = be16(l4), dst = be16(l4 + 2);
+            out->tcp_valid = true;
+            out->tcp_flags = (uint8_t)flags;
+            out->src_port = src;
+            out->dst_port = dst;
+            out->tcp_seq = be32(l4 + 4);
+            out->tcp_ack = be32(l4 + 8);
+            out->tcp_payload = (uint16_t)(l4len - hlen);
             if (has_port(src, dst, 80)) *cat |= BIT(TG_DEF_HTTP_PORT);
             if (has_port(src, dst, 443)) *cat |= BIT(TG_DEF_TLS_PORT);
             if (has_port(src, dst, 5060)) *cat |= BIT(TG_DEF_SIP_PORT);
@@ -153,6 +160,25 @@ static bool name_ok(const char *name)
     return true;
 }
 
+static int scope_id(const char *s)
+{
+    if (!strcmp(s, "object")) return TG_DEF_OBJECT;
+    if (!strcmp(s, "dst")) return TG_DEF_DST;
+    if (!strcmp(s, "src")) return TG_DEF_SRC;
+    return -1;
+}
+
+int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip)
+{
+    int best = -1;
+    for (unsigned i = 0; i < cfg->objects; ++i) {
+        const struct tg_def_object *o = &cfg->object[i];
+        if ((ip & o->mask) == o->network &&
+            (best < 0 || o->prefix > cfg->object[best].prefix)) best = (int)i;
+    }
+    return best;
+}
+
 int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen)
 {
     if (!path || !cfg) return -1;
@@ -193,8 +219,7 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
             int object = lookup(cfg, v[1]), selector = -1;
             for (unsigned i = 0; i < TG_DEF_SELECTORS; ++i)
                 if (!strcmp(selectors[i], v[2])) selector = (int)i;
-            int scope = !strcmp(v[3], "object") ? TG_DEF_OBJECT :
-                        !strcmp(v[3], "dst") ? TG_DEF_DST : !strcmp(v[3], "src") ? TG_DEF_SRC : -1;
+            int scope = scope_id(v[3]);
             int unit = !strcmp(v[4], "pps") ? TG_DEF_PPS : !strcmp(v[4], "kbps") ? TG_DEF_KBPS : -1;
             uint64_t rate;
             if (cfg->rules == TG_DEF_RULES || object < 0 || selector < 0 || scope < 0 ||
@@ -213,13 +238,51 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
                 .object = (uint16_t)object, .selector = selector, .scope = scope,
                 .unit = unit, .rate = rate};
             o->rules[o->count++] = (uint16_t)cfg->rules++;
+        } else if (!strcmp(v[0], "tcp_session") && (n == 5 || n == 6)) {
+            int object = lookup(cfg, v[1]);
+            uint64_t syn, idle, close = 30;
+            if (object < 0 || cfg->object[object].tcp.enabled ||
+                (strcmp(v[2], "loose") && strcmp(v[2], "strict")) ||
+                !parse_uint(v[3], &syn) || syn < 1 || syn > 120 ||
+                !parse_uint(v[4], &idle) || idle < 1 || idle > 86400 ||
+                (n == 6 && (!parse_uint(v[5], &close) || close < 5 || close > 300))) {
+                why = "invalid TCP session settings or duplicate directive"; goto bad;
+            }
+            struct tg_tcp_policy *t = &cfg->object[object].tcp;
+            t->enabled = true;
+            t->strict = !strcmp(v[2], "strict");
+            t->syn_seconds = (uint32_t)syn;
+            t->idle_seconds = (uint32_t)idle;
+            t->close_seconds = (uint32_t)close;
+        } else if ((!strcmp(v[0], "tcp_new") || !strcmp(v[0], "tcp_concurrent")) && n == 4) {
+            int object = lookup(cfg, v[1]), scope = scope_id(v[2]);
+            uint64_t value;
+            bool rate = !strcmp(v[0], "tcp_new");
+            if (object < 0 || scope < 0 || !parse_uint(v[3], &value) || !value ||
+                value > (rate ? UINT64_C(1000000000) : TG_TCP_MAX_FLOWS)) {
+                why = "invalid TCP admission limit"; goto bad;
+            }
+            struct tg_tcp_policy *t = &cfg->object[object].tcp;
+            if (rate) {
+                if (t->new_rate[scope]) { why = "duplicate TCP new limit"; goto bad; }
+                t->new_rate[scope] = value;
+            } else {
+                if (t->concurrent[scope]) { why = "duplicate TCP concurrent limit"; goto bad; }
+                t->concurrent[scope] = (uint32_t)value;
+            }
         } else {
             why = "invalid directive or field count"; goto bad;
         }
     }
-    if (ferror(f) || !cfg->rules) { why = "read error or empty policy"; goto bad; }
-    for (unsigned i = 0; i < cfg->objects; ++i)
-        if (!cfg->object[i].count) { why = "object has no rules"; goto bad; }
+    if (ferror(f) || !cfg->objects) { why = "read error or empty policy"; goto bad; }
+    for (unsigned i = 0; i < cfg->objects; ++i) {
+        const struct tg_def_object *o = &cfg->object[i];
+        if (!o->count && !o->tcp.enabled) { why = "object has no rules"; goto bad; }
+        for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
+            if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j])) {
+                why = "TCP limits require tcp_session"; goto bad;
+            }
+    }
     fclose(f);
     return 0;
 bad:
@@ -232,7 +295,7 @@ bad:
 int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
                        unsigned lane, unsigned lanes, uint32_t seed, uint64_t now)
 {
-    if (!w || !cfg || !lanes || lane >= lanes || !cfg->rules || cfg->rules > TG_DEF_RULES)
+    if (!w || !cfg || !lanes || lane >= lanes || !cfg->objects || cfg->rules > TG_DEF_RULES)
         return -1;
     memset(w, 0, sizeof(*w));
     w->config = cfg;
@@ -285,12 +348,9 @@ bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
 {
     if (state_miss) *state_miss = false;
     if (!w || !p || !w->config) return false;
-    const struct tg_def_object *obj = NULL;
-    for (unsigned i = 0; i < w->config->objects; ++i) {
-        const struct tg_def_object *o = &w->config->object[i];
-        if ((p->dst & o->mask) == o->network && (!obj || o->prefix > obj->prefix)) obj = o;
-    }
-    if (!obj) return false;
+    int object = tg_def_match_object(w->config, p->dst);
+    if (object < 0) return false;
+    const struct tg_def_object *obj = &w->config->object[object];
     bool exceeds = false;
     for (unsigned i = 0; i < obj->count; ++i) {
         unsigned id = obj->rules[i];

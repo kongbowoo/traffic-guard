@@ -1,6 +1,6 @@
 # Security engine prototype
 
-The security library is independent of capture and runs on caller-supplied completed windows. The window detectors below do not modify the live packet path. The separate protected-object rate limiter in defense.c now runs on the DPDK RX path; see [defense deployment and roadmap](antiddos-development.md).
+The security library is independent of capture and runs on caller-supplied completed windows. The window detectors below do not modify the live packet path. The separate protected-object rate limiter in defense.c now runs on the DPDK RX path, together with optional cross-worker TCP session tracking and admission controls; see [defense deployment and roadmap](antiddos-development.md).
 
 | Module | Status |
 |---|---|
