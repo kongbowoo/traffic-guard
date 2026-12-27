@@ -8,7 +8,7 @@
 Separate management, control, telemetry and capture processes support SQLite or PostgreSQL with TimescaleDB. See [benchmarks](bench/README.md).
 
 [Local management console](web/README.md) · Users, threshold alerts, traffic reports, CSV export and settings. Alerting only.
-Use traffic-guard or the compatible traffic_analyzer command. Mirror mode observes copies. Inline mode forwards frames between two explicit data ports. Enforcement and automatic bypass remain pending.
+Use traffic-guard or the compatible traffic_analyzer command. Mirror mode observes copies. Inline mode forwards frames between two explicit data ports. Optional protected IPv4 object rate limits can run in monitor or explicit inline enforce mode. Automatic bypass remains pending. See the [defense roadmap](docs/antiddos-development.md).
 
 > **DPDK status**: NUMA-aware workers own individual RX queues. Single-queue mirror retains detailed analytics. Multi-queue mirror and inline forwarding report aggregate counters.
 
@@ -57,6 +57,10 @@ flowchart TD
     NIC --> DPDK
     NIC --> PCAP
     DPDK --> PARSER
+    DPDK --> DEF["Optional IPv4 Defense"]
+    DEF --> DEC{"Enforce and over limit?"}
+    DEC -->|Yes| DROP["Policy Drop"]
+    DEC -->|No| TX["Inline TX / Mirror Release"]
     PCAP --> PARSER
     PARSER --> PROTO --> APP
     APP --> FLOW
@@ -76,6 +80,7 @@ flowchart TB
     CORE["core_lib<br/>Types / Hash Table"]
     PROTOCOL["protocol_lib<br/>Packet Protocol Parsers"]
     ANALYZER["analyzer_lib<br/>Flow / IP / Fingerprint"]
+    SECURITY["security_lib<br/>Detection / Rate Limits"]
     STATS["stats_lib<br/>Counters / Traffic Stats"]
     DISPLAY["display_lib<br/>Formatter / Renderer"]
     APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
@@ -83,6 +88,8 @@ flowchart TB
     TESTS["CTest / Unity Tests"]
     CORE --> PROTOCOL
     CORE --> ANALYZER
+    CORE --> SECURITY
+    SECURITY --> APP
     CORE --> STATS
     STATS --> DISPLAY
     ANALYZER --> DISPLAY

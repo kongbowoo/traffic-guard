@@ -37,6 +37,8 @@ Traffic statistics
 Renderer / future exporters
 ```
 
+The DPDK path also evaluates an optional protected-object classifier and strict worker-local token buckets before TX. Monitor mode never drops for a policy, while explicit inline enforce mode releases the mbuf before TX. See the [defense architecture and rollout](antiddos-development.md).
+
 ## Build-time module boundaries
 
 | Target | Responsibility | Depends on |
@@ -44,6 +46,7 @@ Renderer / future exporters
 | `core_lib` | Shared types, hash primitives, token bucket and bounded SYN limiter | C runtime |
 | `protocol_lib` | Ethernet, IP, ICMP, DNS and TLS parsing | `core_lib` |
 | `analyzer_lib` | Flow, IP, fingerprint and geolocation state | `core_lib` |
+| `security_lib` | Window detectors and protected-object per-packet rate limits | `core_lib` |
 | `stats_lib` | Counters and traffic metrics | `core_lib` |
 | `display_lib` | Formatting and renderer interface | `stats_lib`, `analyzer_lib` |
 | `app_lib` | Capture-independent orchestration and DPDK adapter | Lower-level modules |

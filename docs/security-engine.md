@@ -1,6 +1,6 @@
 # Security engine prototype
 
-The security library is independent of capture and runs on caller-supplied completed windows. It does not modify the live packet path.
+The security library is independent of capture and runs on caller-supplied completed windows. The window detectors below do not modify the live packet path. The separate protected-object rate limiter in defense.c now runs on the DPDK RX path; see [defense deployment and roadmap](antiddos-development.md).
 
 | Module | Status |
 |---|---|
@@ -10,7 +10,7 @@ The security library is independent of capture and runs on caller-supplied compl
 | Policy | Offline bounded budget simulation |
 | TLS/PQC | Standalone bounded ClientHello feature extraction |
 | Evidence and audit | Deterministic JSON event serialization; persistence and integrity planned |
-| Capture integration and mitigation | Planned |
+| Capture integration and mitigation | IPv4 object/protocol rate limiting integrated, window-detector enforcement pending |
 
 Rate thresholds are deployment-specific; a suspicious result is not proof of an attack. Initial SYN counts must exclude SYN-ACK. UDP includes legitimate QUIC and DNS. Window boundaries and service identity are caller responsibilities.
 
@@ -24,7 +24,7 @@ Policy steps require valid metrics, suspicious traffic and overload for tighteni
     cmake --build build
     ctest --test-dir build --output-on-failure
 
-No NIC or live traffic is required for the new tests. Real NIC performance and mitigation remain unverified.
+No NIC or live traffic is required for the new tests. Real NIC performance and operational mitigation remain unverified; see the DPDK virtual-port regression in CI.
 
 ## Audit events
 

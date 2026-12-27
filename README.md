@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | [English](README.en.md)
 
-> **数据面进度**：DPDK 支持多核多队列、按入口 NUMA 节点选核和双端口双向转发。单队列镜像保留详细分析，多队列和直路提供汇总计数。参见[部署与验证](docs/dpdk-dataplane.md)。
+> **数据面进度**：DPDK 支持多核多队列、按入口 NUMA 节点选核和双端口双向转发。单队列镜像保留详细分析，多队列和直路提供汇总计数，并可配置 IPv4 防护对象、协议包速率/带宽限速。参见[部署与验证](docs/dpdk-dataplane.md)。
 
 ## 管理 Web
 
@@ -14,7 +14,7 @@
 
 ## 部署方式
 
-镜像接收流量副本，丢弃副本不会阻断业务。直路需显式指定两个数据端口，当前执行二层透传，尚未接入策略阻断、硬件旁路或故障切换。
+镜像接收流量副本，丢弃副本不会阻断业务。直路需显式指定两个数据端口，默认执行二层透传，可显式启用对象/协议限速和策略丢弃，尚未接入硬件旁路或故障切换。
 
 构建后可使用 `traffic-guard`，原命令 `traffic_analyzer` 继续可用。
 
@@ -27,6 +27,13 @@
 - **DNS 分析**：统计 DNS 查询和响应信息。
 - **实时展示**：流量、带宽、Top Flow、Top IP 和 JA4 指纹。
 - **模块化构建**：core、protocol、analyzer、stats、display、app 分层组织。
+
+## 防护策略开发
+
+- [AntiDDoS 功能研发路线、覆盖边界及策略配置指南](docs/antiddos-development.md)
+- [实验防护策略文件](deploy/defense.example.conf)
+
+默认观察模式，仅显式开启直路执行后才丢弃超限流量。
 
 ## DPDK 高性能网络编程与安全防御实战
 
@@ -63,6 +70,10 @@ flowchart TD
     NIC --> DPDK
     NIC --> PCAP
     DPDK --> PARSER
+    DPDK --> DEF["Optional IPv4 Defense"]
+    DEF --> DEC{"Enforce and over limit?"}
+    DEC -->|Yes| DROP["Policy Drop"]
+    DEC -->|No| TX["Inline TX / Mirror Release"]
     PCAP --> PARSER
     PARSER --> PROTO --> APP
     APP --> FLOW
@@ -82,6 +93,7 @@ flowchart TB
     CORE["core_lib<br/>Types / Hash Table"]
     PROTOCOL["protocol_lib<br/>Packet Protocol Parsers"]
     ANALYZER["analyzer_lib<br/>Flow / IP / Fingerprint"]
+    SECURITY["security_lib<br/>Detection / Rate Limits"]
     STATS["stats_lib<br/>Counters / Traffic Stats"]
     DISPLAY["display_lib<br/>Formatter / Renderer"]
     APP["app_lib<br/>Parser Orchestration / Collector / Capture Adapter"]
@@ -89,6 +101,8 @@ flowchart TB
     TESTS["CTest / Unity Tests"]
     CORE --> PROTOCOL
     CORE --> ANALYZER
+    CORE --> SECURITY
+    SECURITY --> APP
     CORE --> STATS
     STATS --> DISPLAY
     ANALYZER --> DISPLAY

@@ -83,19 +83,25 @@ token_bucket_refill(struct token_bucket *bucket, uint64_t now_ns)
 }
 
 bool
-token_bucket_allow(struct token_bucket *bucket, uint64_t now_ns)
+token_bucket_take(struct token_bucket *bucket, uint64_t cost, uint64_t now_ns)
 {
-    if (bucket == NULL || !bucket->initialized) {
+    if (bucket == NULL || !bucket->initialized || cost == 0) {
         return false;
     }
 
     token_bucket_refill(bucket, now_ns);
-    if (bucket->tokens == 0) {
+    if (bucket->tokens < cost) {
         return false;
     }
 
-    bucket->tokens--;
+    bucket->tokens -= cost;
     return true;
+}
+
+bool
+token_bucket_allow(struct token_bucket *bucket, uint64_t now_ns)
+{
+    return token_bucket_take(bucket, 1, now_ns);
 }
 
 uint64_t

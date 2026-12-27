@@ -1,0 +1,91 @@
+#ifndef TG_DEFENSE_H
+#define TG_DEFENSE_H
+
+#include "core/token_bucket.h"
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define TG_DEF_OBJECTS 32
+#define TG_DEF_RULES 128
+#define TG_DEF_NAME 32
+#define TG_DEF_PREFIX_BYTES 160
+#define TG_DEF_SETS 1024
+#define TG_DEF_WAYS 4
+#define TG_DEF_IDLE_NS UINT64_C(60000000000)
+
+/* A packet may belong to several categories (e.g. IP, TCP, SYN).
+ * Service-port classifications are hints, not application-layer validation. */
+enum tg_def_selector {
+    TG_DEF_IP, TG_DEF_TCP, TG_DEF_SYN, TG_DEF_SYN_ACK, TG_DEF_ACK,
+    TG_DEF_FIN_RST, TG_DEF_TCP_MALFORMED, TG_DEF_TCP_FRAG,
+    TG_DEF_UDP_ALL, TG_DEF_UDP, TG_DEF_UDP_FRAG, TG_DEF_ICMP, TG_DEF_OTHER,
+    TG_DEF_DNS_QUERY, TG_DEF_DNS_REPLY, TG_DEF_DNS_SHORT,
+    TG_DEF_HTTP_PORT, TG_DEF_TLS_PORT, TG_DEF_QUIC_PORT, TG_DEF_SIP_PORT,
+    TG_DEF_SELECTORS
+};
+enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC };
+enum tg_def_unit { TG_DEF_PPS, TG_DEF_KBPS };
+
+struct tg_def_packet {
+    uint32_t src, dst; /* host order */
+    uint32_t ip_bytes;
+    uint32_t categories;
+};
+struct tg_def_rule {
+    uint16_t object;
+    enum tg_def_selector selector;
+    enum tg_def_scope scope;
+    enum tg_def_unit unit;
+    uint64_t rate; /* pps or decimal kbps */
+};
+struct tg_def_object {
+    char name[TG_DEF_NAME];
+    uint32_t network, mask;
+    unsigned prefix, count;
+    uint16_t rules[TG_DEF_RULES];
+};
+struct tg_def_config {
+    unsigned objects, rules;
+    struct tg_def_object object[TG_DEF_OBJECTS];
+    struct tg_def_rule rule[TG_DEF_RULES];
+};
+struct tg_def_rule_stats {
+    uint64_t matched, exceeded, state_miss;
+};
+struct tg_def_entry {
+    uint32_t ip;
+    uint16_t rule;
+    bool used;
+    uint64_t seen_ns;
+    struct token_bucket bucket;
+};
+struct tg_def_worker {
+    struct token_bucket object_buckets[TG_DEF_RULES];
+    uint64_t lane_rate[TG_DEF_RULES];
+    struct tg_def_rule_stats stats[TG_DEF_RULES];
+    struct tg_def_entry entries[TG_DEF_SETS][TG_DEF_WAYS];
+    const struct tg_def_config *config;
+    uint32_t seed;
+};
+
+/* Parse complete IPv4 datagram length from frame_len; only the first
+ * min(frame_len,TG_DEF_PREFIX_BYTES) bytes need to be accessible.
+ * False = unclassified (including unsupported EtherTypes and truncated IP).
+ * L4 fragments are classified separately and never interpreted as DNS/TCP. */
+bool tg_def_classify(const uint8_t *data, size_t prefix_len, size_t frame_len,
+                     struct tg_def_packet *out);
+/* Startup-only strict config loader. Error includes line number if applicable. */
+int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen);
+/* Split every configured rate across all RX lanes, conserving its budget.
+ * Reject unsupported rates before admitting any traffic. */
+int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
+                       unsigned lane, unsigned lanes, uint32_t seed, uint64_t now_ns);
+/* Evaluate all matching rules, return true if at least one exceeds its budget.
+ * State-table saturation is fail-open for the affected rule and separately
+ * counted; object-level rules remain active. A frame is charged once per rule. */
+bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
+                    uint64_t now_ns, bool *state_miss);
+const char *tg_def_selector_name(enum tg_def_selector selector);
+
+#endif

@@ -2,6 +2,10 @@
 #include "app/dataplane.h"
 #include "app/queue_plan.h"
 #include "dpdk_adapter.h"
+#include "security/defense.h"
+#include <rte_malloc.h>
+#include <rte_random.h>
+#include <time.h>
 #include <rte_cycles.h>
 #include <rte_launch.h>
 #include <rte_lcore.h>
@@ -9,11 +13,16 @@
 #include <stdio.h>
 #include <unistd.h>
 
-struct totals { uint64_t rx, bytes, tcp, udp, tx, unsent; };
+struct totals {
+    uint64_t rx, bytes, tcp, udp, tx, unsent;
+    uint64_t defense_hits, policy_drop, state_miss, unclassified;
+};
 struct lane {
     struct dpdk_context *in, *out;
     struct stats_collector *detail;
     struct renderer *renderer;
+    struct tg_def_worker *defense;
+    bool enforce;
     atomic_bool *running, *ready;
     uint16_t q;
     unsigned core;
@@ -22,6 +31,20 @@ struct lane {
     struct totals snapshot;
     struct totals counters;
 } __rte_cache_aligned;
+
+static uint64_t monotonic_ns(void)
+{
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t)) return 0;
+    return (uint64_t)t.tv_sec * UINT64_C(1000000000) + (uint64_t)t.tv_nsec;
+}
+
+static void defense_report(const struct totals *c)
+{
+    printf("DEFENSE hits=%" PRIu64 " policy_drop=%" PRIu64
+           " state_miss=%" PRIu64 " unclassified=%" PRIu64 "\n",
+           c->defense_hits,c->policy_drop,c->state_miss,c->unclassified);
+}
 
 static void render_detail(struct lane *l)
 {
@@ -46,6 +69,8 @@ static int poll_lane(void *arg)
     while (atomic_load_explicit(l->running,memory_order_relaxed)) {
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
         c->rx += n;
+        uint16_t kept = 0;
+        uint64_t now_ns = l->defense && n ? monotonic_ns() : 0;
         for (uint16_t i=0; i<n; ++i) {
             struct packet_info info;
             c->bytes += rte_pktmbuf_pkt_len(batch[i]);
@@ -54,7 +79,31 @@ static int poll_lane(void *arg)
                 c->udp += info.ip_protocol == IPPROTO_UDP;
                 if (l->detail) stats_collector_process(l->detail,&info,info.total_len);
             }
+            bool drop = false;
+            if (l->defense) {
+                uint8_t scratch[TG_DEF_PREFIX_BYTES];
+                struct tg_def_packet p;
+                uint32_t frame = rte_pktmbuf_pkt_len(batch[i]);
+                uint32_t plen = frame < sizeof(scratch) ? frame : sizeof(scratch);
+                const uint8_t *prefix = rte_pktmbuf_read(batch[i], 0, plen, scratch);
+                if (!now_ns || !tg_def_classify(prefix, plen, frame, &p)) {
+                    ++c->unclassified;
+                } else {
+                    bool miss;
+                    bool hit = tg_def_exceeds(l->defense, &p, now_ns, &miss);
+                    c->state_miss += miss;
+                    c->defense_hits += hit;
+                    drop = hit && l->enforce;
+                }
+            }
+            if (drop) {
+                ++c->policy_drop;
+                rte_pktmbuf_free(batch[i]);
+            } else {
+                batch[kept++] = batch[i];
+            }
         }
+        n = kept;
         /* TX takes ownership of exactly the accepted prefix. Mirror frees all. */
         uint16_t sent = 0;
         if (n && l->out) {
@@ -67,6 +116,7 @@ static int poll_lane(void *arg)
             uint64_t now = rte_get_timer_cycles();
             if (now >= next) {
                 render_detail(l);
+                if (l->defense) defense_report(c);
                 next = now + interval;
             }
         } else if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
@@ -80,6 +130,7 @@ static int poll_lane(void *arg)
 static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector)
 {
     struct traffic_stats sum = {0};
+    struct totals security = {0};
     /* Skip a cycle if a previously requested snapshot is still pending. */
     for (unsigned i = 0; i < count; ++i)
         if (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) return;
@@ -96,11 +147,16 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         sum.total_bytes += t.bytes;
         sum.tcp_packets += t.tcp;
         sum.udp_packets += t.udp;
+        security.defense_hits += t.defense_hits;
+        security.policy_drop += t.policy_drop;
+        security.state_miss += t.state_miss;
+        security.unclassified += t.unclassified;
     }
     collector->stats = sum;
     stats_collector_snapshot(collector);
     printf("Aggregate RX=%" PRIu64 " bytes=%" PRIu64 " TCP=%" PRIu64 " UDP=%" PRIu64 "\n",
            sum.total_packets,sum.total_bytes,sum.tcp_packets,sum.udp_packets);
+    if (lanes[0].defense) defense_report(&security);
 }
 
 int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
@@ -109,6 +165,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     const unsigned np = o->inline_mode ? 2 : 1, count = np*o->queues;
     const char *names[] = {o->port,o->peer};
     struct dpdk_context ports[2] = {0};
+    struct tg_def_config policy;
     struct lane lanes[RTE_MAX_LCORE] = {0};
     int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
     uint16_t ids[2];
@@ -129,6 +186,28 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     if (tg_plan(nodes,np,o->queues,sockets,nc,o->allow_remote,assignment)) {
         fprintf(stderr,"Need %u workers plus main, with local NUMA placement unless --allow-remote\n",count);
         return EXIT_FAILURE;
+    }
+    if (o->defense_policy) {
+        char error[192];
+        if (tg_def_load(o->defense_policy, &policy, error, sizeof(error))) {
+            fprintf(stderr, "Defense policy rejected: %s\n", error);
+            return EXIT_FAILURE;
+        }
+        uint64_t now_ns = monotonic_ns();
+        if (!now_ns) return EXIT_FAILURE;
+        for (unsigned i=0; i<count; ++i) {
+            lanes[i].defense = rte_zmalloc_socket("defense", sizeof(struct tg_def_worker),
+                                  RTE_CACHE_LINE_SIZE, sockets[assignment[i]]);
+            if (!lanes[i].defense ||
+                tg_def_worker_init(lanes[i].defense, &policy, i, count,
+                                   (uint32_t)rte_rand(), now_ns)) {
+                fprintf(stderr, "Defense policy rate or allocation rejected on lane %u\n", i);
+                goto done;
+            }
+            lanes[i].enforce = o->defense_enforce;
+        }
+        printf("Defense mode=%s objects=%u rules=%u budget_lanes=%u\n",
+               o->defense_enforce ? "enforce" : "monitor",policy.objects,policy.rules,count);
     }
     for (unsigned p=0;p<np;p++) {
         struct dpdk_port_config cfg = {
@@ -186,7 +265,21 @@ done:
         if (rte_eal_wait_lcore(l->core)) rc=EXIT_FAILURE;
         printf("FINAL port=%s q=%u rx=%" PRIu64 " tx=%" PRIu64 " unsent=%" PRIu64 "\n",
                l->in->port_name,l->q,l->counters.rx,l->counters.tx,l->counters.unsent);
+        if (l->defense) {
+            printf("FINAL DEFENSE port=%s q=%u hits=%" PRIu64 " policy_drop=%" PRIu64
+                   " state_miss=%" PRIu64 " unclassified=%" PRIu64 "\n",
+                   l->in->port_name,l->q,l->counters.defense_hits,l->counters.policy_drop,
+                   l->counters.state_miss,l->counters.unclassified);
+            for (unsigned id=0; id<policy.rules; ++id) {
+                const struct tg_def_rule_stats *s = &l->defense->stats[id];
+                printf("RULE port=%s q=%u id=%u object=%s selector=%s matched=%" PRIu64
+                       " exceeded=%" PRIu64 " state_miss=%" PRIu64 "\n",
+                       l->in->port_name,l->q,id,policy.object[policy.rule[id].object].name,
+                       tg_def_selector_name(policy.rule[id].selector),s->matched,s->exceeded,s->state_miss);
+            }
+        }
     }
+    for (unsigned i=0; i<count; ++i) rte_free(lanes[i].defense);
     bool closed=true;
     for (unsigned p=0;p<np;p++)
         if (dpdk_close_port(&ports[p])) closed=false;

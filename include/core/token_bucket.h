@@ -29,6 +29,9 @@ int token_bucket_init(struct token_bucket *bucket,
 /* Returns true when one token was available and consumed. */
 bool token_bucket_allow(struct token_bucket *bucket, uint64_t now_ns);
 
+/* Consume a nonzero cost (e.g. bytes); failure does not spend tokens. */
+bool token_bucket_take(struct token_bucket *bucket, uint64_t cost, uint64_t now_ns);
+
 /* Returns the current whole-token balance after applying elapsed refill. */
 uint64_t token_bucket_available(struct token_bucket *bucket, uint64_t now_ns);
 

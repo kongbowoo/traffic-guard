@@ -1,0 +1,314 @@
+#include "security/defense.h"
+
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define BIT(x) (UINT32_C(1) << (x))
+_Static_assert(TG_DEF_SELECTORS <= 32, "category mask");
+static const char *const selectors[] = {
+    "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
+    "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
+    "dns_short", "http_port", "tls_port", "quic_port", "sip_port"
+};
+
+const char *tg_def_selector_name(enum tg_def_selector s)
+{
+    return (unsigned)s < TG_DEF_SELECTORS ? selectors[s] : "unknown";
+}
+
+static uint16_t be16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
+}
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)be16(p) << 16 | be16(p + 2);
+}
+static bool has_port(uint16_t a, uint16_t b, uint16_t p)
+{
+    return a == p || b == p;
+}
+
+bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_packet *out)
+{
+    if (!d || !out || cap < 14 || frame < cap) return false;
+    uint16_t type = be16(d + 12);
+    size_t off = 14;
+    for (unsigned i = 0; i < 2 && (type == 0x8100 || type == 0x88a8); ++i) {
+        if (cap - off < 4) return false;
+        type = be16(d + off + 2);
+        off += 4;
+    }
+    if (type != 0x0800 || cap - off < 20) return false;
+    const uint8_t *ip = d + off;
+    size_t ihl = (ip[0] & 15u) * 4u, len = be16(ip + 2);
+    if ((ip[0] >> 4) != 4 || ihl < 20 || ihl > cap - off ||
+        len < ihl || len > frame - off) return false;
+    *out = (struct tg_def_packet){.src = be32(ip + 12), .dst = be32(ip + 16),
+                                 .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP)};
+    unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
+    uint32_t *cat = &out->categories;
+    const uint8_t *l4 = ip + ihl;
+    size_t l4len = len - ihl, available = cap - off - ihl;
+    switch (ip[9]) {
+    case 6:
+        *cat |= BIT(TG_DEF_TCP);
+        if (frag) { *cat |= BIT(TG_DEF_TCP_FRAG); break; }
+        if (l4len < 20) { *cat |= BIT(TG_DEF_TCP_MALFORMED); break; }
+        if (available < 20) return false;
+        {
+            unsigned hlen = (l4[12] >> 4) * 4u, flags = l4[13];
+            /* Conservative structural/contradictory flags only. SYN with
+             * payload (TCP Fast Open) and ordinary ACKs are not malformed. */
+            if (hlen < 20 || hlen > l4len ||
+                ((flags & 2u) && (flags & 5u)) || ((flags & 5u) == 5u)) {
+                *cat |= BIT(TG_DEF_TCP_MALFORMED);
+                break;
+            }
+            if (flags & 2u)
+                *cat |= BIT((flags & 16u) ? TG_DEF_SYN_ACK : TG_DEF_SYN);
+            else if (flags & 5u)
+                *cat |= BIT(TG_DEF_FIN_RST);
+            else if (flags & 16u)
+                *cat |= BIT(TG_DEF_ACK);
+            uint16_t src = be16(l4), dst = be16(l4 + 2);
+            if (has_port(src, dst, 80)) *cat |= BIT(TG_DEF_HTTP_PORT);
+            if (has_port(src, dst, 443)) *cat |= BIT(TG_DEF_TLS_PORT);
+            if (has_port(src, dst, 5060)) *cat |= BIT(TG_DEF_SIP_PORT);
+        }
+        break;
+    case 17:
+        *cat |= BIT(TG_DEF_UDP_ALL);
+        if (frag) { *cat |= BIT(TG_DEF_UDP_FRAG); break; }
+        if (l4len < 8) break;
+        if (available < 8) return false;
+        {
+            uint16_t src = be16(l4), dst = be16(l4 + 2), udp = be16(l4 + 4);
+            if (has_port(src, dst, 53)) {
+                /* Only check complete UDP length + DNS fixed header.
+                 * QR classifies query vs reply; full DNS grammar is separate. */
+                if (udp < 20 || udp > l4len)
+                    *cat |= BIT(TG_DEF_DNS_SHORT);
+                else if (available >= 20)
+                    *cat |= BIT((l4[10] & 0x80u) ? TG_DEF_DNS_REPLY : TG_DEF_DNS_QUERY);
+                else return false;
+            } else if (has_port(src, dst, 443)) {
+                *cat |= BIT(TG_DEF_QUIC_PORT);
+            } else if (has_port(src, dst, 5060)) {
+                *cat |= BIT(TG_DEF_SIP_PORT);
+            } else {
+                *cat |= BIT(TG_DEF_UDP);
+            }
+        }
+        break;
+    case 1: *cat |= BIT(TG_DEF_ICMP); break;
+    default: *cat |= BIT(TG_DEF_OTHER); break;
+    }
+    return true;
+}
+
+static bool parse_uint(const char *s, uint64_t *n)
+{
+    if (!*s) return false;
+    for (const char *p = s; *p; ++p)
+        if (*p < '0' || *p > '9') return false;
+    char *end;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno || *end) return false;
+    *n = v;
+    return true;
+}
+
+static bool cidr(char *s, struct tg_def_object *o)
+{
+    char *slash = strchr(s, '/');
+    uint64_t prefix;
+    struct in_addr ip;
+    if (!slash || !parse_uint(slash + 1, &prefix) || prefix > 32) return false;
+    *slash = 0;
+    if (inet_pton(AF_INET, s, &ip) != 1) return false;
+    o->prefix = (unsigned)prefix;
+    o->mask = prefix ? UINT32_MAX << (32 - prefix) : 0;
+    o->network = ntohl(ip.s_addr);
+    return (o->network & o->mask) == o->network;
+}
+
+static int lookup(const struct tg_def_config *cfg, const char *name)
+{
+    for (unsigned i = 0; i < cfg->objects; ++i)
+        if (!strcmp(name, cfg->object[i].name)) return (int)i;
+    return -1;
+}
+static bool name_ok(const char *name)
+{
+    size_t len = strlen(name);
+    if (!len || len >= TG_DEF_NAME) return false;
+    for (size_t i = 0; i < len; ++i)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '-' && name[i] != '_') return false;
+    return true;
+}
+
+int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen)
+{
+    if (!path || !cfg) return -1;
+    memset(cfg, 0, sizeof(*cfg));
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        if (err && errlen) snprintf(err, errlen, "cannot open policy: %s", strerror(errno));
+        return -1;
+    }
+    char line[512], *v[7];
+    const char *why = "invalid directive or field count";
+    unsigned lineno = 0;
+    while (fgets(line, sizeof(line), f)) {
+        ++lineno;
+        if (!strchr(line, '\n') && !feof(f)) { why = "line too long"; goto bad; }
+        char *comment = strchr(line, '#');
+        if (comment) *comment = 0;
+        unsigned n = 0;
+        char *save = NULL;
+        for (char *s = strtok_r(line, " \t\r\n", &save); s; s = strtok_r(NULL, " \t\r\n", &save)) {
+            if (n == 7) { why = "too many fields"; goto bad; }
+            v[n++] = s;
+        }
+        if (!n) continue;
+        if (!strcmp(v[0], "object") && n == 3) {
+            if (cfg->objects == TG_DEF_OBJECTS || !name_ok(v[1]) || lookup(cfg, v[1]) >= 0) {
+                why = "invalid/duplicate object name or capacity"; goto bad;
+            }
+            struct tg_def_object *o = &cfg->object[cfg->objects];
+            if (!cidr(v[2], o)) { why = "expected canonical IPv4 CIDR"; goto bad; }
+            for (unsigned i = 0; i < cfg->objects; ++i)
+                if (o->network == cfg->object[i].network && o->mask == cfg->object[i].mask) {
+                    why = "duplicate CIDR"; goto bad;
+                }
+            strcpy(o->name, v[1]);
+            ++cfg->objects;
+        } else if (!strcmp(v[0], "limit") && n == 6) {
+            int object = lookup(cfg, v[1]), selector = -1;
+            for (unsigned i = 0; i < TG_DEF_SELECTORS; ++i)
+                if (!strcmp(selectors[i], v[2])) selector = (int)i;
+            int scope = !strcmp(v[3], "object") ? TG_DEF_OBJECT :
+                        !strcmp(v[3], "dst") ? TG_DEF_DST : !strcmp(v[3], "src") ? TG_DEF_SRC : -1;
+            int unit = !strcmp(v[4], "pps") ? TG_DEF_PPS : !strcmp(v[4], "kbps") ? TG_DEF_KBPS : -1;
+            uint64_t rate;
+            if (cfg->rules == TG_DEF_RULES || object < 0 || selector < 0 || scope < 0 ||
+                unit < 0 || !parse_uint(v[5], &rate) || !rate ||
+                rate > UINT64_MAX / 125u) {
+                why = "invalid limit fields or capacity"; goto bad;
+            }
+            struct tg_def_object *o = &cfg->object[object];
+            for (unsigned i = 0; i < o->count; ++i) {
+                const struct tg_def_rule *r = &cfg->rule[o->rules[i]];
+                if ((int)r->selector == selector && (int)r->scope == scope && (int)r->unit == unit) {
+                    why = "duplicate limit"; goto bad;
+                }
+            }
+            cfg->rule[cfg->rules] = (struct tg_def_rule){
+                .object = (uint16_t)object, .selector = selector, .scope = scope,
+                .unit = unit, .rate = rate};
+            o->rules[o->count++] = (uint16_t)cfg->rules++;
+        } else {
+            why = "invalid directive or field count"; goto bad;
+        }
+    }
+    if (ferror(f) || !cfg->rules) { why = "read error or empty policy"; goto bad; }
+    for (unsigned i = 0; i < cfg->objects; ++i)
+        if (!cfg->object[i].count) { why = "object has no rules"; goto bad; }
+    fclose(f);
+    return 0;
+bad:
+    if (err && errlen) snprintf(err, errlen, "line %u: %s", lineno, why);
+    fclose(f);
+    memset(cfg, 0, sizeof(*cfg));
+    return -1;
+}
+
+int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
+                       unsigned lane, unsigned lanes, uint32_t seed, uint64_t now)
+{
+    if (!w || !cfg || !lanes || lane >= lanes || !cfg->rules || cfg->rules > TG_DEF_RULES)
+        return -1;
+    memset(w, 0, sizeof(*w));
+    w->config = cfg;
+    w->seed = seed;
+    for (unsigned i = 0; i < cfg->rules; ++i) {
+        const struct tg_def_rule *r = &cfg->rule[i];
+        uint64_t rate = r->rate * (r->unit == TG_DEF_KBPS ? 125u : 1u);
+        /* Equal shares across lanes; distribute integer remainder exactly. */
+        if (rate < lanes) return -1;
+        rate = rate / lanes + (lane < rate % lanes);
+        /* Byte buckets admit at least one largest possible IPv4 datagram. */
+        uint64_t burst = r->unit == TG_DEF_KBPS && rate < 65535 ? 65535 : rate;
+        w->lane_rate[i] = rate;
+        if (token_bucket_init(&w->object_buckets[i], burst, rate, now)) return -1;
+    }
+    return 0;
+}
+
+static uint32_t mixed(uint32_t ip, unsigned rule, uint32_t seed)
+{
+    uint32_t x = ip ^ (rule * UINT32_C(0x9e3779b9)) ^ seed;
+    x ^= x >> 16; x *= UINT32_C(0x7feb352d);
+    x ^= x >> 15; x *= UINT32_C(0x846ca68b);
+    return x ^ (x >> 16);
+}
+
+static struct token_bucket *keyed(struct tg_def_worker *w, unsigned id,
+                                   uint32_t ip, uint64_t now)
+{
+    struct tg_def_entry *set = w->entries[mixed(ip, id, w->seed) % TG_DEF_SETS];
+    struct tg_def_entry *candidate = NULL;
+    for (unsigned i = 0; i < TG_DEF_WAYS; ++i) {
+        struct tg_def_entry *e = &set[i];
+        if (e->used && e->rule == id && e->ip == ip) {
+            e->seen_ns = now;
+            return &e->bucket;
+        }
+        if (!candidate && (!e->used || (now >= e->seen_ns && now - e->seen_ns >= TG_DEF_IDLE_NS)))
+            candidate = e;
+    }
+    if (!candidate) return NULL;
+    *candidate = (struct tg_def_entry){.ip = ip, .rule = (uint16_t)id, .used = true, .seen_ns = now};
+    if (token_bucket_init(&candidate->bucket, w->object_buckets[id].capacity, w->lane_rate[id], now))
+        return NULL;
+    return &candidate->bucket;
+}
+
+bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
+                    uint64_t now, bool *state_miss)
+{
+    if (state_miss) *state_miss = false;
+    if (!w || !p || !w->config) return false;
+    const struct tg_def_object *obj = NULL;
+    for (unsigned i = 0; i < w->config->objects; ++i) {
+        const struct tg_def_object *o = &w->config->object[i];
+        if ((p->dst & o->mask) == o->network && (!obj || o->prefix > obj->prefix)) obj = o;
+    }
+    if (!obj) return false;
+    bool exceeds = false;
+    for (unsigned i = 0; i < obj->count; ++i) {
+        unsigned id = obj->rules[i];
+        const struct tg_def_rule *r = &w->config->rule[id];
+        if (!(p->categories & BIT(r->selector))) continue;
+        struct tg_def_rule_stats *s = &w->stats[id];
+        ++s->matched;
+        struct token_bucket *b = r->scope == TG_DEF_OBJECT ? &w->object_buckets[id] :
+            keyed(w, id, r->scope == TG_DEF_SRC ? p->src : p->dst, now);
+        if (!b) {
+            ++s->state_miss;
+            if (state_miss) *state_miss = true;
+            continue;
+        }
+        if (!token_bucket_take(b, r->unit == TG_DEF_PPS ? 1 : p->ip_bytes, now)) {
+            ++s->exceeded;
+            exceeds = true;
+        }
+    }
+    return exceeds;
+}

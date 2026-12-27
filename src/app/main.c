@@ -163,6 +163,8 @@ static void print_usage(const char *prog_name)
     printf("  --allow-remote   Allow remote workers or an unknown NIC NUMA node\n");
     printf("  --fixed-queues   Pre-steered RX queues without RSS (lab only)\n");
     printf("  --queues N       Number of RX/TX queues (default: 1)\n");
+    printf("  --defense-policy PATH   Protected-object limit file (optional)\n");
+    printf("  --defense-mode monitor|enforce   Default monitor; enforce requires inline\n");
     printf("  --ring-size N    RX/TX ring size (default: 512)\n");
 #else
     printf("Non-DPDK Mode (raw socket):\n");
@@ -197,12 +199,19 @@ int main(int argc, char *argv[])
             const char *value=argv[i];
             if (!strcmp(key,"--port")) options.port=value;
             else if (!strcmp(key,"--peer")) options.peer=value;
+            else if (!strcmp(key,"--defense-policy")) options.defense_policy=value;
+            else if (!strcmp(key,"--defense-mode") && !strcmp(value,"monitor")) options.defense_enforce=false;
+            else if (!strcmp(key,"--defense-mode") && !strcmp(value,"enforce")) options.defense_enforce=true;
             else if (!strcmp(key,"--queues")) options.queues=positive_u16(value);
             else if (!strcmp(key,"--ring-size")) options.ring=positive_u16(value);
             else if (!strcmp(key,"--mode") && !strcmp(value,"inline")) options.inline_mode=true;
             else if (!strcmp(key,"--mode") && !strcmp(value,"mirror")) options.inline_mode=false;
             else { print_usage(argv[0]); return EXIT_FAILURE; }
         }
+    }
+    if (options.defense_enforce && (!options.inline_mode || !options.defense_policy)) {
+        fprintf(stderr,"Defense enforcement requires inline mode and an explicit policy\n");
+        return EXIT_FAILURE;
     }
     if (!options.queues || !options.ring ||
         (options.inline_mode ? (!options.port || !options.peer) : options.peer!=NULL)) {

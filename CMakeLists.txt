@@ -85,8 +85,9 @@ add_library(analyzer_lib STATIC
 configure_project_target(analyzer_lib)
 target_link_libraries(analyzer_lib PUBLIC core_lib)
 
-add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c)
+add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c src/security/defense.c)
 configure_project_target(security_lib)
+target_link_libraries(security_lib PUBLIC core_lib)
 
 add_library(stats_lib STATIC
     src/stats/counters.c
@@ -117,6 +118,7 @@ target_link_libraries(app_lib PUBLIC
     analyzer_lib
     stats_lib
     display_lib
+    security_lib
     core_lib
     m
 )
@@ -145,6 +147,10 @@ install(PROGRAMS "$<TARGET_FILE:traffic_analyzer>" DESTINATION bin RENAME traffi
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+    add_executable(test_defense tests/test_defense.c)
+    configure_project_target(test_defense)
+    target_link_libraries(test_defense PRIVATE security_lib)
+    add_test(NAME security_defense COMMAND test_defense)
     add_executable(test_detection_engine tests/test_detection_engine.c)
     configure_project_target(test_detection_engine)
     target_link_libraries(test_detection_engine PRIVATE security_lib)
