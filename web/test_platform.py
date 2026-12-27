@@ -28,7 +28,7 @@ class Platform(unittest.TestCase):
             # Integration job supplies an isolated ephemeral database.
             self.assertEqual(os.environ.get("TG_TEST_DB"),"isolated")
             with server.db() as c:
-                for table in ["object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
+                for table in ["incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
 
     def test_intervals(self):
@@ -73,6 +73,29 @@ class Platform(unittest.TestCase):
             if storage.DSN:
                 self.assertEqual(c.execute("SELECT sum(packets) n FROM object_m1").fetchone()["n"],10)
                 self.assertEqual(c.execute("SELECT sum(block_hits) n FROM object_m1").fetchone()["n"],1)
+
+    def test_incident_lifecycle(self):
+        import monitor
+        import incidents
+        t=int(time.time())-180
+        def row(end,hit=0,miss=0):
+            return [end,"lab","192.0.2.0/24","monitor",1,100,4000,hit,0,hit,0,0,0,miss]
+        with server.db() as c:
+            # Duplicate raw rows and 30 contiguous clean windows.
+            monitor.append(c,[[row(t,5)],[row(t,5)],[row(t+1,3)]]+
+                           [[row(t+i)] for i in range(2,32)])
+            r=incidents.report(c,{"status":"quiet"},now=t+31)["rows"][0]
+            self.assertEqual((r["hits"],r["windows"],r["ended"]),(8,2,t+1))
+            incidents.acknowledge(c,{"id":r["id"],"note":"verified"},"admin")
+            monitor.append(c,[[row(t+32,2)],[row(t+80,0,1)]])
+            r=incidents.report(c,{"status":"interrupted"},now=t+80)["rows"][0]
+            self.assertEqual(r["hits"],2)
+            r=incidents.report(c,{"status":"active"},now=t+80)["rows"][0]
+            self.assertEqual(r["state_miss"],1)
+            self.assertEqual(incidents.report(c,{"status":"interrupted"},now=t+120)["rows"][0]["id"],r["id"])
+            # Late unseen row is retained as raw data, not reopens a past incident.
+            monitor.append(c,[[row(t+33,20)]])
+            self.assertEqual(len(incidents.report(c,{},now=t+120)["rows"]),3)
 
     def test_overflow_and_validation(self):
         with closing(collector.spool(self.data)) as q, patch.object(collector,"MAX_PENDING",2):

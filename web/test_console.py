@@ -22,7 +22,8 @@ class Console(unittest.TestCase):
                 c.execute("UPDATE defense_catalog SET revision=0,document=? WHERE id=1",
                           (json.dumps({"templates": [], "objects": []}),))
                 c.execute("UPDATE block_state SET revision=0 WHERE id=1")
-                for table in ["object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                c.execute("UPDATE defense_release_state SET revision=0 WHERE id=1")
+                for table in ["incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
@@ -57,12 +58,40 @@ class Console(unittest.TestCase):
         self.post("login", name="reader", password=self.secret)
         self.assertEqual(self.post("report", span=900)["users"], [])
         self.assertEqual(self.post("defense")["objects"], [])
-        for action in ("user","settings","rule","remove","defense/change","defense/export"):
+        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
         self.cookie = reader
         self.post("report", 401, span=900)
+
+    def test_release_and_incident(self):
+        self.post("login",name="admin",password=self.secret)
+        obj=dict(id="",name="站点",cidr="192.0.2.7",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)["objects"][0]
+        self.post("defense/release",op="publish",revision=0,draft=1,lanes=2,reason="初始版本")
+        self.post("defense/release",409,op="publish",revision=0,draft=1,lanes=2,reason="冲突")
+        self.assertEqual(app.releases.publish(app.DATA),1)
+        self.assertIn("generation 1", (app.DATA/app.releases.FILE).read_text())
+        obj["policy"]["limits"][0]["rate"]=200
+        self.post("defense/change",revision=1,kind="objects",op="save",item=obj)
+        self.post("defense/release",op="publish",revision=1,draft=2,lanes=2,reason="更新")
+        self.post("defense/release",op="rollback",revision=2,target=1,reason="回退")
+        app.releases.publish(app.DATA)
+        text=(app.DATA/app.releases.FILE).read_text()
+        self.assertIn("end 3",text)
+        self.assertIn("pps 100",text)
+        self.assertEqual(self.post("defense/releases")["runtime"]["state"],"offline")
+        self.assertEqual(self.post("defense")["objects"][0]["policy"]["limits"][0]["rate"],200)
+        t=int(time.time())-2
+        row=[t,"obj_"+obj["id"],obj["cidr"],"enforce",1,100,4000,5,5,5,0,0,0,0]
+        with app.db() as c:
+            app.monitor.append(c,[[row],[row]])
+        r=self.post("incidents",status="active")["rows"][0]
+        self.assertEqual(r["hits"],5)
+        self.post("incidents/ack",id=r["id"],note="已确认")
+        self.post("incidents/ack",409,id=r["id"],note="重复")
+        self.assertEqual(self.post("incidents")["rows"][0]["ack_by"],"admin")
 
     def test_threshold(self):
         self.post("login", name="admin", password=self.secret)

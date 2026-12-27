@@ -366,3 +366,69 @@ def test_object_monitor(root,mode):
 for mode in ("monitor","enforce"):
     with tempfile.TemporaryDirectory() as folder:
         test_object_monitor(folder,mode)
+
+
+def test_live_policy(root):
+    """Repeat a benign, local PCAP input while publishing an ACL and rollback.
+    No external packets or physical NICs. Check actual hit counters after all
+    worker acknowledgements, not merely the control-service file revision.
+    """
+    import monitor
+    import releases
+    from copy import deepcopy
+    cores=",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(2))
+    write(root/"input",[tcp_frame("203.0.113.1","192.0.2.2",1234,443,2,100)])
+    web_policy(root,1,[],acl=[dict(action="allow",cidr="203.0.113.1")])
+    with storage.connect(root) as c:
+        item=deepcopy(defense.read(c)["objects"][0])
+        releases.change(c,dict(op="publish",revision=0,draft=1,lanes=1,reason="baseline"),"admin")
+    releases.publish(root)
+    args=[str(exe),"--lcores",cores,"--no-huge","--no-pci","--no-shconf","-m","192",
+          "--vdev","net_pcap0,rx_pcap=input,tx_pcap=output,infinite_rx=1",
+          "--","--port","net_pcap0","--allow-remote","--defense-policy","policy"]
+    env=dict(os.environ,TG_OBJECT_SOCKET=str(root/"objects"),TG_DEFENSE_LIVE_FILE=str(root/releases.FILE))
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock, (root/"log").open("w+") as log:
+        sock.bind(str(root/"objects"));sock.settimeout(8)
+        with subprocess.Popen(args,cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT) as proc:
+            def wait_status(active,requested,state):
+                for _ in range(140):
+                    s=releases.status(root)
+                    if (s["active"],s["requested"],s["state"])==(active,requested,state):return
+                    if proc.poll() is not None:break
+                    time.sleep(.1)
+                raise AssertionError((active,requested,state,releases.status(root)))
+            def observe(denied):
+                for _ in range(8):
+                    _,rows=monitor.parse(sock.recv(16384))
+                    r=rows[0]
+                    if r[5]>0 and r[7]==(r[5] if denied else 0) and r[8]==0:return
+                raise AssertionError(("unexpected rule behavior",rows))
+            try:
+                wait_status(1,1,"applied");observe(False)
+                with storage.connect(root) as c:
+                    item["policy"]["acl"][0]["action"]="deny"
+                    defense.change(c,dict(kind="objects",op="save",revision=1,item=item))
+                    releases.change(c,dict(op="publish",revision=1,draft=2,lanes=1,reason="live deny"),"admin")
+                releases.publish(root)
+                wait_status(2,2,"applied");observe(True)
+                # An incompatible topology is rejected, leaving the previous ACL active.
+                with storage.connect(root) as c:
+                    item["cidr"]="192.0.2.3"
+                    defense.change(c,dict(kind="objects",op="save",revision=2,item=item))
+                    releases.change(c,dict(op="publish",revision=2,draft=3,lanes=1,reason="incompatible"),"admin")
+                releases.publish(root)
+                wait_status(2,3,"restart_required");observe(True)
+                with storage.connect(root) as c:
+                    releases.change(c,dict(op="rollback",revision=3,target=1,reason="rollback"),"admin")
+                releases.publish(root)
+                wait_status(4,4,"applied");observe(False)
+                assert (root/(releases.FILE+".accepted")).read_text().startswith("generation 4\n")
+            finally:
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=10)
+                log.seek(0);print(log.read()[-12000:])
+        assert proc.returncode==0
+
+
+with tempfile.TemporaryDirectory() as folder:
+    test_live_policy(Path(folder))

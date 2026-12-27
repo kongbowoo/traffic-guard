@@ -10,7 +10,7 @@
 <div id="console" hidden>
 <header><strong>◈ TrafficGuard</strong><span id="account"></span><button id="logout">退出</button></header>
 <main>
-<nav><button>流量报表</button><button>防护对象</button><button>防护监控</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
+<nav><button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
 <div class="row"><h1></h1><span id="node"></span></div>
 <section>
 <div class="row"><span id="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
@@ -133,6 +133,51 @@
   <small id="m-publish">控制面文件发布状态不代表数据面已加载。</small>
 </article>
 </section>
+<section id="incidents" hidden>
+<div class="m-toolbar">
+  <label>防护对象<select id="i-object"><option value="">全部对象</option></select></label>
+  <label>事件状态<select id="i-status"><option value="all">全部状态</option><option value="active">持续观察</option><option value="quiet">已恢复</option><option value="interrupted">采集不连续</option></select></label>
+  <button id="i-refresh">刷新</button>
+</div>
+<p id="i-summary" role="status"></p>
+<article>
+  <h2>事件列表</h2>
+  <p>相同对象、处置模式的异常窗口合并为事件。连续正常采样 30 秒后标记恢复；遥测中断不视为攻击结束。</p>
+  <div id="i-list" class="op-table"></div>
+  <div class="row op-pages"><button id="i-prev" class="secondary">上一页</button><span id="i-page"></span><button id="i-next" class="secondary">下一页</button></div>
+</article>
+<article id="i-detail" hidden>
+  <div class="row"><h2 id="i-title"></h2><button class="secondary" id="i-close">关闭详情</button></div>
+  <div id="i-info" class="op-grid"></div>
+  <h2>命中原因</h2><div id="i-causes" class="op-grid"></div>
+  <p>同一报文可能命中多种原因，分类计数不能相加。峰值为事件异常采样窗口中的总入方向流量，不代表攻击流量或攻击来源。</p>
+  <p id="i-ack-text"></p>
+  <form id="i-ack" hidden><label>研判说明<input name="note" required maxlength="120" placeholder="记录误报、攻击确认或后续处置"></label><button>标记已研判</button></form>
+</article>
+</section>
+<section id="releases" hidden>
+<div class="op-grid" id="r-cards"></div>
+<article>
+  <h2>发布防护策略</h2>
+  <p id="r-runtime" role="status"></p>
+  <p>保存对象或模板仅修改草稿；发布才会生成独立版本。在线更新支持限速和源 IP 黑白名单；变更对象集合、地址、顺序或 TCP 会话设置须重新部署。数据面拒绝不兼容版本并保留已接受策略。</p>
+  <form id="r-form" hidden>
+    <label>RX 工作核总数<input name="lanes" type="number" min="1" max="65535" value="1" required></label>
+    <label>发布原因<input name="reason" required maxlength="120" placeholder="例如 调整 API 网关限速阈值"></label>
+    <button>发布已保存的草稿</button>
+  </form>
+  <button class="secondary" id="r-refresh">刷新发布状态</button>
+</article>
+<article>
+  <h2>历史发布记录</h2>
+  <div id="r-history" class="op-table"></div>
+  <p>回滚会使用历史策略内容生成新的发布版本，不会覆盖当前编辑草稿。</p>
+</article>
+<dialog id="r-dialog"><form id="r-rollback">
+  <h2 id="r-target"></h2><label>回滚原因<input name="reason" required maxlength="120"></label>
+  <div class="row"><button type="button" class="secondary" id="r-cancel">取消</button><button>确认回滚</button></div>
+</form></dialog>
+</section>
 <section hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
 <form id="rule"><label>策略名<input name="name" required maxlength="32"></label>
 <label>监测指标<select name="metric"><option value="pps">总包速率 · pps</option><option value="bps">带宽 · bps</option><option value="tcp">TCP · pps</option><option value="udp">UDP · pps</option></select></label>
@@ -149,4 +194,4 @@
 <form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
 <label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
 <label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
-</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script></body></html>
+</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script></body></html>

@@ -1,4 +1,5 @@
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include "app/dataplane.h"
 #include "app/queue_plan.h"
 #include "dpdk_adapter.h"
@@ -40,7 +41,9 @@ struct lane {
     struct tg_tcp_table *sessions;
     bool enforce, object_metrics;
     const struct tg_blocklist *blocks, *pending_blocks;
-    atomic_bool block_pending;
+    atomic_bool block_pending, policy_pending;
+    const struct tg_def_config *pending_policy;
+    unsigned index, lanes;
     struct object_counters objects[TG_DEF_OBJECTS], object_snapshot[TG_DEF_OBJECTS];
     atomic_bool *running, *ready;
     uint16_t q;
@@ -119,6 +122,10 @@ static int poll_lane(void *arg)
         if (atomic_load_explicit(&l->block_pending,memory_order_acquire)) {
             l->blocks=l->pending_blocks;
             atomic_store_explicit(&l->block_pending,false,memory_order_release);
+        }
+        if (atomic_load_explicit(&l->policy_pending,memory_order_acquire)) {
+            tg_def_worker_apply(l->defense,l->pending_policy,l->index,l->lanes,monotonic_ns());
+            atomic_store_explicit(&l->policy_pending,false,memory_order_release);
         }
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
         c->rx += n;
@@ -322,6 +329,123 @@ static void refresh_blocks(struct lane *lanes,unsigned count,const struct tg_def
     printf("Timed blocklist published revision=%" PRIu64 "\n",banks[next].revision);
 }
 
+/* Policy bank lifetime is bounded by all worker acknowledgements. The
+ * startup TCP configuration never changes; its session table stays live. */
+struct live_policy {
+    struct tg_def_config bank[2];
+    unsigned active;
+    bool pending;
+    uint64_t applied, requested;
+    const char *path, *status, *accepted;
+    const char *state;
+};
+
+static void policy_status(const struct live_policy *p,unsigned count)
+{
+    if (!p->status) return;
+    char tmp[4096];
+    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",p->status);
+    if (n<0 || (size_t)n>=sizeof(tmp)) return;
+    int fd=mkstemp(tmp);
+    if (fd<0) return;
+    FILE *f=fdopen(fd,"w");
+    if (!f) { close(fd);unlink(tmp);return; }
+    int ok=fprintf(f,"TG-DEFENSE-STATUS 1 %jd %" PRIu64 " %" PRIu64 " %u %s\n",
+                   (intmax_t)time(NULL),p->applied,p->requested,count,p->state);
+    if (fclose(f) || ok<0 || rename(tmp,p->status)) unlink(tmp);
+}
+
+/* Store the parsed/validated candidate, not a second read of the mutable
+ * input file. On restart this retains the last accepted generation even if
+ * the latest request was rejected. */
+static int save_accepted(const struct live_policy *p,const struct tg_def_config *c,uint64_t rev)
+{
+    char tmp[4096];
+    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",p->accepted);
+    if (n<0 || (size_t)n>=sizeof(tmp)) return -1;
+    int fd=mkstemp(tmp);
+    if (fd<0) return -1;
+    FILE *f=fdopen(fd,"w");
+    if (!f) { close(fd);unlink(tmp);return -1; }
+    fprintf(f,"generation %" PRIu64 "\n",rev);
+    const char *scopes[]={"object","dst","src"};
+    for (unsigned i=0;i<c->objects;++i) {
+        const struct tg_def_object *o=&c->object[i];
+        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(o->network)};
+        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
+        fprintf(f,"object %s %s/%u\n",o->name,addr,o->prefix);
+    }
+    for (unsigned i=0;i<c->acl_rules;++i) {
+        const struct tg_def_acl *a=&c->acl[i];
+        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(a->network)};
+        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
+        fprintf(f,"acl %s %s %s/%u\n",c->object[a->object].name,
+                a->action==TG_DEF_ACCESS_ALLOW?"allow":"deny",addr,a->prefix);
+    }
+    for (unsigned i=0;i<c->rules;++i) {
+        const struct tg_def_rule *r=&c->rule[i];
+        fprintf(f,"limit %s %s %s %s %" PRIu64 "\n",c->object[r->object].name,
+                tg_def_selector_name(r->selector),scopes[r->scope],
+                r->unit==TG_DEF_PPS?"pps":"kbps",r->rate);
+    }
+    for (unsigned i=0;i<c->objects;++i) {
+        const struct tg_def_object *o=&c->object[i];
+        const struct tg_tcp_policy *t=&o->tcp;
+        if (!t->enabled) continue;
+        fprintf(f,"tcp_session %s %s %u %u %u\n",o->name,t->strict?"strict":"loose",
+                t->syn_seconds,t->idle_seconds,t->close_seconds);
+        for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
+            if (t->new_rate[j]) fprintf(f,"tcp_new %s %s %" PRIu64 "\n",o->name,scopes[j],t->new_rate[j]);
+            if (t->concurrent[j]) fprintf(f,"tcp_concurrent %s %s %u\n",o->name,scopes[j],t->concurrent[j]);
+        }
+    }
+    fprintf(f,"end %" PRIu64 "\n",rev);
+    int err=ferror(f) || fflush(f) || fsync(fd);
+    if (fclose(f)) err=1;
+    if (err || rename(tmp,p->accepted)) { unlink(tmp);return -1; }
+    return 0;
+}
+
+static void refresh_policy(struct live_policy *p,struct lane *lanes,unsigned count)
+{
+    if (!p->path) return;
+    if (p->pending) {
+        for (unsigned i=0;i<count;++i)
+            if (atomic_load_explicit(&lanes[i].policy_pending,memory_order_acquire)) return;
+        p->active=1-p->active;
+        p->applied=p->requested;
+        p->pending=false;
+        p->state="applied";
+        printf("Defense generation applied=%" PRIu64 "\n",p->applied);
+    }
+    unsigned next=1-p->active;
+    uint64_t revision=0;
+    char error[192];
+    if (access(p->path,F_OK)) {
+        p->state=p->applied?"applied":"idle";return;
+    }
+    if (tg_def_load_generation(p->path,&p->bank[next],&revision,error,sizeof(error))) {
+        p->requested=revision;p->state="invalid";return;
+    }
+    p->requested=revision;
+    if (revision<=p->applied) {
+        p->state=revision==p->applied?"applied":"stale";return;
+    }
+    if (!tg_def_hot_compatible(&p->bank[p->active],&p->bank[next])) {
+        p->state="restart_required";return;
+    }
+    if (tg_def_validate_lanes(&p->bank[next],count)) {
+        p->state="invalid_rate";return;
+    }
+    if (!monotonic_ns()) { p->state="invalid";return; }
+    if (save_accepted(p,&p->bank[next],revision)) { p->state="persist_failed";return; }
+    p->pending=true;p->state="pending";
+    for (unsigned i=0;i<count;++i) {
+        lanes[i].pending_policy=&p->bank[next];
+        atomic_store_explicit(&lanes[i].policy_pending,true,memory_order_release);
+    }
+}
+
 int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
            struct renderer *renderer)
 {
@@ -329,6 +453,18 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     const char *names[] = {o->port,o->peer};
     struct dpdk_context ports[2] = {0};
     struct tg_def_config policy;
+    struct live_policy live={.state="idle"};
+    char status_path[4096], accepted_path[4096];
+    live.path=o->defense_policy?getenv("TG_DEFENSE_LIVE_FILE"):NULL;
+    if (live.path && !*live.path) live.path=NULL;
+    if (live.path) {
+        int n=snprintf(status_path,sizeof(status_path),"%s.status",live.path);
+        if (n<0 || (size_t)n>=sizeof(status_path)) return EXIT_FAILURE;
+        live.status=status_path;
+        n=snprintf(accepted_path,sizeof(accepted_path),"%s.accepted",live.path);
+        if (n<0 || (size_t)n>=sizeof(accepted_path)) return EXIT_FAILURE;
+        live.accepted=accepted_path;
+    }
     struct tg_blocklist blocks[2]={0};
     unsigned block_active=0;
     const char *block_path=o->defense_policy?getenv("TG_BLOCKLIST_FILE"):NULL;
@@ -363,6 +499,31 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
             fprintf(stderr, "Defense policy rejected: %s\n", error);
             return EXIT_FAILURE;
         }
+        live.bank[0]=policy;
+        if (live.accepted && !access(live.accepted,F_OK)) {
+            if (tg_def_load_generation(live.accepted,&live.bank[1],&live.applied,error,sizeof(error)) ||
+                !tg_def_hot_compatible(&policy,&live.bank[1]) || tg_def_validate_lanes(&live.bank[1],count)) {
+                fprintf(stderr,"Accepted policy incompatible; review/reset accepted file before restart\n");
+                return EXIT_FAILURE;
+            }
+            live.active=1;live.requested=live.applied;live.state="applied";
+        }
+        if (live.path && !access(live.path,F_OK)) {
+            unsigned next=1-live.active;
+            if (tg_def_load_generation(live.path,&live.bank[next],&live.requested,error,sizeof(error)))
+                live.state="invalid";
+            else if (live.requested<=live.applied)
+                live.state=live.requested==live.applied?"applied":"stale";
+            else if (!tg_def_hot_compatible(&policy,&live.bank[next]))
+                live.state="restart_required";
+            else if (tg_def_validate_lanes(&live.bank[next],count))
+                live.state="invalid_rate";
+            else if (save_accepted(&live,&live.bank[next],live.requested))
+                live.state="persist_failed";
+            else {
+                live.active=next;live.applied=live.requested;live.state="applied";
+            }
+        }
         uint64_t now_ns = monotonic_ns();
         if (!now_ns) return EXIT_FAILURE;
         if (block_path && tg_block_load(block_path,&policy,(uint64_t)time(NULL),now_ns,&blocks[0]))
@@ -383,7 +544,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
             lanes[i].defense = rte_zmalloc_socket("defense", sizeof(struct tg_def_worker),
                                   RTE_CACHE_LINE_SIZE, sockets[assignment[i]]);
             if (!lanes[i].defense ||
-                tg_def_worker_init(lanes[i].defense, &policy, i, count,
+                tg_def_worker_init(lanes[i].defense, &live.bank[live.active], i, count,
                                    (uint32_t)rte_rand(), now_ns)) {
                 fprintf(stderr, "Defense policy rate or allocation rejected on lane %u\n", i);
                 goto done;
@@ -424,6 +585,8 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         l->running=running;
         atomic_init(&l->requested,false);
         atomic_init(&l->block_pending,false);
+        atomic_init(&l->policy_pending,false);
+        l->index=i;l->lanes=count;
         l->blocks=block_path?&blocks[block_active]:NULL;
         l->object_metrics=report.path!=NULL;
         if (count==1) {
@@ -439,12 +602,14 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     collector->current.timestamp = time(NULL);
     report.start=collector->current.timestamp;
     atomic_store(&ready,true);
+    policy_status(&live,count);
     puts("Dataplane ready");
     fflush(stdout);
     while (atomic_load(running)) {
         sleep(1);
         if (atomic_load(running) && (count>1 || report.path))
             aggregate(lanes,count,collector,o->defense_policy?&policy:NULL,&report);
+        if (live.path && atomic_load(running)) { refresh_policy(&live,lanes,count);policy_status(&live,count); }
         if (block_path && atomic_load(running)) refresh_blocks(lanes,count,&policy,block_path,blocks,&block_active);
         if (sessions && atomic_load(running)) {
             uint64_t now_ns = monotonic_ns();
@@ -469,24 +634,26 @@ done:
                    " state_miss=%" PRIu64 " unclassified=%" PRIu64 " acl_allow=%" PRIu64 " acl_deny=%" PRIu64 "\n",
                    l->in->port_name,l->q,l->counters.defense_hits,l->counters.policy_drop,
                    l->counters.state_miss,l->counters.unclassified,l->counters.acl_allow,l->counters.acl_deny);
-            for (unsigned id=0; id<policy.acl_rules; ++id) {
-                const struct tg_def_acl *r = &policy.acl[id];
+            const struct tg_def_config *current=l->defense->config;
+            for (unsigned id=0; id<current->acl_rules; ++id) {
+                const struct tg_def_acl *r = &current->acl[id];
                 printf("ACL_RULE port=%s q=%u id=%u object=%s src=%u.%u.%u.%u/%u action=%s matched=%" PRIu64 "\n",
-                       l->in->port_name,l->q,id,policy.object[r->object].name,
+                       l->in->port_name,l->q,id,current->object[r->object].name,
                        (unsigned)(r->network >> 24),(unsigned)((r->network >> 16) & 255),
                        (unsigned)((r->network >> 8) & 255),(unsigned)(r->network & 255),(unsigned)r->prefix,
                        r->action == TG_DEF_ACCESS_ALLOW ? "allow" : "deny",l->defense->acl_matches[id]);
             }
-            for (unsigned id=0; id<policy.rules; ++id) {
+            for (unsigned id=0; id<current->rules; ++id) {
                 const struct tg_def_rule_stats *s = &l->defense->stats[id];
                 printf("RULE port=%s q=%u id=%u object=%s selector=%s matched=%" PRIu64
                        " exceeded=%" PRIu64 " state_miss=%" PRIu64 "\n",
-                       l->in->port_name,l->q,id,policy.object[policy.rule[id].object].name,
-                       tg_def_selector_name(policy.rule[id].selector),s->matched,s->exceeded,s->state_miss);
+                       l->in->port_name,l->q,id,current->object[current->rule[id].object].name,
+                       tg_def_selector_name(current->rule[id].selector),s->matched,s->exceeded,s->state_miss);
             }
         }
     }
     if (sessions && launched) tcp_table_report(sessions);
+    live.state="stopped";policy_status(&live,count);
     rte_free(sessions);
     for (unsigned i=0; i<count; ++i) rte_free(lanes[i].defense);
     bool closed=true;

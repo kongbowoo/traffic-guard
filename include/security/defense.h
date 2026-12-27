@@ -101,8 +101,16 @@ struct tg_def_worker {
  * L4 fragments are classified separately and never interpreted as DNS/TCP. */
 bool tg_def_classify(const uint8_t *data, size_t prefix_len, size_t frame_len,
                      struct tg_def_packet *out);
-/* Startup-only strict config loader. Error includes line number if applicable. */
+/* Strict config loader. Error includes line number if applicable. */
 int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen);
+/* A live file has a mandatory generation/end pair of matching nonzero IDs.
+ * Compatibility keeps object indices/CIDRs and TCP state immutable. */
+int tg_def_load_generation(const char *, struct tg_def_config *, uint64_t *, char *, size_t);
+bool tg_def_hot_compatible(const struct tg_def_config *, const struct tg_def_config *);
+int tg_def_validate_lanes(const struct tg_def_config *, unsigned lanes);
+/* Called by the owning worker at a burst boundary, after validation. */
+void tg_def_worker_apply(struct tg_def_worker *, const struct tg_def_config *,
+                         unsigned lane, unsigned lanes, uint64_t now_ns);
 /* Split every configured rate across all RX lanes, conserving its budget.
  * Reject unsupported rates before admitting any traffic. */
 int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,

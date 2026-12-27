@@ -179,7 +179,7 @@ int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip)
     return best;
 }
 
-int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen)
+static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision, char *err, size_t errlen)
 {
     if (!path || !cfg) return -1;
     memset(cfg, 0, sizeof(*cfg));
@@ -191,6 +191,8 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
     char line[512], *v[7];
     const char *why = "invalid directive or field count";
     unsigned lineno = 0;
+    bool header = false, footer = false;
+    if (revision) *revision = 0;
     while (fgets(line, sizeof(line), f)) {
         ++lineno;
         if (!strchr(line, '\n') && !feof(f)) { why = "line too long"; goto bad; }
@@ -203,6 +205,22 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
             v[n++] = s;
         }
         if (!n) continue;
+        if (revision) {
+            uint64_t id;
+            if (!header) {
+                if (n != 2 || strcmp(v[0],"generation") || !parse_uint(v[1],&id) || !id) {
+                    why = "missing generation header"; goto bad;
+                }
+                *revision = id; header = true; continue;
+            }
+            if (footer) { why = "content after generation end"; goto bad; }
+            if (!strcmp(v[0],"end")) {
+                if (n != 2 || !parse_uint(v[1],&id) || id != *revision) {
+                    why = "generation end mismatch"; goto bad;
+                }
+                footer = true; continue;
+            }
+        }
         if (!strcmp(v[0], "object") && n == 3) {
             if (cfg->objects == TG_DEF_OBJECTS || !name_ok(v[1]) || lookup(cfg, v[1]) >= 0) {
                 why = "invalid/duplicate object name or capacity"; goto bad;
@@ -305,7 +323,7 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
             why = "invalid directive or field count"; goto bad;
         }
     }
-    if (ferror(f) || !cfg->objects) { why = "read error or empty policy"; goto bad; }
+    if (ferror(f) || !cfg->objects || (revision && !footer)) { why = "read error or empty policy"; goto bad; }
     for (unsigned i = 0; i < cfg->objects; ++i) {
         const struct tg_def_object *o = &cfg->object[i];
         if (!o->count && !o->tcp.enabled && !o->acl_count) { why = "object has no rules"; goto bad; }
@@ -321,6 +339,94 @@ bad:
     fclose(f);
     memset(cfg, 0, sizeof(*cfg));
     return -1;
+}
+
+int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen)
+{
+    return load(path,cfg,NULL,err,errlen);
+}
+
+int tg_def_load_generation(const char *path, struct tg_def_config *cfg,
+                           uint64_t *revision, char *err, size_t errlen)
+{
+    return revision ? load(path,cfg,revision,err,errlen) : -1;
+}
+
+bool tg_def_hot_compatible(const struct tg_def_config *a,const struct tg_def_config *b)
+{
+    if (a->objects != b->objects) return false;
+    for (unsigned i=0;i<a->objects;++i) {
+        const struct tg_def_object *x=&a->object[i], *y=&b->object[i];
+        const struct tg_tcp_policy *p=&x->tcp,*q=&y->tcp;
+        if (strcmp(x->name,y->name) || x->network!=y->network || x->mask!=y->mask ||
+            p->enabled!=q->enabled || p->strict!=q->strict || p->syn_seconds!=q->syn_seconds ||
+            p->idle_seconds!=q->idle_seconds || p->close_seconds!=q->close_seconds)
+            return false;
+        for (unsigned j=0;j<TG_DEF_SCOPES;++j)
+            if (p->new_rate[j]!=q->new_rate[j] || p->concurrent[j]!=q->concurrent[j])
+                return false;
+    }
+    return true;
+}
+
+int tg_def_validate_lanes(const struct tg_def_config *cfg,unsigned lanes)
+{
+    if (!lanes || !cfg->objects || cfg->rules>TG_DEF_RULES) return -1;
+    for (unsigned i=0;i<cfg->rules;++i) {
+        const struct tg_def_rule *r=&cfg->rule[i];
+        uint64_t rate=r->rate*(r->unit==TG_DEF_KBPS?125u:1u);
+        if (rate<lanes) return -1;
+        rate=rate/lanes+(rate%lanes!=0);
+        struct token_bucket trial;
+        if (token_bucket_init(&trial,rate,rate,0)) return -1;
+    }
+    return 0;
+}
+
+static bool same_rule(const struct tg_def_config *a,const struct tg_def_config *b,unsigned i)
+{
+    if (i>=a->rules || i>=b->rules) return false;
+    const struct tg_def_rule *x=&a->rule[i],*y=&b->rule[i];
+    return x->object==y->object && x->selector==y->selector && x->scope==y->scope && x->unit==y->unit;
+}
+
+static void update_bucket(struct token_bucket *b,uint64_t cap,uint64_t rate,uint64_t now)
+{
+    uint64_t balance=token_bucket_available(b,now);
+    token_bucket_init(b,cap,rate,now);
+    b->tokens=balance>cap?cap:balance;
+}
+
+void tg_def_worker_apply(struct tg_def_worker *w,const struct tg_def_config *cfg,
+                         unsigned lane,unsigned lanes,uint64_t now)
+{
+    const struct tg_def_config *old=w->config;
+    bool keep[TG_DEF_RULES]={0}, changed[TG_DEF_RULES]={0};
+    for (unsigned i=0;i<cfg->rules;++i) {
+        const struct tg_def_rule *r=&cfg->rule[i];
+        uint64_t total=r->rate*(r->unit==TG_DEF_KBPS?125u:1u);
+        uint64_t rate=total/lanes+(lane<total%lanes);
+        uint64_t cap=r->unit==TG_DEF_KBPS && rate<65535?65535:rate;
+        keep[i]=same_rule(old,cfg,i);
+        changed[i]=!keep[i] || rate!=w->lane_rate[i];
+        if (!keep[i]) {
+            token_bucket_init(&w->object_buckets[i],cap,rate,now);
+            w->stats[i]=(struct tg_def_rule_stats){0};
+        } else if (changed[i]) update_bucket(&w->object_buckets[i],cap,rate,now);
+        w->lane_rate[i]=rate;
+    }
+    for (unsigned set=0;set<TG_DEF_SETS;++set)
+        for (unsigned way=0;way<TG_DEF_WAYS;++way) {
+            struct tg_def_entry *e=&w->entries[set][way];
+            if (!e->used) continue;
+            unsigned i=e->rule;
+            if (!keep[i]) e->used=false;
+            else if (changed[i])
+                update_bucket(&e->bucket,w->object_buckets[i].capacity,w->lane_rate[i],now);
+        }
+    /* Per-rule ACL counters are generation-local; object totals remain continuous. */
+    memset(w->acl_matches,0,sizeof(w->acl_matches));
+    w->config=cfg;
 }
 
 int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,

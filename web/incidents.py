@@ -1,0 +1,114 @@
+"""Persistent object incident correlation, in the same transaction as raw samples.
+
+An incident is evidence of a policy hit or resource miss, not an assertion of
+an attack. Per-cause counts may overlap. No source attribution is inferred.
+"""
+import time
+import uuid
+import defense
+
+GAP = 30
+RETENTION = 90*86400
+COUNTERS = ("packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
+EVENT_FIELDS = ("id","object_id","cidr","mode","started","last_hit","last_seen","ended","outcome","windows",
+                *COUNTERS,"peak_pps","peak_bps")
+
+
+def append(c, rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault(tuple(row[1:4]), []).append(row)
+    for key, samples in groups.items():
+        cursor = c.execute("SELECT * FROM incident_cursor WHERE object_id=? AND cidr=? AND mode=?",key).fetchone()
+        last = cursor["last_seen"] if cursor else 0
+        quiet_since = cursor["quiet_since"] if cursor else None
+        event = None
+        if cursor and cursor["active_id"]:
+            row = c.execute("SELECT * FROM incidents WHERE id=?",(cursor["active_id"],)).fetchone()
+            if row:
+                event = {k:row[k] for k in EVENT_FIELDS}
+        dirty = {}
+        for t,_,_,_,dt,*values in sorted(samples,key=lambda r:r[0]):
+            # Deduplication happens at raw insert. Older delayed samples remain
+            # visible in raw history, but never rewrite an acknowledged lifecycle.
+            if t <= last:
+                continue
+            start = t-dt
+            if event and start-last > GAP:
+                event.update(ended=event["last_hit"],outcome="interrupted")
+                dirty[event["id"]]=event
+                event=None
+            if start>last:
+                quiet_since=None
+            last=t
+            abnormal=values[2]>0 or values[-1]>0
+            if abnormal:
+                quiet_since=None
+                if event is None:
+                    event=dict(id=uuid.uuid4().hex,object_id=key[0],cidr=key[1],mode=key[2],
+                               started=start,last_hit=t,last_seen=t,ended=None,outcome=None,windows=0,
+                               peak_pps=0.,peak_bps=0.,**dict.fromkeys(COUNTERS,0))
+                event["last_hit"]=t
+                event["windows"]+=1
+                for k,n in zip(COUNTERS,values):
+                    event[k]+=n
+                event["peak_pps"]=max(event["peak_pps"],values[0]/dt)
+                event["peak_bps"]=max(event["peak_bps"],8*values[1]/dt)
+            if event:
+                event["last_seen"]=t
+                dirty[event["id"]]=event
+                if not abnormal:
+                    if quiet_since is None:
+                        quiet_since=start
+                    if t-quiet_since>=GAP:
+                        event.update(ended=event["last_hit"],outcome="quiet")
+                        event=None
+                        quiet_since=None
+        for e in dirty.values():
+            updates=",".join(f"{k}=excluded.{k}" for k in EVENT_FIELDS[5:])
+            c.execute("INSERT INTO incidents("+",".join(EVENT_FIELDS)+") VALUES("+",".join("?" for _ in EVENT_FIELDS)+
+                      ") ON CONFLICT(id) DO UPDATE SET "+updates,[e[k] for k in EVENT_FIELDS])
+        c.execute("""INSERT INTO incident_cursor VALUES(?,?,?,?,?,?)
+          ON CONFLICT(object_id,cidr,mode) DO UPDATE SET last_seen=excluded.last_seen,active_id=excluded.active_id,quiet_since=excluded.quiet_since""",
+          (*key,last,event["id"] if event else None,quiet_since))
+
+
+def prune(c, now):
+    c.execute("DELETE FROM incident_cursor WHERE last_seen<?",(now-RETENTION,))
+    c.execute("DELETE FROM incidents WHERE last_seen<?",(now-RETENTION,))
+
+
+def report(c, data, now=None):
+    now=int(time.time()) if now is None else now
+    defense.require(isinstance(data,dict),"请求格式无效")
+    status=data.get("status","all")
+    key=data.get("object","")
+    defense.require(status in ("all","active","quiet","interrupted") and isinstance(key,str) and len(key)<=31,"筛选参数无效")
+    offset=defense.integer(data.get("offset",0),0,10000,"页偏移")
+    cutoff=now-GAP
+    clauses=["last_hit>=?"];args=[now-RETENTION]
+    if key:
+        clauses.append("object_id=?");args.append(key)
+    if status=="active":
+        clauses.append("ended IS NULL AND last_seen>=?");args.append(cutoff)
+    elif status=="quiet":
+        clauses.append("outcome='quiet'")
+    elif status=="interrupted":
+        clauses.append("(outcome='interrupted' OR (ended IS NULL AND last_seen<?))");args.append(cutoff)
+    where=" AND ".join(clauses)
+    rows=[dict(r) for r in c.execute("SELECT * FROM incidents WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
+    names={"obj_"+o["id"]:o["name"] for o in defense.read(c)["objects"]}
+    objects=[dict(id=r["object_id"],name=names.get(r["object_id"],r["object_id"])) for r in
+             c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500")]
+    for r in rows:
+        r["name"]=names.get(r["object_id"],r["object_id"])
+        r["status"]=r["outcome"] or ("active" if r["last_seen"]>=cutoff else "interrupted")
+    return dict(rows=rows[:50],more=len(rows)>50,offset=offset,objects=objects,now=now)
+
+
+def acknowledge(c, data, actor):
+    note=data.get("note")
+    defense.require(isinstance(note,str) and 1<=len(note.strip())<=120 and all(ord(ch)>=32 for ch in note),"请填写研判说明（1～120 字）")
+    if c.execute("UPDATE incidents SET ack_at=?,ack_by=?,ack_note=? WHERE id=? AND ack_at IS NULL",
+                 (int(time.time()),actor,note.strip(),data.get("id"))).rowcount!=1:
+        raise defense.Conflict("事件不存在或已研判，请刷新")

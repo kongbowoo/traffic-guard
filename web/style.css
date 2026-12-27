@@ -38,3 +38,12 @@ table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,
   #m-block label{flex-basis:100%}
   #m-block button{width:100%}
 }
+.op-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
+.op-grid>div{background:white;border:1px solid #e0e8ef;border-radius:9px;padding:12px;color:#526881;min-width:0}
+.op-grid b{font-size:19px;color:#172e45;overflow-wrap:anywhere}
+.op-table{overflow-x:auto}.op-pages{margin-top:14px}
+#i-detail form,#r-form,#r-rollback{border:0;padding:0;margin:12px 0}
+#r-dialog{border:1px solid #d1dce7;border-radius:12px;width:min(440px,92%)}
+#r-rollback{display:grid;align-items:stretch}#r-rollback h2{margin:0}
+#i-detail h2,#releases h2{margin-bottom:8px}
+@media(max-width:650px){.op-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.op-grid b{font-size:16px}#r-form button,#i-ack button{width:100%}}

@@ -5,6 +5,7 @@ import time
 
 import defense
 import storage
+import incidents
 
 FIELDS = ("dt","packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
 OBJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,31}")
@@ -39,6 +40,7 @@ def parse(data, now=None):
 
 def append(c, frames):
     bins = {}
+    accepted_rows = []
     for rows in frames:
         if not rows:
             continue
@@ -46,16 +48,18 @@ def append(c, frames):
         inserted = c.execute("INSERT INTO object_samples VALUES "+values+
                              " ON CONFLICT(t,object_id) DO NOTHING RETURNING t,object_id",
                              [v for row in rows for v in row]).fetchall()
-        if not storage.DSN:
-            continue
         accepted = {(r["t"],r["object_id"]) for r in inserted}
         for row in rows:
             if (row[0],row[1]) not in accepted:
+                continue
+            accepted_rows.append(row)
+            if not storage.DSN:
                 continue
             key = ((row[0]-1)//60*60+60,*row[1:4])
             sums = bins.setdefault(key,[0]*len(FIELDS))
             for i,value in enumerate(row[4:]):
                 sums[i] += value
+    incidents.append(c, accepted_rows)
     if storage.DSN and bins:
         values=",".join(["("+",".join(["?"]*14)+")"]*len(bins))
         update=",".join(f"{field}=a.{field}+excluded.{field}" for field in FIELDS)
@@ -64,6 +68,7 @@ def append(c, frames):
 
 
 def prune(c, now, days):
+    incidents.prune(c,now)
     if storage.DSN:
         c.execute("SELECT drop_chunks('object_samples', older_than => ?::bigint)",(now-86400,))
         c.execute("SELECT drop_chunks('object_m1', older_than => ?::bigint)",(now-90*86400,))

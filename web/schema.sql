@@ -25,3 +25,23 @@ CREATE TABLE IF NOT EXISTS temporary_blocks(
  object_id TEXT NOT NULL, cidr TEXT NOT NULL, src TEXT NOT NULL, created BIGINT NOT NULL,
  expires BIGINT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL,
  PRIMARY KEY(object_id,src));
+CREATE TABLE IF NOT EXISTS defense_release_state(id INTEGER PRIMARY KEY CHECK(id=1), revision BIGINT NOT NULL);
+INSERT INTO defense_release_state VALUES(1,0) ON CONFLICT(id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS defense_releases(
+ revision BIGINT PRIMARY KEY, catalog_revision BIGINT NOT NULL, lanes INTEGER NOT NULL,
+ config TEXT NOT NULL, created BIGINT NOT NULL, actor TEXT NOT NULL, reason TEXT NOT NULL,
+ rollback_of BIGINT);
+CREATE TABLE IF NOT EXISTS incidents(
+ id TEXT PRIMARY KEY, object_id TEXT NOT NULL, cidr TEXT NOT NULL, mode TEXT NOT NULL,
+ started BIGINT NOT NULL,last_hit BIGINT NOT NULL,last_seen BIGINT NOT NULL,
+ ended BIGINT, outcome TEXT, windows BIGINT NOT NULL,
+ packets BIGINT NOT NULL, bytes BIGINT NOT NULL, hits BIGINT NOT NULL,drops BIGINT NOT NULL,
+ rate_hits BIGINT NOT NULL,acl_hits BIGINT NOT NULL,block_hits BIGINT NOT NULL,
+ tcp_hits BIGINT NOT NULL,state_miss BIGINT NOT NULL,
+ peak_pps DOUBLE PRECISION NOT NULL,peak_bps DOUBLE PRECISION NOT NULL,
+ ack_at BIGINT,ack_by TEXT,ack_note TEXT);
+CREATE INDEX IF NOT EXISTS incident_recent ON incidents(last_hit DESC,id);
+CREATE INDEX IF NOT EXISTS incident_object ON incidents(object_id,cidr,last_hit DESC);
+CREATE TABLE IF NOT EXISTS incident_cursor(
+ object_id TEXT NOT NULL,cidr TEXT NOT NULL,mode TEXT NOT NULL,
+ last_seen BIGINT NOT NULL, active_id TEXT, quiet_since BIGINT, PRIMARY KEY(object_id,cidr,mode));

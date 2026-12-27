@@ -210,11 +210,52 @@ static void access_lists(void)
     CHECK(load(buffer) < 0);
 }
 
+static int generation(const char *text,struct tg_def_config *out,uint64_t *rev)
+{
+    char path[]="/tmp/tg-gen-XXXXXX",err[192];
+    int fd=mkstemp(path);
+    CHECK(fd>=0);
+    FILE *f=fdopen(fd,"w");
+    CHECK(f && fputs(text,f)>=0 && !fclose(f));
+    int rc=tg_def_load_generation(path,out,rev,err,sizeof(err));
+    CHECK(!unlink(path));
+    return rc;
+}
+
+static void hot_policy(void)
+{
+    static struct tg_def_config next;
+    uint64_t rev=0;
+    CHECK(!load("object a 192.0.2.2/32\nlimit a ip object pps 4\nlimit a ip src pps 4\n"));
+    CHECK(!tg_def_worker_init(&w[0],&cfg,0,2,1,0));
+    struct tg_def_packet p={.src=0xcb007101,.dst=0xc0000202,.ip_bytes=60,.categories=CAT(TG_DEF_IP)};
+    CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\n",&next,&rev)<0);
+    CHECK(generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\nend 3\n",&next,&rev)<0);
+    CHECK(!generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\nlimit a ip src pps 8\nacl a deny 203.0.113.9/32\nend 2\n",&next,&rev));
+    CHECK(rev==2 && tg_def_hot_compatible(&cfg,&next) && !tg_def_validate_lanes(&next,2));
+    CHECK(tg_def_validate_lanes(&next,9)<0);
+    tg_def_worker_apply(&w[0],&next,0,2,1);
+    CHECK(tg_def_evaluate(&w[0],&p,1,NULL,NULL)); /* exhausted tokens not reset */
+    CHECK(!tg_def_evaluate(&w[0],&p,1000000000,NULL,NULL));
+    p.src=0xcb007109;
+    CHECK(tg_def_access_check(&w[0],&p,0)==TG_DEF_ACCESS_DENY);
+    tg_def_worker_apply(&w[0],&cfg,0,2,1000000000);
+    CHECK(tg_def_access_check(&w[0],&p,0)==TG_DEF_ACCESS_NONE);
+    CHECK(!generation("generation 3\nobject a 192.0.2.3/32\nlimit a ip object pps 8\nend 3\n",&next,&rev));
+    CHECK(!tg_def_hot_compatible(&cfg,&next));
+    CHECK(!generation("generation 3\nobject a 192.0.2.2/32\ntcp_session a strict 5 60\nend 3\n",&next,&rev));
+    CHECK(!tg_def_hot_compatible(&cfg,&next));
+}
+
 int main(void)
 {
     classifier();
     policies();
     access_lists();
+    hot_policy();
     puts("defense classification, scope, split rate, byte budget, ACL and exhaustion: PASS");
     return 0;
 }
