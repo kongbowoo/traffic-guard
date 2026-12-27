@@ -68,10 +68,13 @@ def exercise(p, root):
     p.fill("#d-new-src", "20")
     p.click("#d-save")
     p.wait_for_selector("#d-list button:nth-child(2)")
+    p.locator("#notice").wait_for(state="hidden")
     for width in (1280, 390):
         p.set_viewport_size({"width": width, "height": 900})
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert p.evaluate("document.querySelector('#d-editor').scrollWidth <= document.querySelector('#d-editor').clientWidth")
+        p.evaluate("window.scrollTo(0,0)")
+        p.evaluate("document.fonts.ready")
         p.screenshot(path=f"console-{width}.png", full_page=True)
     p.click("#d-export")
     p.fill("#d-lanes", "4")
@@ -84,6 +87,11 @@ def exercise(p, root):
     assert text.count(" deny 203.0.113.0/24\n") == 2
     assert text.count(" allow 203.0.113.10/32\n") == 2
     p.click("#d-templates")
+    p.set_viewport_size({"width":1280,"height":900})
+    p.evaluate("window.scrollTo(0,0)")
+    assert p.locator(".d-acl-row").count() == 2
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.screenshot(path="console-template-1280.png",full_page=True)
     p.click("#d-delete")
     p.wait_for_selector("#d-list button", state="detached")
     p.click("#d-objects")

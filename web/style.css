@@ -1,4 +1,4 @@
-*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172e45;font:15px/1.6 system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172e45;font:15px/1.6 system-ui,"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif}
 [hidden]{display:none!important}header,.row,nav,form,#cards,#protocol{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 header{background:#10283f;color:white;padding:16px 5%}strong{font-size:21px;letter-spacing:.3px;margin-right:auto}
 main{width:min(1140px,92%);margin:auto;padding-bottom:50px}nav{margin:20px 0;border-bottom:1px solid #dae3ec;gap:4px}

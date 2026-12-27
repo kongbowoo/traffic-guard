@@ -105,11 +105,12 @@ const defenseView = (() => {
     remove.type='button'
     remove.hidden=!admin
     remove.onclick=()=>{row.remove();countAcl();setDirty()}
-    action.onchange=countAcl
+    function actionChanged(){row.dataset.action=action.value;countAcl()}
+    action.onchange=actionChanged
     row.append(control('名单类型',action),control('源 IPv4 地址或网段',cidr),remove)
     row.readRule=()=>({action:action.value,cidr:cidr.value.trim()})
     el('acl').append(row)
-    countAcl()
+    actionChanged()
     return cidr
   }
   // Canonicalize bare hosts and decimal prefix spelling for template merge.

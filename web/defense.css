@@ -38,6 +38,8 @@
 .d-block{padding-top:18px;margin:18px 0 12px;border-top:1px solid #e6edf2}
 .d-limit-row{grid-template-columns:1.5fr 1.2fr 1fr .85fr auto;margin-top:12px}
 .d-help{font-size:13px;line-height:1.6;margin:0 0 10px}
+#defense .d-acl-row[data-action=deny] select{border-left:3px solid #b24030;color:#9e3529}
+#defense .d-acl-row[data-action=allow] select{border-left:3px solid #19846f;color:#116b5a}
 .d-acl-row{grid-template-columns:minmax(125px,1fr) minmax(168px,1.6fr) auto;margin-top:10px}
 #d-acl.empty:before{content:'暂无名单，默认通过名单检查。';display:block;color:#607488;font-size:13px}
 #d-limits.empty:before{content:'可按协议和 IP 分别限制包速率或带宽。';display:block;color:#607488;font-size:13px}
