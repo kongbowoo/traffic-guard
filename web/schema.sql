@@ -9,3 +9,6 @@ CREATE TABLE IF NOT EXISTS alerts(t BIGINT, name TEXT, metric TEXT, value DOUBLE
 CREATE INDEX IF NOT EXISTS alert_time ON alerts(t);
 CREATE TABLE IF NOT EXISTS policy_state(id INTEGER PRIMARY KEY, revision BIGINT);
 INSERT INTO policy_state VALUES(1,1) ON CONFLICT(id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS defense_catalog(
+ id INTEGER PRIMARY KEY CHECK(id=1), revision BIGINT NOT NULL, document TEXT NOT NULL);
+INSERT INTO defense_catalog VALUES(1,0,'{"objects":[],"templates":[]}') ON CONFLICT(id) DO NOTHING;

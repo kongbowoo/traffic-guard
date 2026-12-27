@@ -1,0 +1,159 @@
+"""Validated, versioned DPDK configuration. Never changes a live process."""
+import ipaddress
+import json
+import re
+import secrets
+
+SELECTORS = (
+    "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
+    "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
+    "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
+)
+SCOPES = ("object", "dst", "src")
+MAX_RATE = (2**64 - 10**9) // 10**9  # per-lane token bucket upper bound
+
+
+class Invalid(ValueError):
+    pass
+
+
+class Conflict(Invalid):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Invalid(message)
+
+
+def integer(value, lo, hi, label):
+    require(type(value) is int and lo <= value <= hi, f"{label}应为 {lo} 至 {hi} 的整数")
+    return value
+
+
+def fields(data, keys):
+    require(isinstance(data, dict) and set(data) == set(keys), "配置字段不完整或存在未知字段")
+
+
+def validate_policy(policy):
+    fields(policy, ("limits", "tcp"))
+    limits, tcp = policy["limits"], policy["tcp"]
+    require(isinstance(limits, list) and len(limits) <= 128, "最多可配置 128 条限速策略")
+    require(limits or tcp is not None, "请添加限速策略或启用 TCP 会话管理")
+    seen = set()
+    for i, rule in enumerate(limits, 1):
+        fields(rule, ("selector", "scope", "unit", "rate"))
+        sel, scope, unit = rule["selector"], rule["scope"], rule["unit"]
+        require(sel in SELECTORS and scope in SCOPES and unit in ("pps", "kbps"),
+                f"第 {i} 条策略的协议、范围或单位无效")
+        key = sel, scope, unit
+        require(key not in seen, f"第 {i} 条策略的流量类型、范围和单位重复")
+        seen.add(key)
+        integer(rule["rate"], 1, MAX_RATE // (125 if unit == "kbps" else 1), f"第 {i} 条阈值")
+    if tcp is None:
+        return
+    fields(tcp, ("mode", "syn", "idle", "close", "new", "concurrent"))
+    require(tcp["mode"] in ("loose", "strict"), "TCP 会话模式无效")
+    for key, lo, hi in (("syn", 1, 120), ("idle", 1, 86400), ("close", 5, 300)):
+        integer(tcp[key], lo, hi, "TCP 超时")
+    for key, maximum in (("new", 10**9), ("concurrent", 32768)):
+        require(isinstance(tcp[key], dict), "TCP 连接限制格式无效")
+        for scope, value in tcp[key].items():
+            require(scope in SCOPES, "TCP 连接限制范围无效")
+            integer(value, 1, maximum, "TCP 连接限制")
+
+
+def validate_item(item, kind):
+    keys = ["id", "name", "policy"]
+    if kind == "objects":
+        keys.append("cidr")
+    fields(item, keys)
+    name = item["name"]
+    require(isinstance(name, str) and re.fullmatch(r"[\w.-](?:[\w. -]{0,30}[\w.-])?", name),
+            "名称须为 1 至 32 个字，可用中文、字母、数字、空格、点、横线和下划线")
+    if kind == "objects":
+        raw = item["cidr"]
+        require(isinstance(raw, str) and re.fullmatch(r"[0-9.]+(?:/[0-9]{1,2})?", raw),
+                "请填写 IPv4 地址或 CIDR 网段")
+        try:
+            item["cidr"] = str(ipaddress.IPv4Network(raw, strict=True))
+        except ValueError as exc:
+            raise Invalid("地址无效，网段请使用网络地址，如 192.0.2.0/24") from exc
+    validate_policy(item["policy"])
+
+
+def read(c):
+    row = c.execute("SELECT revision,document FROM defense_catalog WHERE id=1").fetchone()
+    return dict(revision=row["revision"], **json.loads(row["document"]))
+
+
+def check_revision(data, revision):
+    require(isinstance(data, dict), "配置请求格式无效")
+    if type(data.get("revision")) is not int or data["revision"] != revision:
+        raise Conflict("配置已被其他操作更新，请刷新后重新编辑")
+
+
+def change(c, data):
+    catalog = read(c)
+    revision = catalog.pop("revision")
+    check_revision(data, revision)
+    kind, op = data["kind"], data["op"]
+    require(kind in ("objects", "templates") and op in ("save", "delete"), "未知操作")
+    items = catalog[kind]
+    item = data["item"]
+    require(isinstance(item, dict), "缺少配置")
+    key = item["id"]
+    require(isinstance(key, str), "标识无效")
+    existing = next((x for x in items if x["id"] == key), None)
+    if op == "delete":
+        require(existing is not None, "记录已不存在")
+        items.remove(existing)
+    else:
+        validate_item(item, kind)
+        require(not key or existing is not None, "记录已不存在")
+        if existing:
+            items.remove(existing)
+        else:
+            item["id"] = secrets.token_hex(8)
+        require(all(x["name"] != item["name"] for x in items), "名称已存在")
+        if kind == "objects":
+            require(all(x["cidr"] != item["cidr"] for x in items), "该 IP 或网段已配置")
+        items.append(item)
+        items.sort(key=lambda x: x["name"])
+    require(len(catalog["objects"]) <= 32, "最多可保存 32 个防护对象")
+    require(len(catalog["templates"]) <= 64, "最多可保存 64 个模板")
+    require(sum(len(x["policy"]["limits"]) for x in catalog["objects"]) <= 128,
+            "所有对象合计不能超过 128 条限速策略")
+    updated = c.execute("""UPDATE defense_catalog SET revision=revision+1, document=?
+                           WHERE id=1 AND revision=?""",
+                        (json.dumps(catalog, ensure_ascii=False), revision))
+    if updated.rowcount != 1:
+        raise Conflict("保存冲突，请刷新后重试")
+    return dict(revision=revision+1, selected=item["id"], **catalog)
+
+
+def export(c, data):
+    catalog = read(c)
+    check_revision(data, catalog["revision"])
+    lanes = integer(data["lanes"], 1, 65535, "RX 工作核总数")
+    require(catalog["objects"], "请先保存防护对象")
+    lines = [f'# TrafficGuard revision {catalog["revision"]}, RX workers {lanes}']
+    for obj in catalog["objects"]:
+        validate_item(obj, "objects")
+        key = "obj_" + obj["id"]
+        require(re.fullmatch("obj_[a-f0-9]{16}", key), "对象标识无效")
+        lines += ["", "# " + obj["name"], f'object {key} {obj["cidr"]}']
+        policy = obj["policy"]
+        for rule in policy["limits"]:
+            rate = rule["rate"]
+            require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,
+                    f'{obj["name"]} 的 {rule["selector"]} 限速过低，无法分配给 {lanes} 个工作核')
+            lines.append(f'limit {key} {rule["selector"]} {rule["scope"]} {rule["unit"]} {rate}')
+        tcp = policy["tcp"]
+        if tcp is not None:
+            lines.append(f'tcp_session {key} {tcp["mode"]} {tcp["syn"]} {tcp["idle"]} {tcp["close"]}')
+            for metric in ("new", "concurrent"):
+                for scope in SCOPES:
+                    if scope in tcp[metric]:
+                        lines.append(f'tcp_{metric} {key} {scope} {tcp[metric][scope]}')
+    return {"config": "\n".join(lines) + "\n", "revision": catalog["revision"]}

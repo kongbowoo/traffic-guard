@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TrafficGuard · 管理控制台</title><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/defense.css">
 <body>
 <form id="login" hidden><strong>◈ TrafficGuard</strong><h1>登录管理控制台</h1>
 <label>用户名<input name="name" autocomplete="username" required></label>
@@ -9,7 +10,7 @@
 <div id="console" hidden>
 <header><strong>◈ TrafficGuard</strong><span id="account"></span><button id="logout">退出</button></header>
 <main>
-<nav><button>流量报表</button><button>防护策略</button><button>用户管理</button><button>系统参数</button></nav>
+<nav><button>流量报表</button><button>防护对象</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
 <div class="row"><h1></h1><span id="node"></span></div>
 <section>
 <div class="row"><span id="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
@@ -17,6 +18,87 @@
 <article><h2>平均带宽与峰值 · Mbps</h2><p id="peak"></p><canvas></canvas><div class="row" id="time"></div></article>
 <article><h2>协议分布 · 报文数</h2><div id="protocol"></div></article>
 <article><h2>阈值告警 · 最近 100 条</h2><div id="alerts"></div></article>
+</section>
+<section id="defense" hidden>
+  <div class="d-tools">
+    <div class="d-switch" role="group" aria-label="配置视图">
+      <button id="d-objects" aria-pressed="true">对象配置</button>
+      <button id="d-templates" aria-pressed="false">策略模板</button>
+    </div>
+    <span class="d-spacer"></span>
+    <small id="d-version"></small>
+    <button class="secondary" id="d-refresh">刷新</button>
+    <button class="secondary" id="d-export" hidden>导出配置</button>
+  </div>
+  <div id="d-work">
+    <aside>
+      <div class="d-line"><h2 id="d-heading">防护对象</h2><button id="d-add" hidden>＋ 新建对象</button></div>
+      <input id="d-search" type="search" aria-label="筛选列表" placeholder="搜索名称或地址">
+      <div id="d-list"></div>
+    </aside>
+    <div id="d-empty" hidden>暂无配置</div>
+    <form id="d-editor" hidden>
+      <div class="d-line"><h2 id="d-title"></h2><span id="d-dirty" hidden>未保存</span>
+        <button class="danger" id="d-delete" type="button">删除</button>
+      </div>
+      <fieldset id="d-fields">
+        <div class="d-grid">
+          <label><span id="d-name-label">对象名称</span><input id="d-name" required maxlength="32" placeholder="例如 线上 Web 服务"></label>
+          <label id="d-net">防护地址<input id="d-cidr" required placeholder="IPv4 地址或 CIDR 网段" spellcheck="false"></label>
+        </div>
+        <div class="d-apply" id="d-apply">
+          <label>复用策略模板<select id="d-source" aria-label="选择模板"></select></label>
+          <label>应用方式<select id="d-method"><option value="merge">合并，保留已有策略</option><option value="replace">替换全部策略</option></select></label>
+          <button id="d-apply-btn" type="button" class="secondary">应用模板</button>
+          <small>应用后可单独调整，模板后续修改不会自动同步。</small>
+        </div>
+        <div class="d-line d-block"><h2>流量限速 <small id="d-count"></small></h2>
+          <button class="secondary" id="d-limit" type="button">＋ 添加策略</button>
+        </div>
+        <div id="d-limits"></div>
+        <div class="d-line d-block">
+          <h2>TCP 会话管理</h2>
+          <label class="d-enable"><input id="d-tcp" type="checkbox">启用会话检测</label>
+        </div>
+        <div id="d-session" hidden>
+          <div class="d-grid">
+            <label>检测模式<select id="d-mode"><option value="loose">宽松</option><option value="strict">严格</option></select></label>
+            <label>半开超时（秒）<input type="number" id="d-syn" min="1" max="120" required></label>
+            <label>空闲超时（秒）<input type="number" id="d-idle" min="1" max="86400" required></label>
+            <label>关闭保留（秒）<input type="number" id="d-close" min="5" max="300" required></label>
+          </div>
+          <p id="d-risk" hidden>严格模式下，直路执行可能丢弃无会话报文。请先确认能看到双向握手。</p>
+          <div id="d-quotas"></div>
+        </div>
+      </fieldset>
+      <div class="d-actions">
+        <button type="button" id="d-copy" class="secondary">另存为模板</button>
+        <button type="button" id="d-create-from" class="secondary">用此模板新建对象</button>
+        <span class="d-spacer"></span>
+        <button type="button" id="d-reset" class="plain">取消修改</button>
+        <button id="d-save">保存对象</button>
+      </div>
+      <small id="d-hint"></small>
+    </form>
+  </div>
+  <dialog id="d-dialog" aria-labelledby="d-dialog-title">
+    <form id="d-dialog-form">
+      <div class="d-line"><h2 id="d-dialog-title"></h2><button class="plain" id="d-dismiss" type="button" aria-label="关闭">✕</button></div>
+      <div id="d-template-fields">
+        <label>模板名称<input id="d-template-name" maxlength="32" required placeholder="例如 Web 基础防护"></label>
+        <p>选择需要复用的策略。模板不包含对象名称和防护地址。</p>
+        <div id="d-choices"></div>
+      </div>
+      <div id="d-download-fields">
+        <label>RX 工作核总数<input type="number" min="1" max="65535" id="d-lanes" value="1" required></label>
+        <p>镜像填每口队列数，双向直路填两口队列数之和。导出全部已保存的对象。网段重叠时只匹配最长前缀，不叠加上级策略。</p>
+        <pre id="d-preview" tabindex="0"></pre>
+        <small>使用 --defense-policy 加载文件，建议先在 monitor 模式下验证。</small>
+      </div>
+      <p id="d-error" role="alert"></p>
+      <div class="d-actions"><button id="d-confirm"></button></div>
+    </form>
+  </dialog>
 </section>
 <section hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
 <form id="rule"><label>策略名<input name="name" required maxlength="32"></label>
@@ -34,4 +116,4 @@
 <form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
 <label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
 <label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
-</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script></body></html>
+</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script></body></html>

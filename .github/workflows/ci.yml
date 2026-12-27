@@ -37,13 +37,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check management UI
-        run: node --check web/app.js
+        run: |
+          node --check web/app.js
+          node --check web/defense.js
       - name: Build C policy library
         run: |
           mkdir -p build
           cc -O3 -Wall -Wextra -Werror -fPIC -shared -Iinclude src/security/{threshold,detection}.c -o build/libtg_policy.so
       - name: Test roles, policy recovery, reports and C snapshot transport
         run: TG_PROCESS_TEST=1 python3 -m unittest discover -s web
+      - name: Exercise object and template editors in Chrome
+        run: |
+          python3 -m pip install playwright
+          python3 tests/console_smoke.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: defense-console
+          path: console-*.png
       - name: Benchmark SQLite
         run: |
           set -o pipefail

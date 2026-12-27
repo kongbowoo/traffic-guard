@@ -19,6 +19,8 @@ class Console(unittest.TestCase):
         self.secret = "test-only-secret"
         if app.storage.DSN:
             with app.db() as c:
+                c.execute("UPDATE defense_catalog SET revision=0,document=? WHERE id=1",
+                          (json.dumps({"templates": [], "objects": []}),))
                 for table in ["users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
@@ -45,6 +47,7 @@ class Console(unittest.TestCase):
 
     def test_permissions(self):
         self.post("report", 401, span=900)
+        self.post("defense", 401)
         self.post("login", 403, origin="https://example.org")
         self.post("login", name="admin", password=self.secret)
         self.post("user", 400, name="admin", role="viewer", enabled=1, password="")
@@ -52,7 +55,8 @@ class Console(unittest.TestCase):
         admin = self.cookie
         self.post("login", name="reader", password=self.secret)
         self.assertEqual(self.post("report", span=900)["users"], [])
-        for action in ("user","settings","rule","remove"):
+        self.assertEqual(self.post("defense")["objects"], [])
+        for action in ("user","settings","rule","remove","defense/change","defense/export"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
@@ -80,3 +84,71 @@ class Console(unittest.TestCase):
         self.post("remove", name="tcp")
         self.post("logout")
         self.post("report", 401, span=900)
+
+    def test_template_snapshots(self):
+        self.post("login", name="admin", password=self.secret)
+        rule = dict(selector="syn", scope="dst", unit="pps", rate=100)
+        tcp = dict(mode="loose", syn=10, idle=120, close=10,
+                   new={"src": 30}, concurrent={"object": 500})
+        template = dict(id="", name="网站基础", policy=dict(limits=[rule], tcp=tcp))
+        def save(revision, kind, item):
+            return self.post("defense/change", revision=revision, kind=kind, op="save", item=item)
+        template = save(0, "templates", template)["templates"][0]
+        self.post("defense/export", 400, lanes=1, revision=1)
+        for i in (1, 2):
+            save(i, "objects", dict(id="", name=f"站点{i}", cidr=f"192.0.2.{i}",
+                                    policy=template["policy"]))
+        template["policy"]["tcp"]["mode"] = "strict"
+        result = save(3, "templates", template)
+        self.assertEqual(result["objects"][1]["policy"]["tcp"]["mode"], "loose")
+        first = result["objects"][0]
+        first["policy"]["limits"][0]["rate"] = 60
+        save(4, "objects", first)
+        self.post("defense/change", 409, revision=4, kind="objects", op="save", item=first)
+        self.post("defense/change", revision=5, kind="templates", op="delete", item={"id":template["id"]})
+        app.setup()
+        catalog = self.post("defense")
+        self.assertEqual(catalog["templates"], [])
+        self.assertEqual(catalog["revision"], 6)
+        self.post("defense/export", 409, lanes=4, revision=5)
+        for lanes in (0, True, 61):
+            self.post("defense/export", 400, revision=6, lanes=lanes)
+        conf = self.post("defense/export", revision=6, lanes=4)["config"]
+        self.assertNotIn("网站基础", conf)
+        self.assertEqual(conf.count("\nobject "), 2)
+        for i, obj in enumerate(catalog["objects"], 1):
+            key = "obj_" + obj["id"]
+            self.assertIn(f"object {key} 192.0.2.{i}/32\n", conf)
+            self.assertIn(f"limit {key} syn dst pps {60 if i == 1 else 100}\n", conf)
+            self.assertIn(f"tcp_session {key} loose 10 120 10\n", conf)
+            self.assertIn(f"tcp_new {key} src 30\n", conf)
+            self.assertIn(f"tcp_concurrent {key} object 500\n", conf)
+        self.post("defense/change", revision=6, kind="objects", op="delete", item={"id":first["id"]})
+        self.assertNotIn("192.0.2.1/", self.post("defense/export", revision=7, lanes=1)["config"])
+
+    def test_defense_validation(self):
+        self.post("login", name="admin", password=self.secret)
+        rule = dict(selector="ip", scope="object", unit="kbps", rate=100)
+        policy = dict(limits=[rule], tcp=None)
+        obj = dict(id="", name="服务", cidr="192.0.2.0/24", policy=policy)
+        def save(item, code=400, revision=0):
+            self.post("defense/change", code, revision=revision, kind="objects", op="save", item=item)
+        for address in ["192.0.2.1/24", "::1", "bad", "192.0.2.1\n"]:
+            save(dict(obj, cidr=address))
+        save(dict(obj, name="bad\n#"))
+        save(dict(obj, id="unknown"))
+        for limits in [[], [rule, rule], [dict(rule, rate=True)], [dict(rule, rate=0)],
+                       [dict(rule, selector="unknown")], [dict(rule, rate=147573953)]]:
+            save(dict(obj, policy=dict(limits=limits, tcp=None)))
+        tcp = dict(mode="strict", syn=1, idle=10, close=5, new={}, concurrent={})
+        for bad in [dict(tcp, close=4), dict(tcp, new={"bad": 3}),
+                    dict(tcp, concurrent={"dst": 32769}), dict(tcp, mode="bad")]:
+            save(dict(obj, policy=dict(policy, tcp=bad)))
+        rules = [dict(selector=s, scope=k, unit=u, rate=100) for s in app.defense.SELECTORS
+                 for k in app.defense.SCOPES for u in ("kbps", "pps")]
+        save(dict(obj, policy=dict(policy, limits=rules)), 200)
+        save(dict(obj, name="重复网段"), revision=1)
+        save(dict(obj, cidr="192.0.2.1"), revision=1)
+        save(dict(obj, cidr="192.0.2.1", name="超过上限",
+                  policy=dict(policy, limits=rules[:9])), revision=1)
+        self.assertEqual(self.post("defense")["revision"], 1)

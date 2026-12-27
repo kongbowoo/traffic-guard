@@ -7,6 +7,7 @@ import re
 import secrets
 import fcntl
 import collector
+import defense
 import policy
 import storage
 import sqlite3
@@ -127,7 +128,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in (f"127.0.0.1:{PORT}",f"localhost:{PORT}")
 
     def do_GET(self):
-        files = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+        files = {"/defense.js":("defense.js","text/javascript"),
+                 "/defense.css":("defense.css","text/css"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
                  "/style.css":("style.css","text/css")}
         if not self.valid_host() or self.path not in files:
             return self.send(404,{})
@@ -140,13 +142,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403,{})
         try:
             length = int(self.headers["Content-Length"])
-            if not 0 < length <= 4096:
+            if not 0 < length <= (32768 if self.path == "/defense/change" else 4096):
                 raise ValueError
             d = json.loads(self.rfile.read(length))
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path == "/report":
+                if self.path in ("/report", "/defense", "/defense/export"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -171,12 +173,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(401,{})
                 if self.path == "/report":
                     result = report(c,d["span"],user)
+                elif self.path == "/defense":
+                    result = defense.read(c)
+                elif user["role"] == "admin" and self.path == "/defense/change":
+                    result = defense.change(c, d)
+                elif user["role"] == "admin" and self.path == "/defense/export":
+                    result = defense.export(c, d)
                 elif user["role"] == "admin":
                     change(c,self.path[1:],d,user["name"])
                     result = {}
                 else:
                     return self.send(403,{})
             self.send(200,result)
+        except defense.Conflict as exc:
+            self.send(409, {"error":str(exc)})
+        except defense.Invalid as exc:
+            self.send(400, {"error":str(exc)})
         except (KeyError,TypeError,ValueError,sqlite3.ProgrammingError,RecursionError):
             self.send(400,{})
         except storage.ERRORS:

@@ -1,0 +1,352 @@
+'use strict'
+const defenseView = (() => {
+  const el = id => document.getElementById('d-'+id)
+  const selectors = {
+    ip:'全部 IPv4',tcp:'全部 TCP',syn:'TCP SYN',syn_ack:'TCP SYN-ACK',ack:'TCP ACK',
+    fin_rst:'TCP FIN / RST',tcp_malformed:'TCP 异常报文',tcp_frag:'TCP 分片',
+    udp_all:'全部 UDP',udp:'普通 UDP',udp_frag:'UDP 分片',icmp:'ICMP',other:'其他 IP 协议',
+    dns_query:'DNS 请求',dns_reply:'DNS 应答',dns_short:'DNS 长度异常',
+    http_port:'HTTP · TCP 80',tls_port:'TLS · TCP 443',quic_port:'QUIC · UDP 443',sip_port:'SIP · 5060'
+  }
+  const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
+  const units = {pps:'包/秒',kbps:'Kbps'}
+  const quotas = {new:'新建连接/秒',concurrent:'并发连接数'}
+  const blank = () => ({limits:[],tcp:null})
+  const editor = el('editor'), dialog = el('dialog')
+  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false
+  const objects = () => kind==='objects'
+  const type = () => objects()?'对象':'模板'
+  const current = () => catalog[kind].find(x=>x.id===selected)
+  const create = (tag,text,cls) => {
+    const node=document.createElement(tag)
+    if(text!==undefined)node.textContent=text
+    if(cls)node.className=cls
+    return node
+  }
+  const control = (title,node) => {
+    const label=create('label',title)
+    label.append(node)
+    return label
+  }
+  function select(options,value){
+    const node=create('select')
+    for(const [k,v] of Object.entries(options))node.add(new Option(v,k))
+    node.value=value
+    return node
+  }
+  function number(max,required=false){
+    const node=create('input')
+    node.type='number'
+    node.min=1
+    node.max=max
+    node.required=required
+    if(!required)node.placeholder='不限'
+    return node
+  }
+  for(const [scope,label] of Object.entries(scopes)){
+    const row=create('div',undefined,'d-quota')
+    row.append(create('span',label))
+    for(const [key,title] of Object.entries(quotas)){
+      const input=number(key==='new'?1e9:32768)
+      input.id='d-'+key+'-'+scope
+      input.setAttribute('aria-label',label+' · '+title)
+      row.append(control(title,input))
+    }
+    el('quotas').append(row)
+  }
+  function setDirty(value=true){
+    dirty=value
+    el('dirty').hidden=!value
+    el('reset').hidden=!value
+    el('create-from').disabled=value
+    el('export').disabled=value || !catalog.objects.length
+  }
+  function canLeave(){
+    return !busy && (!dirty || confirm('放弃当前未保存的修改？'))
+  }
+  window.addEventListener('beforeunload',e=>{
+    if(dirty){e.preventDefault();e.returnValue=''}
+  })
+  function showList(){
+    const query=el('search').value.trim().toLowerCase()
+    const records=catalog[kind].filter(x=>(x.name+' '+(x.cidr||'')).toLowerCase().includes(query))
+    const list=el('list')
+    list.replaceChildren()
+    el('heading').textContent=(objects()?'防护对象':'策略模板')+' · '+catalog[kind].length
+    if(!records.length)list.append(create('p',query?'没有匹配的记录':'暂无'+type()))
+    for(const x of records){
+      const b=create('button')
+      b.setAttribute('aria-pressed',String(selected===x.id))
+      b.append(create('span',x.name))
+      if(objects())b.append(create('small',x.cidr))
+      b.append(create('small',x.policy.limits.length+' 条限速'+(x.policy.tcp?' · TCP 会话':'')))
+      b.onclick=()=>{if(x.id!==selected && canLeave())edit(x)}
+      list.append(b)
+    }
+  }
+  function countLimits(){
+    const n=el('limits').childElementCount
+    el('count').textContent=n+' 条'
+    el('limit').disabled=n>=128
+    el('limits').classList.toggle('empty',!n)
+  }
+  function addLimit(rule){
+    const row=create('div',undefined,'d-limit-row')
+    const category=select(selectors,rule?.selector||'ip')
+    const scope=select(scopes,rule?.scope||'object')
+    const unit=select(units,rule?.unit||'pps')
+    const rate=number(18446744072,true)
+    rate.placeholder='填写阈值'
+    rate.value=rule?.rate??''
+    function unitChanged(){rate.max=unit.value==='pps'?18446744072:147573952}
+    unit.onchange=unitChanged
+    unitChanged()
+    const remove=create('button','移除','danger')
+    remove.type='button'
+    remove.hidden=!admin
+    remove.onclick=()=>{row.remove();countLimits();setDirty()}
+    row.append(control('流量类型',category),control('生效范围',scope),
+               control('阈值',rate),control('单位',unit),remove)
+    row.readRule=()=>({selector:category.value,scope:scope.value,unit:unit.value,rate:rate.valueAsNumber})
+    el('limits').append(row)
+    countLimits()
+    return category
+  }
+  function showSession(){
+    const enabled=el('tcp').checked
+    el('session').hidden=!enabled
+    el('session').querySelectorAll('input,select').forEach(x=>x.disabled=!enabled)
+    el('risk').hidden=el('mode').value!=='strict'
+  }
+  function putPolicy(policy){
+    el('limits').replaceChildren()
+    for(const rule of policy.limits)addLimit(rule)
+    countLimits()
+    el('tcp').checked=!!policy.tcp
+    const tcp=policy.tcp || {mode:'loose',syn:10,idle:120,close:30,new:{},concurrent:{}}
+    for(const k of ['mode','syn','idle','close'])el(k).value=tcp[k]
+    for(const scope in scopes)for(const k in quotas)el(k+'-'+scope).value=tcp[k][scope]??''
+    showSession()
+  }
+  function readPolicy(){
+    const limits=[...el('limits').children].map(x=>x.readRule())
+    let tcp=null
+    if(el('tcp').checked){
+      tcp={mode:el('mode').value,new:{},concurrent:{}}
+      for(const k of ['syn','idle','close'])tcp[k]=el(k).valueAsNumber
+      for(const scope in scopes)for(const k in quotas){
+        const input=el(k+'-'+scope)
+        if(input.value!=='')tcp[k][scope]=input.valueAsNumber
+      }
+    }
+    return {limits,tcp}
+  }
+  function updateCatalog(data){
+    catalog=data
+    el('version').textContent='配置版本 '+catalog.revision
+    el('source').replaceChildren(new Option('选择模板',''))
+    for(const t of catalog.templates)el('source').add(new Option(t.name,t.id))
+    el('apply-btn').disabled=true
+    el('apply').hidden=!admin || !objects() || !catalog.templates.length
+    showList()
+  }
+  function edit(record,policy=blank()){
+    selected=record?.id||''
+    for(const k of ['objects','templates'])el(k).setAttribute('aria-pressed',String(kind===k))
+    el('search').placeholder=objects()?'搜索名称或地址':'搜索模板'
+    el('add').textContent='＋ 新建'+type()
+    el('add').hidden=!admin
+    el('export').hidden=!admin
+    editor.hidden=!record&&!admin
+    el('empty').hidden=!editor.hidden
+    el('empty').textContent='暂无'+type()
+    el('title').textContent=(record?(admin?'编辑':'查看'):'新建')+type()
+    el('name-label').textContent=type()+'名称'
+    el('name').placeholder=objects()?'例如 线上 Web 服务':'例如 Web 基础防护'
+    el('name').value=record?.name||''
+    el('net').hidden=!objects()
+    el('cidr').disabled=!objects()
+    el('cidr').value=record?.cidr||''
+    el('fields').disabled=!admin
+    for(const k of ['copy','limit','save'])el(k).hidden=!admin
+    el('save').textContent='保存'+type()
+    el('delete').hidden=!record||!admin
+    el('create-from').hidden=objects()||!admin||!record
+    el('hint').textContent=objects()?'保存仅更新管理端。导出配置并在 DPDK 启动时加载后生效。':
+      '模板只保存策略组合。修改或删除模板不会影响已应用的对象。'
+    el('method').value='merge'
+    putPolicy(record?.policy||policy)
+    updateCatalog(catalog)
+    setDirty(false)
+  }
+  function switchTo(next,id){
+    kind=next
+    el('search').value=''
+    edit(catalog[kind].find(x=>x.id===id)||catalog[kind][0])
+  }
+  async function perform(fn){
+    if(busy)return
+    busy=true
+    el('work').inert=true
+    el('dialog-form').inert=true
+    try{await fn()}catch(e){
+      if(dialog.open)el('error').textContent=e.message
+      else notice(e.message)
+    }finally{
+      busy=false
+      el('work').inert=false
+      el('dialog-form').inert=false
+    }
+  }
+  function load(){
+    return perform(async()=>{
+      catalog=await api('defense',{})
+      admin=state.user.role==='admin'
+      switchTo(kind,selected)
+    })
+  }
+  async function change(op,target,item){
+    return api('defense/change',{op,kind:target,item,revision:catalog.revision})
+  }
+  el('refresh').onclick=()=>{if(canLeave())load()}
+  for(const tab of ['objects','templates'])el(tab).onclick=()=>{
+    if(catalog&&tab!==kind&&canLeave())switchTo(tab)
+  }
+  el('add').onclick=()=>{
+    if(catalog&&canLeave()){el('search').value='';edit();el('name').focus()}
+  }
+  el('search').oninput=()=>{if(catalog)showList()}
+  el('limit').onclick=()=>{addLimit().focus();setDirty()}
+  el('tcp').onchange=showSession
+  el('mode').onchange=showSession
+  editor.oninput=e=>{
+    if(!e.target.closest('#d-apply'))setDirty()
+  }
+  el('reset').onclick=()=>{if(canLeave())edit(current())}
+  el('source').onchange=()=>{el('apply-btn').disabled=!el('source').value}
+  el('apply-btn').onclick=()=>{
+    const t=catalog.templates.find(x=>x.id===el('source').value)
+    if(!t)return
+    let incoming=structuredClone(t.policy)
+    if(el('method').value==='replace'){
+      if(!confirm('使用“'+t.name+'”替换当前全部策略？保存对象后才会写入配置。'))return
+    }else{
+      const local=readPolicy()
+      const key=x=>[x.selector,x.scope,x.unit].join('/')
+      const seen=new Set(local.limits.map(key))
+      for(const r of incoming.limits)if(!seen.has(key(r)))local.limits.push(r)
+      if(local.limits.length>128)return notice('合并后超过 128 条限速策略')
+      if(local.tcp && incoming.tcp){
+        for(const k in quotas)local.tcp[k]={...incoming.tcp[k],...local.tcp[k]}
+      }else local.tcp??=incoming.tcp
+      incoming=local
+    }
+    putPolicy(incoming)
+    setDirty()
+    notice('已应用“'+t.name+'”，请核对并保存对象')
+  }
+  el('create-from').onclick=()=>{
+    const policy=current().policy
+    kind='objects'
+    el('search').value=''
+    edit(null,policy)
+    setDirty()
+    el('name').focus()
+  }
+  editor.onsubmit=e=>{
+    e.preventDefault()
+    const item={id:selected,name:el('name').value.trim(),policy:readPolicy()}
+    if(objects())item.cidr=el('cidr').value.trim()
+    perform(async()=>{
+      catalog=await change('save',kind,item)
+      switchTo(kind,catalog.selected)
+      notice(type()+'已保存')
+    })
+  }
+  el('delete').onclick=()=>{
+    if(!confirm('删除'+type()+'“'+current().name+'”？'+(objects()?'下次导出将不再包含该对象。':'已应用的对象保持不变。')))return
+    perform(async()=>{
+      catalog=await change('delete',kind,{id:selected})
+      switchTo(kind)
+      notice('已删除')
+    })
+  }
+  function openDialog(copy){
+    el('template-fields').hidden=!copy
+    el('download-fields').hidden=copy
+    el('lanes').disabled=copy
+    el('template-name').disabled=!copy
+    el('error').textContent=''
+    el('dialog-title').textContent=copy?'另存为策略模板':'导出 DPDK 配置'
+    el('confirm').textContent=copy?'保存模板':'下载 .conf'
+    dialog.showModal()
+  }
+  el('dismiss').onclick=()=>dialog.close()
+  el('copy').onclick=()=>{
+    const {limits,tcp}=readPolicy()
+    if(!limits.length&&!tcp)return notice('请先配置策略')
+    const choices=el('choices')
+    choices.replaceChildren()
+    function choice(index,summary){
+      const cb=create('input')
+      cb.type='checkbox'
+      cb.checked=true
+      cb.value=index
+      const label=create('label')
+      label.append(cb,create('span',summary))
+      choices.append(label)
+    }
+    limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · ')))
+    if(tcp)choice('tcp','TCP 会话管理及连接限制')
+    el('template-name').value=''
+    openDialog(true)
+    el('template-name').focus()
+  }
+  el('export').onclick=()=>{
+    if(!catalog || dirty || busy)return
+    el('preview').textContent=''
+    openDialog(false)
+    preview()
+  }
+  let serial=0
+  async function preview(){
+    const id=++serial
+    el('confirm').disabled=true
+    el('preview').textContent=''
+    el('error').textContent=''
+    if(!el('lanes').checkValidity())return
+    try{
+      const r=await api('defense/export',{revision:catalog.revision,lanes:el('lanes').valueAsNumber})
+      if(id!==serial)return
+      el('preview').textContent=r.config
+      el('confirm').disabled=false
+    }catch(e){if(id===serial)el('error').textContent=e.message}
+  }
+  el('lanes').oninput=preview
+  dialog.onclose=()=>{serial++;el('confirm').disabled=false}
+  el('dialog-form').onsubmit=e=>{
+    e.preventDefault()
+    if(el('template-fields').hidden){
+      const config=el('preview').textContent
+      if(!config)return
+      const a=create('a')
+      a.href=URL.createObjectURL(new Blob([config],{type:'text/plain'}))
+      a.download='traffic-guard-v'+catalog.revision+'.conf'
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+      dialog.close()
+      return
+    }
+    const selectedRules=new Set(all('#d-choices input:checked').map(x=>x.value))
+    const policy=readPolicy()
+    policy.limits=policy.limits.filter((_,i)=>selectedRules.has(String(i)))
+    if(!selectedRules.has('tcp'))policy.tcp=null
+    const item={id:'',name:el('template-name').value.trim(),policy}
+    perform(async()=>{
+      updateCatalog(await change('save','templates',item))
+      dialog.close()
+      notice('模板已保存，当前'+type()+'保持不变')
+    })
+  }
+  return {open(){if(!catalog)load()}}
+})()

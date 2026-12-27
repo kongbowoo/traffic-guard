@@ -19,6 +19,10 @@ async function api(path,data){
     if(state) location.reload()
     if(path==='report') return null
   }
+  if(!r.ok && path.startsWith('defense')){
+    const data=await r.json()
+    throw Error(data.error || '操作失败，请检查权限和配置参数')
+  }
   if(!r.ok) throw Error(path==='login'?'用户名或密码错误':'操作失败，请检查权限、名称、密码和参数范围')
   return r.json()
 }
@@ -27,6 +31,7 @@ function page(i){
   all('nav button').forEach((el,j)=>el.classList.toggle('active',i===j))
   $('main h1').textContent=all('nav button')[i].textContent
   if(!i && state) draw()
+  if(i===1) defenseView.open()
 }
 all('nav button').forEach((el,i)=>el.onclick=()=>page(i))
 function fill(form,data){
@@ -95,7 +100,7 @@ function render(initial){
   $('#console').hidden=false
   $('#account').textContent=user.name+' · '+(admin?'管理员':'只读')
   $('#node').textContent=settings.title
-  all('nav button').forEach((b,i)=>b.hidden=!admin && i>1)
+  all('nav button').forEach((b,i)=>b.hidden=!admin && i>2)
   $('#rule').hidden=!admin
   $('#revision').textContent='已保存版本 '+state.revision+' · 最近加载版本 '+(state.applied||'暂无')+' · 最多启用 16 条规则'
   $('#retention').textContent=state.timescale?'保留天数仅适用于告警。时序数据按各级保留策略自动清理。':'缩短保留时间将清理过期流量和告警记录。'
@@ -140,7 +145,7 @@ async function refresh(){
 }
 $('#span').onchange=refresh
 $('#logout').onclick=async()=>{await api('logout',{});location.reload()}
-for(const form of all('form'))form.onsubmit=async e=>{
+for(const form of all('form:not(#d-editor):not(#d-dialog-form)'))form.onsubmit=async e=>{
   e.preventDefault()
   const d=Object.fromEntries(new FormData(form))
   for(const k of ['enabled','threshold','refresh','days'])if(k in d)d[k]=Number(d[k])

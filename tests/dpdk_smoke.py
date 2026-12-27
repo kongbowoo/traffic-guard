@@ -9,6 +9,12 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "web"))
+if os.getenv("TG_DATABASE_URL"):
+    sys.exit("Unset TG_DATABASE_URL for the isolated DPDK test")
+import defense
+import storage
+
 exe = Path(sys.argv[1]).resolve()
 cpus = sorted(os.sched_getaffinity(0))
 
@@ -135,6 +141,17 @@ def policy_frames(port, q):
     return result + [bytes(syn), base[1], base[2]]
 
 
+def web_policy(root, lanes, limits, tcp=None):
+    """Feed the actual management export into the net_pcap PMD tests."""
+    with storage.connect(root) as db:
+        storage.initialize(db)
+        policy = dict(limits=limits, tcp=tcp)
+        item = dict(id="", name="站点", cidr="192.0.2.2", policy=policy)
+        defense.change(db, dict(kind="objects", op="save", revision=0, item=item))
+        config = defense.export(db, dict(revision=1, lanes=lanes))["config"]
+        (root/"policy").write_text(config)
+
+
 def test_defense(root, mode, inline):
     queues = 2
     count = 2 if inline else 1
@@ -147,7 +164,7 @@ def test_defense(root, mode, inline):
             write(root/f"in{p}{q}", policy_frames(p, q))
             vdev += f",rx_pcap=in{p}{q},tx_pcap=out{p}{q}"
         args += ["--vdev", vdev]
-    (root/"policy").write_text("object service 192.0.2.2/32\nlimit service syn object pps 4\n")
+    web_policy(root, lanes, [dict(selector="syn", scope="object", unit="pps", rate=4)])
     args += ["--", "--port", "net_pcap0", "--queues", "2", "--allow-remote",
              "--fixed-queues", "--defense-policy", "policy", "--defense-mode", mode]
     if inline:
@@ -220,9 +237,8 @@ def test_tcp_sessions(root, mode, multi=False):
             write(root/f"in{port}{q}", inputs[port,q])
             vdev += f",rx_pcap=in{port}{q},tx_pcap=out{port}{q}"
         args += ["--vdev", vdev]
-    policy = ("object web 192.0.2.2/32\ntcp_session web strict 3 30\n"
-              f"tcp_concurrent web object {2 if multi else 1}\n")
-    (root/"policy").write_text(policy)
+    web_policy(root, lanes, [], dict(mode="strict", syn=3, idle=30, close=30, new={},
+                                     concurrent={"object": 2 if multi else 1}))
     args += ["--", "--port", "net_pcap0", "--peer", "net_pcap1", "--mode", "inline",
              "--queues", str(queues), "--allow-remote", "--defense-policy", "policy",
              "--defense-mode", mode]
