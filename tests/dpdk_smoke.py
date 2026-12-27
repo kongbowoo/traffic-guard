@@ -135,17 +135,20 @@ def policy_frames(port, q):
     for i in range(5):
         pkt = bytearray(syn)
         pkt[-3:] = bytes([port, q, i])
+        if i == 4:
+            pkt[29] = 9  # broad source deny, no host exception
         result.append(bytes(pkt))
     # Same SYN category, different destination: outside the protected object.
+    syn[29] = 9
     syn[33] = 99
     return result + [bytes(syn), base[1], base[2]]
 
 
-def web_policy(root, lanes, limits, tcp=None):
+def web_policy(root, lanes, limits, tcp=None, acl=None):
     """Feed the actual management export into the net_pcap PMD tests."""
     with storage.connect(root) as db:
         storage.initialize(db)
-        policy = dict(limits=limits, tcp=tcp)
+        policy = dict(limits=limits, tcp=tcp, acl=acl or [])
         item = dict(id="", name="站点", cidr="192.0.2.2", policy=policy)
         defense.change(db, dict(kind="objects", op="save", revision=0, item=item))
         config = defense.export(db, dict(revision=1, lanes=lanes))["config"]
@@ -164,7 +167,9 @@ def test_defense(root, mode, inline):
             write(root/f"in{p}{q}", policy_frames(p, q))
             vdev += f",rx_pcap=in{p}{q},tx_pcap=out{p}{q}"
         args += ["--vdev", vdev]
-    web_policy(root, lanes, [dict(selector="syn", scope="object", unit="pps", rate=4)])
+    web_policy(root, lanes, [dict(selector="syn", scope="object", unit="pps", rate=4)],
+               acl=[dict(action="deny", cidr="192.0.2.0/24"),
+                    dict(action="allow", cidr="192.0.2.1")])
     args += ["--", "--port", "net_pcap0", "--queues", "2", "--allow-remote",
              "--fixed-queues", "--defense-policy", "policy", "--defense-mode", mode]
     if inline:
@@ -196,7 +201,14 @@ def test_defense(root, mode, inline):
             assert read(root/f"out{p}{q}") == expected
             assert f"FINAL port=net_pcap{p} q={q} rx=8 tx={len(expected)} unsent=0" in log
             assert (f"FINAL DEFENSE port=net_pcap{p} q={q} hits={hits} "
-                    f"policy_drop={dropped} state_miss=0 unclassified=1") in log
+                    f"policy_drop={dropped} state_miss=0 unclassified=1 acl_allow=5 acl_deny=1") in log
+            for id, action, matched in [(0,"deny",1), (1,"allow",5)]:
+                line = next(l for l in log.splitlines() if
+                            l.startswith(f"ACL_RULE port=net_pcap{p} q={q} id={id} "))
+                assert f"action={action} matched={matched}" in line
+            line = next(l for l in log.splitlines() if
+                        l.startswith(f"RULE port=net_pcap{p} q={q} id=0 "))
+            assert f"matched=4 exceeded={4-4//lanes}" in line
 
 
 for mode, inline in [("monitor", False), ("monitor", True), ("enforce", True)]:
@@ -226,6 +238,7 @@ def test_tcp_sessions(root, mode, multi=False):
             elif port == 0:
                 syn = tcp_frame(client, server, 1000, 443, 2, 100)
                 inputs[port,q] = [
+                    tcp_frame("198.51.100.3", server, 1000, 443, 2, 100),
                     syn, syn,
                     tcp_frame(server, client, 443, 1000, 18, 200, 101),
                     tcp_frame(client, server, 1000, 443, 16, 101, 201),
@@ -238,7 +251,8 @@ def test_tcp_sessions(root, mode, multi=False):
             vdev += f",rx_pcap=in{port}{q},tx_pcap=out{port}{q}"
         args += ["--vdev", vdev]
     web_policy(root, lanes, [], dict(mode="strict", syn=3, idle=30, close=30, new={},
-                                     concurrent={"object": 2 if multi else 1}))
+                                     concurrent={"object": 2 if multi else 1}),
+               acl=[dict(action="deny",cidr="198.51.100.3")])
     args += ["--", "--port", "net_pcap0", "--peer", "net_pcap1", "--mode", "inline",
              "--queues", str(queues), "--allow-remote", "--defense-policy", "policy",
              "--defense-mode", mode]
@@ -264,7 +278,7 @@ def test_tcp_sessions(root, mode, multi=False):
         assert proc.returncode == 0
 
     if not multi:
-        expected = inputs[0,0] if mode == "monitor" else inputs[0,0][:4]
+        expected = inputs[0,0] if mode == "monitor" else inputs[0,0][1:5]
         assert read(root/"out10") == expected
         assert read(root/"out00") == inputs[1,0]
         expected_new = 1 if mode == "enforce" else 2

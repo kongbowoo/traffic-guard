@@ -52,6 +52,11 @@
           <button id="d-apply-btn" type="button" class="secondary">应用模板</button>
           <small>应用后可单独调整，模板后续修改不会自动同步。</small>
         </div>
+        <div class="d-line d-block"><h2>源 IP 黑白名单 <small id="d-acl-count"></small></h2>
+          <button class="secondary" id="d-acl-add" type="button">＋ 添加名单</button>
+        </div>
+        <p class="d-help">按最长源网段匹配。黑名单命中在观察模式下仅计数，在直路执行模式下丢弃。白名单通过名单检查后仍执行限速与 TCP 会话检测。</p>
+        <div id="d-acl"></div>
         <div class="d-line d-block"><h2>流量限速 <small id="d-count"></small></h2>
           <button class="secondary" id="d-limit" type="button">＋ 添加策略</button>
         </div>

@@ -131,7 +131,7 @@ static bool parse_uint(const char *s, uint64_t *n)
     return true;
 }
 
-static bool cidr(char *s, struct tg_def_object *o)
+static bool cidr(char *s, uint32_t *network, uint32_t *mask, unsigned *bits)
 {
     char *slash = strchr(s, '/');
     uint64_t prefix;
@@ -139,10 +139,10 @@ static bool cidr(char *s, struct tg_def_object *o)
     if (!slash || !parse_uint(slash + 1, &prefix) || prefix > 32) return false;
     *slash = 0;
     if (inet_pton(AF_INET, s, &ip) != 1) return false;
-    o->prefix = (unsigned)prefix;
-    o->mask = prefix ? UINT32_MAX << (32 - prefix) : 0;
-    o->network = ntohl(ip.s_addr);
-    return (o->network & o->mask) == o->network;
+    *bits = (unsigned)prefix;
+    *mask = prefix ? UINT32_MAX << (32 - prefix) : 0;
+    *network = ntohl(ip.s_addr);
+    return (*network & *mask) == *network;
 }
 
 static int lookup(const struct tg_def_config *cfg, const char *name)
@@ -208,13 +208,44 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
                 why = "invalid/duplicate object name or capacity"; goto bad;
             }
             struct tg_def_object *o = &cfg->object[cfg->objects];
-            if (!cidr(v[2], o)) { why = "expected canonical IPv4 CIDR"; goto bad; }
+            if (!cidr(v[2], &o->network, &o->mask, &o->prefix)) { why = "expected canonical IPv4 CIDR"; goto bad; }
             for (unsigned i = 0; i < cfg->objects; ++i)
                 if (o->network == cfg->object[i].network && o->mask == cfg->object[i].mask) {
                     why = "duplicate CIDR"; goto bad;
                 }
             strcpy(o->name, v[1]);
             ++cfg->objects;
+        } else if (!strcmp(v[0], "acl") && n == 4) {
+            int object = lookup(cfg, v[1]);
+            enum tg_def_access action = !strcmp(v[2], "allow") ? TG_DEF_ACCESS_ALLOW :
+                !strcmp(v[2], "deny") ? TG_DEF_ACCESS_DENY : TG_DEF_ACCESS_NONE;
+            uint32_t network, mask;
+            unsigned prefix;
+            if (object < 0 || !action || cfg->acl_rules == TG_DEF_ACL_RULES ||
+                !cidr(v[3], &network, &mask, &prefix)) {
+                why = "invalid ACL fields or capacity"; goto bad;
+            }
+            struct tg_def_object *o = &cfg->object[object];
+            if (o->acl_count == TG_DEF_ACL_PER_OBJECT) {
+                why = "object ACL capacity"; goto bad;
+            }
+            for (unsigned i = 0; i < o->acl_count; ++i) {
+                const struct tg_def_acl *r = &cfg->acl[o->acl[i]];
+                if (r->network == network && r->mask == mask) {
+                    why = "duplicate source CIDR"; goto bad;
+                }
+            }
+            /* Sort the small per-object immutable index at startup, so the
+             * first match in the dataplane is the longest source prefix. */
+            unsigned pos = o->acl_count++;
+            while (pos && cfg->acl[o->acl[pos-1]].prefix < prefix) {
+                o->acl[pos] = o->acl[pos-1];
+                --pos;
+            }
+            o->acl[pos] = (uint16_t)cfg->acl_rules;
+            cfg->acl[cfg->acl_rules++] = (struct tg_def_acl){
+                .network = network, .mask = mask, .object = (uint16_t)object,
+                .prefix = (uint8_t)prefix, .action = action};
         } else if (!strcmp(v[0], "limit") && n == 6) {
             int object = lookup(cfg, v[1]), selector = -1;
             for (unsigned i = 0; i < TG_DEF_SELECTORS; ++i)
@@ -277,7 +308,7 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
     if (ferror(f) || !cfg->objects) { why = "read error or empty policy"; goto bad; }
     for (unsigned i = 0; i < cfg->objects; ++i) {
         const struct tg_def_object *o = &cfg->object[i];
-        if (!o->count && !o->tcp.enabled) { why = "object has no rules"; goto bad; }
+        if (!o->count && !o->tcp.enabled && !o->acl_count) { why = "object has no rules"; goto bad; }
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
             if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j])) {
                 why = "TCP limits require tcp_session"; goto bad;
@@ -343,14 +374,24 @@ static struct token_bucket *keyed(struct tg_def_worker *w, unsigned id,
     return &candidate->bucket;
 }
 
-bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
-                    uint64_t now, bool *state_miss)
+bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
+                     uint64_t now, bool *state_miss, enum tg_def_access *access)
 {
     if (state_miss) *state_miss = false;
+    if (access) *access = TG_DEF_ACCESS_NONE;
     if (!w || !p || !w->config) return false;
     int object = tg_def_match_object(w->config, p->dst);
     if (object < 0) return false;
     const struct tg_def_object *obj = &w->config->object[object];
+    for (unsigned i = 0; i < obj->acl_count; ++i) {
+        unsigned id = obj->acl[i];
+        const struct tg_def_acl *r = &w->config->acl[id];
+        if ((p->src & r->mask) != r->network) continue;
+        ++w->acl_matches[id];
+        if (access) *access = r->action;
+        if (r->action == TG_DEF_ACCESS_DENY) return true;
+        break;
+    }
     bool exceeds = false;
     for (unsigned i = 0; i < obj->count; ++i) {
         unsigned id = obj->rules[i];

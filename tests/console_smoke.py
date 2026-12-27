@@ -25,6 +25,12 @@ def exercise(p, root):
     p.get_by_role("button", name="防护对象", exact=True).click()
     p.fill("#d-name", "电商 Web 集群")
     p.fill("#d-cidr", "192.0.2.0/24")
+    for action, cidr in [("deny", "203.0.113.0/24"), ("allow", "203.0.113.10")]:
+        p.click("#d-acl-add")
+        row = p.locator(".d-acl-row").last
+        row.locator("select").select_option(action)
+        row.locator("input").fill(cidr)
+    assert p.locator("#d-acl-count").inner_text() == "1 黑 / 1 白"
     for selector, rate in [("syn", "2000"), ("tcp_malformed", "100")]:
         p.click("#d-limit")
         row = p.locator(".d-limit-row").last
@@ -42,15 +48,22 @@ def exercise(p, root):
     p.click("#d-add")
     p.fill("#d-name", "API 网关")
     p.fill("#d-cidr", "198.51.100.10")
+    # The object-specific entry wins when the template uses a canonical /32.
+    p.click("#d-acl-add")
+    p.locator(".d-acl-row input").fill("203.0.113.10")
     p.select_option("#d-source", label="Web 基础防护")
     p.click("#d-apply-btn")
     assert p.input_value("#d-new-src") == "30"
+    assert p.locator(".d-acl-row").count() == 2
+    assert p.locator(".d-acl-row select").first.input_value() == "deny"
     p.fill("#d-new-src", "20")
     p.click("#d-apply-btn")
     assert p.input_value("#d-new-src") == "20"
     assert p.locator(".d-limit-row").count() == 2
+    assert p.locator(".d-acl-row").count() == 2
     p.select_option("#d-method", "replace")
     p.click("#d-apply-btn")
+    assert p.locator(".d-acl-row select").last.input_value() == "allow"
     assert p.input_value("#d-new-src") == "30"
     p.fill("#d-new-src", "20")
     p.click("#d-save")
@@ -68,6 +81,8 @@ def exercise(p, root):
     text = (root / "export.conf").read_text()
     assert "RX workers 4" in text and text.count("\nobject ") == 2
     assert " src 20\n" in text and " src 30\n" in text
+    assert text.count(" deny 203.0.113.0/24\n") == 2
+    assert text.count(" allow 203.0.113.10/32\n") == 2
     p.click("#d-templates")
     p.click("#d-delete")
     p.wait_for_selector("#d-list button", state="detached")
@@ -80,14 +95,17 @@ def exercise(p, root):
     p.click("#d-copy")
     p.fill("#d-template-name", "仅限速")
     p.uncheck('#d-choices input[value="tcp"]')
+    for checkbox in p.locator('#d-choices input[value^="acl-"]').all():
+        checkbox.uncheck()
     p.click("#d-confirm")
     p.wait_for_selector("#d-dialog", state="hidden")
     p.click("#d-templates")
     p.click("#d-create-from")
     assert not p.is_checked("#d-tcp") and not p.input_value("#d-cidr")
+    assert p.locator(".d-acl-row").count() == 0
     assert p.locator(".d-limit-row").count() == 2
     assert not errors, errors
-    print("Object editor, template merge/replace/subset, responsive layout and export passed")
+    print("Object editor, ACL, template merge/replace/subset, responsive layout and export passed")
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

@@ -10,6 +10,8 @@ SELECTORS = (
     "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
 )
 SCOPES = ("object", "dst", "src")
+ACL_PER_OBJECT = 64
+ACL_TOTAL = 512
 MAX_RATE = (2**64 - 10**9) // 10**9  # per-lane token bucket upper bound
 
 
@@ -35,11 +37,33 @@ def fields(data, keys):
     require(isinstance(data, dict) and set(data) == set(keys), "配置字段不完整或存在未知字段")
 
 
+def canonical_cidr(raw):
+    require(isinstance(raw, str) and re.fullmatch(r"[0-9.]+(?:/[0-9]{1,2})?", raw),
+            "请填写 IPv4 地址或 CIDR 网段")
+    try:
+        return str(ipaddress.IPv4Network(raw, strict=True))
+    except ValueError as exc:
+        raise Invalid("地址无效，网段请使用网络地址，如 192.0.2.0/24") from exc
+
+
 def validate_policy(policy):
-    fields(policy, ("limits", "tcp"))
+    # Older saved catalogs and API clients do not include source ACLs.
+    require(isinstance(policy, dict), "策略格式无效")
+    policy.setdefault("acl", [])
+    fields(policy, ("limits", "tcp", "acl"))
+    acl = policy["acl"]
+    require(isinstance(acl, list) and len(acl) <= ACL_PER_OBJECT,
+            f"最多可配置 {ACL_PER_OBJECT} 条源 IP 名单")
+    sources = set()
+    for i, entry in enumerate(acl, 1):
+        fields(entry, ("action", "cidr"))
+        require(entry["action"] in ("allow", "deny"), f"第 {i} 条名单动作无效")
+        entry["cidr"] = canonical_cidr(entry["cidr"])
+        require(entry["cidr"] not in sources, f"第 {i} 条名单的源网段重复")
+        sources.add(entry["cidr"])
     limits, tcp = policy["limits"], policy["tcp"]
     require(isinstance(limits, list) and len(limits) <= 128, "最多可配置 128 条限速策略")
-    require(limits or tcp is not None, "请添加限速策略或启用 TCP 会话管理")
+    require(limits or acl or tcp is not None, "请至少配置一项防护策略")
     seen = set()
     for i, rule in enumerate(limits, 1):
         fields(rule, ("selector", "scope", "unit", "rate"))
@@ -72,19 +96,17 @@ def validate_item(item, kind):
     require(isinstance(name, str) and re.fullmatch(r"[\w.-](?:[\w. -]{0,30}[\w.-])?", name),
             "名称须为 1 至 32 个字，可用中文、字母、数字、空格、点、横线和下划线")
     if kind == "objects":
-        raw = item["cidr"]
-        require(isinstance(raw, str) and re.fullmatch(r"[0-9.]+(?:/[0-9]{1,2})?", raw),
-                "请填写 IPv4 地址或 CIDR 网段")
-        try:
-            item["cidr"] = str(ipaddress.IPv4Network(raw, strict=True))
-        except ValueError as exc:
-            raise Invalid("地址无效，网段请使用网络地址，如 192.0.2.0/24") from exc
+        item["cidr"] = canonical_cidr(item["cidr"])
     validate_policy(item["policy"])
 
 
 def read(c):
     row = c.execute("SELECT revision,document FROM defense_catalog WHERE id=1").fetchone()
-    return dict(revision=row["revision"], **json.loads(row["document"]))
+    document = json.loads(row["document"])
+    for kind in ("objects", "templates"):
+        for item in document[kind]:
+            item["policy"].setdefault("acl", [])
+    return dict(revision=row["revision"], **document)
 
 
 def check_revision(data, revision):
@@ -124,6 +146,8 @@ def change(c, data):
     require(len(catalog["templates"]) <= 64, "最多可保存 64 个模板")
     require(sum(len(x["policy"]["limits"]) for x in catalog["objects"]) <= 128,
             "所有对象合计不能超过 128 条限速策略")
+    require(sum(len(x["policy"]["acl"]) for x in catalog["objects"]) <= ACL_TOTAL,
+            f"所有对象合计不能超过 {ACL_TOTAL} 条源 IP 名单")
     updated = c.execute("""UPDATE defense_catalog SET revision=revision+1, document=?
                            WHERE id=1 AND revision=?""",
                         (json.dumps(catalog, ensure_ascii=False), revision))
@@ -144,6 +168,8 @@ def export(c, data):
         require(re.fullmatch("obj_[a-f0-9]{16}", key), "对象标识无效")
         lines += ["", "# " + obj["name"], f'object {key} {obj["cidr"]}']
         policy = obj["policy"]
+        for entry in policy["acl"]:
+            lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
         for rule in policy["limits"]:
             rate = rule["rate"]
             require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,

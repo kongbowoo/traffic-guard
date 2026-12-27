@@ -102,41 +102,41 @@ static void policies(void)
     bool miss = true;
     for (unsigned lane = 0; lane < 2; ++lane) {
         for (unsigned i = 0; i < 5-lane-2; ++i)
-            CHECK(!tg_def_exceeds(&w[lane], &p, 0, &miss) && !miss);
-        CHECK(tg_def_exceeds(&w[lane], &p, 0, &miss) && !miss);
-        CHECK(!tg_def_exceeds(&w[lane], &p, 1000000000, &miss));
+            CHECK(!tg_def_evaluate(&w[lane], &p, 0, &miss, NULL) && !miss);
+        CHECK(tg_def_evaluate(&w[lane], &p, 0, &miss, NULL) && !miss);
+        CHECK(!tg_def_evaluate(&w[lane], &p, 1000000000, &miss, NULL));
     }
     p.dst = 0xc6336402;
-    CHECK(!tg_def_exceeds(&w[0], &p, 0, &miss));
-    CHECK(tg_def_exceeds(&w[0], &p, 0, &miss)); /* source share exhausted */
+    CHECK(!tg_def_evaluate(&w[0], &p, 0, &miss, NULL));
+    CHECK(tg_def_evaluate(&w[0], &p, 0, &miss, NULL)); /* source share exhausted */
     p.src = 2;
-    CHECK(tg_def_exceeds(&w[0], &p, 0, &miss)); /* destination share exhausted */
+    CHECK(tg_def_evaluate(&w[0], &p, 0, &miss, NULL)); /* destination share exhausted */
     CHECK(w[0].stats[0].matched == 5); /* longest prefix: child independent */
     CHECK(w[0].stats[1].matched == 3 && w[0].stats[1].exceeded == 1);
     CHECK(w[0].stats[2].matched == 3 && w[0].stats[2].exceeded == 1);
     p.dst = 0xc6336502;
-    CHECK(!tg_def_exceeds(&w[0], &p, 0, &miss));
+    CHECK(!tg_def_evaluate(&w[0], &p, 0, &miss, NULL));
 
     CHECK(load("object a 0.0.0.0/0\nlimit a ip object kbps 800\n") == 0);
     CHECK(tg_def_worker_init(&w[0], &cfg, 0, 1, 0, 0) == 0);
     p.ip_bytes = 50000;
-    CHECK(!tg_def_exceeds(&w[0], &p, 0, &miss));
-    CHECK(!tg_def_exceeds(&w[0], &p, 0, &miss));
-    CHECK(tg_def_exceeds(&w[0], &p, 0, &miss));
-    CHECK(!tg_def_exceeds(&w[0], &p, 500000000, &miss));
+    CHECK(!tg_def_evaluate(&w[0], &p, 0, &miss, NULL));
+    CHECK(!tg_def_evaluate(&w[0], &p, 0, &miss, NULL));
+    CHECK(tg_def_evaluate(&w[0], &p, 0, &miss, NULL));
+    CHECK(!tg_def_evaluate(&w[0], &p, 500000000, &miss, NULL));
 
     CHECK(load("object a 0.0.0.0/0\nlimit a ip src pps 1\nlimit a ip object pps 100\n") == 0);
     CHECK(tg_def_worker_init(&w[0], &cfg, 0, 1, 3, 0) == 0);
     unsigned misses = 0;
     for (uint32_t i = 1; i <= 10000; ++i) {
         p.src = i;
-        bool hit = tg_def_exceeds(&w[0], &p, 0, &miss);
+        bool hit = tg_def_evaluate(&w[0], &p, 0, &miss, NULL);
         if (i > 100) CHECK(hit); /* object cap remains active on state exhaustion */
         misses += miss;
     }
     CHECK(misses > 0 && w[0].stats[0].state_miss == misses);
     p.src = 10001;
-    CHECK(!tg_def_exceeds(&w[0], &p, TG_DEF_IDLE_NS, &miss) && !miss);
+    CHECK(!tg_def_evaluate(&w[0], &p, TG_DEF_IDLE_NS, &miss, NULL) && !miss);
 
     CHECK(load("object a 192.0.2.1/24\nlimit a ip src pps 1\n") < 0);
     CHECK(load("object a 0.0.0.0/0\nobject b 0.0.0.0/0\n") < 0);
@@ -146,10 +146,75 @@ static void policies(void)
     CHECK(load("object a 0.0.0.0/0\nlimit a ip object pps 1\n") == 0);
     CHECK(tg_def_worker_init(&w[0], &cfg, 0, 2, 0, 0) < 0);
 }
+static void access_lists(void)
+{
+    /* Order of config entries is deliberately different from priority. All
+     * lanes use the same immutable prefix ordering. A white-listed address
+     * can still hit the rate rule. The child object never inherits a parent ACL. */
+    CHECK(load("object web 192.0.2.0/24\n"
+               "acl web allow 198.51.100.7/32\n"
+               "acl web deny 198.51.100.0/24\n"
+               "acl web deny 0.0.0.0/0\n"
+               "acl web allow 203.0.113.0/24\n"
+               "limit web ip object pps 2\n"
+               "object child 192.0.2.10/32\n"
+               "acl child deny 198.51.100.7/32\n") == 0);
+    struct tg_def_packet p = {.src = 0xc6336407, .dst = 0xc0000202,
+                              .ip_bytes = 60, .categories = CAT(TG_DEF_IP)};
+    for (unsigned lane=0; lane<2; ++lane) {
+        CHECK(tg_def_worker_init(&w[lane], &cfg, lane, 2, lane+1, 0) == 0);
+        enum tg_def_access access;
+        bool miss = true;
+        p.src = 0xc6336408;
+        CHECK(tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              !miss && access == TG_DEF_ACCESS_DENY);
+        CHECK(w[lane].stats[0].matched == 0);
+        p.src = 0xc6336407;
+        CHECK(!tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              !miss && access == TG_DEF_ACCESS_ALLOW);
+        CHECK(tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              !miss && access == TG_DEF_ACCESS_ALLOW);
+        p.src = 0xcb007101;
+        CHECK(!tg_def_evaluate(&w[lane], &p, 1000000000, &miss, &access) &&
+              access == TG_DEF_ACCESS_ALLOW);
+        p.src = 0x01020304;
+        CHECK(tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              access == TG_DEF_ACCESS_DENY);
+        p.dst = 0xc000020a;
+        CHECK(!tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              access == TG_DEF_ACCESS_NONE);
+        p.src = 0xc6336407;
+        CHECK(tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              access == TG_DEF_ACCESS_DENY);
+        p.dst = 0xc0000302;
+        CHECK(!tg_def_evaluate(&w[lane], &p, 0, &miss, &access) &&
+              access == TG_DEF_ACCESS_NONE);
+        p.dst = 0xc0000202;
+        CHECK(w[lane].acl_matches[0] == 2 && w[lane].acl_matches[1] == 1 &&
+              w[lane].acl_matches[2] == 1 && w[lane].acl_matches[3] == 1 &&
+              w[lane].acl_matches[4] == 1 && w[lane].stats[0].matched == 3);
+    }
+    CHECK(load("object a 0.0.0.0/0\nacl a deny 192.0.2.0/24\n"
+               "acl a allow 192.0.2.0/24\n") < 0);
+    CHECK(load("object a 0.0.0.0/0\nacl a deny 192.0.2.1/24\n") < 0);
+    CHECK(load("object a 0.0.0.0/0\nacl a unknown 192.0.2.0/24\n") < 0);
+    CHECK(load("object a 0.0.0.0/0\nacl b deny 192.0.2.0/24\n") < 0);
+    CHECK(load("object a 0.0.0.0/0\nacl a allow 192.0.2.0/24\n") == 0);
+    // Capacity is enforced before publishing an immutable config.
+    char buffer[4096] = "object a 0.0.0.0/0\n";
+    for (unsigned i=0; i<=TG_DEF_ACL_PER_OBJECT; ++i) {
+        size_t used = strlen(buffer);
+        CHECK(snprintf(buffer+used, sizeof(buffer)-used,
+                       "acl a deny 192.0.2.%u/32\n", i) > 0);
+    }
+    CHECK(load(buffer) < 0);
+}
+
 int main(void)
 {
     classifier();
     policies();
-    puts("defense classification, scope, split rate, byte budget and exhaustion: PASS");
+    access_lists();
+    puts("defense classification, scope, split rate, byte budget, ACL and exhaustion: PASS");
     return 0;
 }

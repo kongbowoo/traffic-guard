@@ -31,12 +31,15 @@
 #defense label{min-width:0;font-size:13px;gap:4px}
 #defense input,#defense select{background:#fff;border-color:#cddae5;color:var(--ink);font-size:14px;width:100%;min-width:0;padding:8px 9px}
 #defense input:disabled,#defense select:disabled{background:#f6f8fb;opacity:1}
-.d-grid,.d-limit-row,.d-quota{display:grid;gap:12px;align-items:end}
+.d-grid,.d-limit-row,.d-acl-row,.d-quota{display:grid;gap:12px;align-items:end}
 .d-grid{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
 .d-apply{background:#f2f8f8;padding:12px;border-radius:8px;margin-top:16px;align-items:end}
 .d-apply small{width:100%}
 .d-block{padding-top:18px;margin:18px 0 12px;border-top:1px solid #e6edf2}
 .d-limit-row{grid-template-columns:1.5fr 1.2fr 1fr .85fr auto;margin-top:12px}
+.d-help{font-size:13px;line-height:1.6;margin:0 0 10px}
+.d-acl-row{grid-template-columns:minmax(125px,1fr) minmax(168px,1.6fr) auto;margin-top:10px}
+#d-acl.empty:before{content:'暂无名单，默认通过名单检查。';display:block;color:#607488;font-size:13px}
 #d-limits.empty:before{content:'可按协议和 IP 分别限制包速率或带宽。';display:block;color:#607488;font-size:13px}
 #defense .d-enable,#d-choices label{display:flex;align-items:center;gap:8px;flex:none;cursor:pointer}
 #defense [type=checkbox]{width:16px;height:16px;accent-color:var(--teal)}
@@ -66,8 +69,8 @@
   .d-tools{gap:6px}
   #d-version{width:100%;order:1}
   #defense button{padding:7px 9px;font-size:13px}
-  .d-limit-row{grid-template-columns:1fr 1fr;gap:8px;padding:10px;background:#f5f8fb;border-radius:8px}
-  .d-limit-row .danger{grid-column:2;justify-self:end;padding:2px 0}
+  .d-acl-row,.d-limit-row{grid-template-columns:1fr 1fr;gap:8px;padding:10px;background:#f5f8fb;border-radius:8px}
+  .d-acl-row .danger,.d-limit-row .danger{grid-column:2;justify-self:end;padding:2px 0}
   .d-apply label{flex-basis:100%}
   .d-apply button{width:100%}
   .d-quota{grid-template-columns:1fr 1fr;gap:5px}

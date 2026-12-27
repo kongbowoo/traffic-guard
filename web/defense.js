@@ -11,7 +11,8 @@ const defenseView = (() => {
   const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
   const units = {pps:'包/秒',kbps:'Kbps'}
   const quotas = {new:'新建连接/秒',concurrent:'并发连接数'}
-  const blank = () => ({limits:[],tcp:null})
+  const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
+  const blank = () => ({acl:[],limits:[],tcp:null})
   const editor = el('editor'), dialog = el('dialog')
   let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false
   const objects = () => kind==='objects'
@@ -79,10 +80,43 @@ const defenseView = (() => {
       b.setAttribute('aria-pressed',String(selected===x.id))
       b.append(create('span',x.name))
       if(objects())b.append(create('small',x.cidr))
-      b.append(create('small',x.policy.limits.length+' 条限速'+(x.policy.tcp?' · TCP 会话':'')))
+      b.append(create('small',x.policy.acl.length+' 条名单 · '+x.policy.limits.length+' 条限速'+(x.policy.tcp?' · TCP 会话':'')))
       b.onclick=()=>{if(x.id!==selected && canLeave())edit(x)}
       list.append(b)
     }
+  }
+  function countAcl(){
+    const entries=[...el('acl').children].map(row=>row.readRule())
+    const denied=entries.filter(x=>x.action==='deny').length
+    el('acl-count').textContent=entries.length ? denied+' 黑 / '+(entries.length-denied)+' 白' : '未配置'
+    el('acl-add').disabled=entries.length>=64
+    el('acl').classList.toggle('empty',!entries.length)
+  }
+  function addAcl(entry){
+    const row=create('div',undefined,'d-acl-row')
+    const action=select(actions,entry?.action||'deny')
+    const cidr=create('input')
+    cidr.required=true
+    cidr.maxLength=18
+    cidr.spellcheck=false
+    cidr.placeholder='例如 198.51.100.0/24'
+    cidr.value=entry?.cidr||''
+    const remove=create('button','移除','danger')
+    remove.type='button'
+    remove.hidden=!admin
+    remove.onclick=()=>{row.remove();countAcl();setDirty()}
+    action.onchange=countAcl
+    row.append(control('名单类型',action),control('源 IPv4 地址或网段',cidr),remove)
+    row.readRule=()=>({action:action.value,cidr:cidr.value.trim()})
+    el('acl').append(row)
+    countAcl()
+    return cidr
+  }
+  // Canonicalize bare hosts and decimal prefix spelling for template merge.
+  // The server still validates every CIDR and rejects non-network addresses.
+  function aclKey(entry){
+    const [address,prefix='32']=entry.cidr.split('/')
+    return address+'/'+Number(prefix)
   }
   function countLimits(){
     const n=el('limits').childElementCount
@@ -119,6 +153,9 @@ const defenseView = (() => {
     el('risk').hidden=el('mode').value!=='strict'
   }
   function putPolicy(policy){
+    el('acl').replaceChildren()
+    for(const entry of policy.acl||[])addAcl(entry)
+    countAcl()
     el('limits').replaceChildren()
     for(const rule of policy.limits)addLimit(rule)
     countLimits()
@@ -139,7 +176,7 @@ const defenseView = (() => {
         if(input.value!=='')tcp[k][scope]=input.valueAsNumber
       }
     }
-    return {limits,tcp}
+    return {acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp}
   }
   function updateCatalog(data){
     catalog=data
@@ -168,7 +205,7 @@ const defenseView = (() => {
     el('cidr').disabled=!objects()
     el('cidr').value=record?.cidr||''
     el('fields').disabled=!admin
-    for(const k of ['copy','limit','save'])el(k).hidden=!admin
+    for(const k of ['copy','limit','acl-add','save'])el(k).hidden=!admin
     el('save').textContent='保存'+type()
     el('delete').hidden=!record||!admin
     el('create-from').hidden=objects()||!admin||!record
@@ -216,6 +253,7 @@ const defenseView = (() => {
     if(catalog&&canLeave()){el('search').value='';edit();el('name').focus()}
   }
   el('search').oninput=()=>{if(catalog)showList()}
+  el('acl-add').onclick=()=>{addAcl().focus();setDirty()}
   el('limit').onclick=()=>{addLimit().focus();setDirty()}
   el('tcp').onchange=showSession
   el('mode').onchange=showSession
@@ -232,6 +270,9 @@ const defenseView = (() => {
       if(!confirm('使用“'+t.name+'”替换当前全部策略？保存对象后才会写入配置。'))return
     }else{
       const local=readPolicy()
+      const sources=new Set(local.acl.map(aclKey))
+      for(const entry of incoming.acl)if(!sources.has(aclKey(entry)))local.acl.push(entry)
+      if(local.acl.length>64)return notice('合并后超过 64 条源 IP 名单')
       const key=x=>[x.selector,x.scope,x.unit].join('/')
       const seen=new Set(local.limits.map(key))
       for(const r of incoming.limits)if(!seen.has(key(r)))local.limits.push(r)
@@ -283,8 +324,8 @@ const defenseView = (() => {
   }
   el('dismiss').onclick=()=>dialog.close()
   el('copy').onclick=()=>{
-    const {limits,tcp}=readPolicy()
-    if(!limits.length&&!tcp)return notice('请先配置策略')
+    const {acl,limits,tcp}=readPolicy()
+    if(!acl.length&&!limits.length&&!tcp)return notice('请先配置策略')
     const choices=el('choices')
     choices.replaceChildren()
     function choice(index,summary){
@@ -296,6 +337,7 @@ const defenseView = (() => {
       label.append(cb,create('span',summary))
       choices.append(label)
     }
+    acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr))
     limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · ')))
     if(tcp)choice('tcp','TCP 会话管理及连接限制')
     el('template-name').value=''
@@ -339,6 +381,7 @@ const defenseView = (() => {
     }
     const selectedRules=new Set(all('#d-choices input:checked').map(x=>x.value))
     const policy=readPolicy()
+    policy.acl=policy.acl.filter((_,i)=>selectedRules.has('acl-'+i))
     policy.limits=policy.limits.filter((_,i)=>selectedRules.has(String(i)))
     if(!selectedRules.has('tcp'))policy.tcp=null
     const item={id:'',name:el('template-name').value.trim(),policy}

@@ -90,7 +90,8 @@ class Console(unittest.TestCase):
         rule = dict(selector="syn", scope="dst", unit="pps", rate=100)
         tcp = dict(mode="loose", syn=10, idle=120, close=10,
                    new={"src": 30}, concurrent={"object": 500})
-        template = dict(id="", name="网站基础", policy=dict(limits=[rule], tcp=tcp))
+        acl = [dict(action="deny", cidr="203.0.113.0/24"), dict(action="allow", cidr="203.0.113.7")]
+        template = dict(id="", name="网站基础", policy=dict(limits=[rule], tcp=tcp, acl=acl))
         def save(revision, kind, item):
             return self.post("defense/change", revision=revision, kind=kind, op="save", item=item)
         template = save(0, "templates", template)["templates"][0]
@@ -99,8 +100,10 @@ class Console(unittest.TestCase):
             save(i, "objects", dict(id="", name=f"站点{i}", cidr=f"192.0.2.{i}",
                                     policy=template["policy"]))
         template["policy"]["tcp"]["mode"] = "strict"
+        template["policy"]["acl"][0]["action"] = "allow"
         result = save(3, "templates", template)
         self.assertEqual(result["objects"][1]["policy"]["tcp"]["mode"], "loose")
+        self.assertEqual(result["objects"][1]["policy"]["acl"][0]["action"], "deny")
         first = result["objects"][0]
         first["policy"]["limits"][0]["rate"] = 60
         save(4, "objects", first)
@@ -120,6 +123,8 @@ class Console(unittest.TestCase):
             key = "obj_" + obj["id"]
             self.assertIn(f"object {key} 192.0.2.{i}/32\n", conf)
             self.assertIn(f"limit {key} syn dst pps {60 if i == 1 else 100}\n", conf)
+            self.assertIn(f"acl {key} deny 203.0.113.0/24\n", conf)
+            self.assertIn(f"acl {key} allow 203.0.113.7/32\n", conf)
             self.assertIn(f"tcp_session {key} loose 10 120 10\n", conf)
             self.assertIn(f"tcp_new {key} src 30\n", conf)
             self.assertIn(f"tcp_concurrent {key} object 500\n", conf)
@@ -152,3 +157,33 @@ class Console(unittest.TestCase):
         save(dict(obj, cidr="192.0.2.1", name="超过上限",
                   policy=dict(policy, limits=rules[:9])), revision=1)
         self.assertEqual(self.post("defense")["revision"], 1)
+
+    def test_source_acl_upgrade_and_capacity(self):
+        self.post("login", name="admin", password=self.secret)
+        legacy = dict(id="0123456789abcdef", name="旧对象", cidr="192.0.2.1/32",
+                      policy=dict(limits=[dict(selector="ip", scope="object", unit="pps", rate=10)], tcp=None))
+        with app.db() as c:
+            c.execute("UPDATE defense_catalog SET revision=1,document=? WHERE id=1",
+                      (json.dumps(dict(objects=[legacy], templates=[])),))
+        self.assertEqual(self.post("defense")["objects"][0]["policy"]["acl"], [])
+        self.assertIn("limit obj_0123456789abcdef ip object pps 10",
+                      self.post("defense/export", revision=1, lanes=1)["config"])
+        def save(revision, index, acl, code=200):
+            item = dict(id="", name=f"对象{index}", cidr=f"192.0.2.{index+2}",
+                        policy=dict(acl=acl, limits=[], tcp=None))
+            return self.post("defense/change", code, revision=revision, kind="objects", op="save", item=item)
+        valid = [dict(action="deny", cidr=f"203.0.113.{i}") for i in range(64)]
+        for bad in ([], [dict(action="ban", cidr="203.0.113.0/24")],
+                    [dict(action="deny", cidr="203.0.113.1/24")],
+                    [dict(action="allow", cidr="::1")],
+                    [valid[0], dict(action="allow", cidr="203.0.113.0/32")],
+                    valid + [dict(action="allow", cidr="203.0.113.64")]):
+            save(1, 0, bad, 400)
+        for i in range(8):
+            save(i+1, i, valid)
+        save(9, 8, valid[:1], 400)
+        catalog = self.post("defense")
+        self.assertEqual(catalog["revision"], 9)
+        self.assertEqual(sum(len(x["policy"]["acl"]) for x in catalog["objects"]), 512)
+        conf = self.post("defense/export", revision=9, lanes=1)["config"]
+        self.assertEqual(conf.count("\nacl "), 512)

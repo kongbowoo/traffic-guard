@@ -9,6 +9,8 @@
 #define TG_DEF_OBJECTS 32
 #define TG_DEF_RULES 128
 #define TG_DEF_NAME 32
+#define TG_DEF_ACL_RULES 512
+#define TG_DEF_ACL_PER_OBJECT 64
 #define TG_DEF_PREFIX_BYTES 160
 #define TG_DEF_SETS 1024
 #define TG_DEF_WAYS 4
@@ -27,6 +29,14 @@ enum tg_def_selector {
 };
 enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC, TG_DEF_SCOPES };
 enum tg_def_unit { TG_DEF_PPS, TG_DEF_KBPS };
+enum tg_def_access { TG_DEF_ACCESS_NONE, TG_DEF_ACCESS_ALLOW, TG_DEF_ACCESS_DENY };
+
+struct tg_def_acl {
+    uint32_t network, mask;
+    uint16_t object;
+    uint8_t prefix;
+    enum tg_def_access action;
+};
 
 struct tg_def_packet {
     uint32_t src, dst; /* host order */
@@ -56,11 +66,14 @@ struct tg_def_object {
     unsigned prefix, count;
     uint16_t rules[TG_DEF_RULES];
     struct tg_tcp_policy tcp;
+    unsigned acl_count;
+    uint16_t acl[TG_DEF_ACL_PER_OBJECT];
 };
 struct tg_def_config {
-    unsigned objects, rules;
+    unsigned objects, rules, acl_rules;
     struct tg_def_object object[TG_DEF_OBJECTS];
     struct tg_def_rule rule[TG_DEF_RULES];
+    struct tg_def_acl acl[TG_DEF_ACL_RULES];
 };
 struct tg_def_rule_stats {
     uint64_t matched, exceeded, state_miss;
@@ -76,6 +89,7 @@ struct tg_def_worker {
     struct token_bucket object_buckets[TG_DEF_RULES];
     uint64_t lane_rate[TG_DEF_RULES];
     struct tg_def_rule_stats stats[TG_DEF_RULES];
+    uint64_t acl_matches[TG_DEF_ACL_RULES];
     struct tg_def_entry entries[TG_DEF_SETS][TG_DEF_WAYS];
     const struct tg_def_config *config;
     uint32_t seed;
@@ -93,11 +107,13 @@ int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t e
  * Reject unsupported rates before admitting any traffic. */
 int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
                        unsigned lane, unsigned lanes, uint32_t seed, uint64_t now_ns);
-/* Evaluate all matching rules, return true if at least one exceeds its budget.
+/* Evaluate source access first, then all matching rate rules. A deny stops
+ * evaluation; an allow never bypasses rate or TCP checks. Return true on deny
+ * or if at least one matching rate rule exceeds its budget.
  * State-table saturation is fail-open for the affected rule and separately
  * counted; object-level rules remain active. A frame is charged once per rule. */
-bool tg_def_exceeds(struct tg_def_worker *w, const struct tg_def_packet *p,
-                    uint64_t now_ns, bool *state_miss);
+bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
+                     uint64_t now_ns, bool *state_miss, enum tg_def_access *access);
 /* Longest prefix, without parent inheritance; -1 if unmatched. */
 int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip);
 const char *tg_def_selector_name(enum tg_def_selector selector);
