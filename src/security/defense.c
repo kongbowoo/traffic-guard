@@ -374,24 +374,26 @@ static struct token_bucket *keyed(struct tg_def_worker *w, unsigned id,
     return &candidate->bucket;
 }
 
-bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
-                     uint64_t now, bool *state_miss, enum tg_def_access *access)
+enum tg_def_access tg_def_access_check(struct tg_def_worker *w, const struct tg_def_packet *p, int object)
 {
-    if (state_miss) *state_miss = false;
-    if (access) *access = TG_DEF_ACCESS_NONE;
-    if (!w || !p || !w->config) return false;
-    int object = tg_def_match_object(w->config, p->dst);
-    if (object < 0) return false;
+    if (object<0) return TG_DEF_ACCESS_NONE;
     const struct tg_def_object *obj = &w->config->object[object];
     for (unsigned i = 0; i < obj->acl_count; ++i) {
         unsigned id = obj->acl[i];
         const struct tg_def_acl *r = &w->config->acl[id];
         if ((p->src & r->mask) != r->network) continue;
         ++w->acl_matches[id];
-        if (access) *access = r->action;
-        if (r->action == TG_DEF_ACCESS_DENY) return true;
-        break;
+        return r->action;
     }
+    return TG_DEF_ACCESS_NONE;
+}
+
+bool tg_def_rate_check(struct tg_def_worker *w, const struct tg_def_packet *p, int object,
+                       uint64_t now, bool *state_miss)
+{
+    if (state_miss) *state_miss=false;
+    if (object<0) return false;
+    const struct tg_def_object *obj=&w->config->object[object];
     bool exceeds = false;
     for (unsigned i = 0; i < obj->count; ++i) {
         unsigned id = obj->rules[i];
@@ -412,4 +414,16 @@ bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
         }
     }
     return exceeds;
+}
+
+bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
+                     uint64_t now, bool *state_miss, enum tg_def_access *access)
+{
+    if (state_miss) *state_miss=false;
+    if (access) *access=TG_DEF_ACCESS_NONE;
+    if (!w || !p || !w->config) return false;
+    int object=tg_def_match_object(w->config,p->dst);
+    enum tg_def_access result=tg_def_access_check(w,p,object);
+    if (access) *access=result;
+    return result==TG_DEF_ACCESS_DENY || tg_def_rate_check(w,p,object,now,state_miss);
 }

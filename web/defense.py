@@ -116,6 +116,8 @@ def check_revision(data, revision):
 
 
 def change(c, data):
+    # Serialize object readdress/delete with timed block changes.
+    c.execute("UPDATE block_state SET revision=revision WHERE id=1")
     catalog = read(c)
     revision = catalog.pop("revision")
     check_revision(data, revision)
@@ -153,6 +155,9 @@ def change(c, data):
                         (json.dumps(catalog, ensure_ascii=False), revision))
     if updated.rowcount != 1:
         raise Conflict("保存冲突，请刷新后重试")
+    if kind=="objects" and existing and (op=="delete" or existing["cidr"]!=item["cidr"]):
+        if c.execute("DELETE FROM temporary_blocks WHERE object_id=?",("obj_"+existing["id"],)).rowcount:
+            c.execute("UPDATE block_state SET revision=revision+1 WHERE id=1")
     return dict(revision=revision+1, selected=item["id"], **catalog)
 
 

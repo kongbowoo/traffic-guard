@@ -4,6 +4,11 @@
 #include "dpdk_adapter.h"
 #include "security/defense.h"
 #include "security/tcp_session.h"
+#include "security/blocklist.h"
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <string.h>
+#include <stdlib.h>
 #include <rte_malloc.h>
 #include <rte_random.h>
 #include <time.h>
@@ -20,13 +25,23 @@ struct totals {
     uint64_t tcp_new, tcp_established, tcp_retransmit, tcp_orphan, tcp_invalid;
     uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing;
 };
+enum object_metric { M_RX, M_BYTES, M_HIT, M_DROP, M_RATE, M_ACL, M_BLOCK, M_TCP, M_MISS, M_COUNT };
+struct object_counters { uint64_t value[M_COUNT]; };
+struct object_report {
+    struct object_counters previous[TG_DEF_OBJECTS];
+    time_t start;
+    const char *path;
+};
 struct lane {
     struct dpdk_context *in, *out;
     struct stats_collector *detail;
     struct renderer *renderer;
     struct tg_def_worker *defense;
     struct tg_tcp_table *sessions;
-    bool enforce;
+    bool enforce, object_metrics;
+    const struct tg_blocklist *blocks, *pending_blocks;
+    atomic_bool block_pending;
+    struct object_counters objects[TG_DEF_OBJECTS], object_snapshot[TG_DEF_OBJECTS];
     atomic_bool *running, *ready;
     uint16_t q;
     unsigned core;
@@ -101,6 +116,10 @@ static int poll_lane(void *arg)
         if (!atomic_load(l->running)) return 0;
     uint64_t next = rte_get_timer_cycles()+interval;
     while (atomic_load_explicit(l->running,memory_order_relaxed)) {
+        if (atomic_load_explicit(&l->block_pending,memory_order_acquire)) {
+            l->blocks=l->pending_blocks;
+            atomic_store_explicit(&l->block_pending,false,memory_order_release);
+        }
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
         c->rx += n;
         uint16_t kept = 0;
@@ -123,22 +142,33 @@ static int poll_lane(void *arg)
                 if (!now_ns || !tg_def_classify(prefix, plen, frame, &p)) {
                     ++c->unclassified;
                 } else {
-                    bool miss;
-                    enum tg_def_access access;
-                    bool hit = tg_def_evaluate(l->defense, &p, now_ns, &miss, &access);
+                    bool miss=false, rate=false, tcp_hit=false;
+                    int object=tg_def_match_object(l->defense->config,p.dst);
+                    enum tg_def_access access=tg_def_access_check(l->defense,&p,object);
+                    bool static_deny=access==TG_DEF_ACCESS_DENY;
+                    bool dynamic_deny=access==TG_DEF_ACCESS_NONE &&
+                        tg_block_contains(l->blocks,object,p.src,now_ns);
+                    bool denied=static_deny || dynamic_deny;
+                    if (!denied) rate=tg_def_rate_check(l->defense,&p,object,now_ns,&miss);
+                    bool hit=denied || rate;
                     c->acl_allow += access == TG_DEF_ACCESS_ALLOW;
-                    c->acl_deny += access == TG_DEF_ACCESS_DENY;
-                    /* Denied sources do not allocate TCP state even in monitor;
-                     * the frame still follows the selected monitor/enforce mode. */
-                    if (l->sessions && access != TG_DEF_ACCESS_DENY && (!hit || !l->enforce)) {
+                    c->acl_deny += static_deny;
+                    if (l->sessions && !denied && (!hit || !l->enforce)) {
                         struct tg_tcp_result r = tg_tcp_process(l->sessions, &p, now_ns, l->enforce);
                         tcp_count(c, r, l->enforce);
-                        hit |= r.block;
+                        tcp_hit=r.block;
+                        hit |= tcp_hit;
                         miss |= !!(r.events & TG_TCP_RESOURCE);
                     }
                     c->state_miss += miss;
                     c->defense_hits += hit;
                     drop = hit && l->enforce;
+                    if (l->object_metrics && object>=0) {
+                        uint64_t *v=l->objects[object].value;
+                        ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;
+                        v[M_RATE]+=rate; v[M_ACL]+=static_deny; v[M_BLOCK]+=dynamic_deny;
+                        v[M_TCP]+=tcp_hit; v[M_MISS]+=miss;
+                    }
                 }
             }
             if (drop) {
@@ -165,18 +195,66 @@ static int poll_lane(void *arg)
                 if (l->sessions) tcp_lane_report(c);
                 next = now + interval;
             }
-        } else if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
+        }
+        if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
             l->snapshot = *c;
+            if (l->object_metrics) memcpy(l->object_snapshot,l->objects,sizeof(l->objects));
             atomic_store_explicit(&l->requested, false, memory_order_release);
         }
     }
     return 0;
 }
 
-static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector)
+/* Sent only by the main lcore. Successful datagrams advance the interval;
+ * failed sends retain the baseline so a later successful send includes the gap. */
+static void publish_objects(struct object_report *r, const struct tg_def_config *cfg,
+                            bool enforce, const struct object_counters *sum)
+{
+    time_t end=time(NULL);
+    if (!r->path || end<=r->start) return;
+    // Avoid publishing an invalid multi-day interval if the receiver was offline.
+    if (end-r->start>86400) {
+        memcpy(r->previous,sum,sizeof(r->previous));r->start=end;return;
+    }
+    struct sockaddr_un dst={.sun_family=AF_UNIX};
+    if (strlen(r->path)>=sizeof(dst.sun_path)) return;
+    strcpy(dst.sun_path,r->path);
+    char buffer[16384];
+    int len=snprintf(buffer,sizeof(buffer),"TG2 %jd %jd %s\n",(intmax_t)end,(intmax_t)r->start,
+                     enforce?"enforce":"monitor");
+    if (len<=0 || (size_t)len>=sizeof(buffer)) return;
+    size_t offset=(size_t)len;
+    for (unsigned i=0;i<cfg->objects;++i) {
+        const struct tg_def_object *obj=&cfg->object[i];
+        uint32_t ip=obj->network;
+        len=snprintf(buffer+offset,sizeof(buffer)-offset,"%s %u.%u.%u.%u/%u",obj->name,
+                     ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255,obj->prefix);
+        if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+        offset+=(size_t)len;
+        for (unsigned m=0;m<M_COUNT;++m) {
+            len=snprintf(buffer+offset,sizeof(buffer)-offset," %" PRIu64,
+                         sum[i].value[m]-r->previous[i].value[m]);
+            if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+            offset+=(size_t)len;
+        }
+        if (offset==sizeof(buffer)) return;
+        buffer[offset++]='\n';
+    }
+    int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+    if (fd<0) return;
+    if (sendto(fd,buffer,offset,MSG_DONTWAIT,(struct sockaddr*)&dst,sizeof(dst))==(ssize_t)offset) {
+        memcpy(r->previous,sum,sizeof(r->previous));
+        r->start=end;
+    }
+    close(fd);
+}
+
+static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector,
+                      const struct tg_def_config *cfg, struct object_report *report)
 {
     struct traffic_stats sum = {0};
     struct totals security = {0};
+    struct object_counters objects[TG_DEF_OBJECTS]={0};
     /* Skip a cycle if a previously requested snapshot is still pending. */
     for (unsigned i = 0; i < count; ++i)
         if (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) return;
@@ -189,6 +267,10 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
             rte_delay_us_sleep(50);
         }
         const struct totals t = lanes[i].snapshot;
+        if (report->path && cfg)
+            for (unsigned j=0;j<cfg->objects;++j)
+                for (unsigned m=0;m<M_COUNT;++m)
+                    objects[j].value[m]+=lanes[i].object_snapshot[j].value[m];
         sum.total_packets += t.rx;
         sum.total_bytes += t.bytes;
         sum.tcp_packets += t.tcp;
@@ -210,12 +292,34 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         security.tcp_drop += t.tcp_drop;
         security.tcp_closing += t.tcp_closing;
     }
+    if (cfg && report->path) publish_objects(report,cfg,lanes[0].enforce,objects);
+    // The single mirror worker owns its detailed collector.
+    if (count==1) return;
     collector->stats = sum;
     stats_collector_snapshot(collector);
     printf("Aggregate RX=%" PRIu64 " bytes=%" PRIu64 " TCP=%" PRIu64 " UDP=%" PRIu64 "\n",
            sum.total_packets,sum.total_bytes,sum.tcp_packets,sum.udp_packets);
     if (lanes[0].defense) defense_report(&security);
     if (lanes[0].sessions) tcp_lane_report(&security);
+}
+
+/* Double-buffered immutable blocklists. Do not reuse a bank until every
+ * worker acknowledges the previous switch at its burst boundary. */
+static void refresh_blocks(struct lane *lanes,unsigned count,const struct tg_def_config *cfg,
+                           const char *path,struct tg_blocklist banks[2],unsigned *active)
+{
+    if (!path) return;
+    for (unsigned i=0;i<count;++i)
+        if (atomic_load_explicit(&lanes[i].block_pending,memory_order_acquire)) return;
+    unsigned next=1-*active;
+    if (tg_block_load(path,cfg,(uint64_t)time(NULL),monotonic_ns(),&banks[next]) ||
+        banks[next].revision<=banks[*active].revision) return;
+    for (unsigned i=0;i<count;++i) {
+        lanes[i].pending_blocks=&banks[next];
+        atomic_store_explicit(&lanes[i].block_pending,true,memory_order_release);
+    }
+    *active=next;
+    printf("Timed blocklist published revision=%" PRIu64 "\n",banks[next].revision);
 }
 
 int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collector *collector,
@@ -225,6 +329,12 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     const char *names[] = {o->port,o->peer};
     struct dpdk_context ports[2] = {0};
     struct tg_def_config policy;
+    struct tg_blocklist blocks[2]={0};
+    unsigned block_active=0;
+    const char *block_path=o->defense_policy?getenv("TG_BLOCKLIST_FILE"):NULL;
+    struct object_report report={.path=o->defense_policy?getenv("TG_OBJECT_SOCKET"):NULL};
+    if (block_path && !*block_path) block_path=NULL;
+    if (report.path && !*report.path) report.path=NULL;
     struct tg_tcp_table *sessions = NULL;
     struct lane lanes[RTE_MAX_LCORE] = {0};
     int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
@@ -255,6 +365,8 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         }
         uint64_t now_ns = monotonic_ns();
         if (!now_ns) return EXIT_FAILURE;
+        if (block_path && tg_block_load(block_path,&policy,(uint64_t)time(NULL),now_ns,&blocks[0]))
+            fprintf(stderr,"Timed blocklist unavailable at startup; static defense remains active\n");
         bool needs_sessions = false;
         for (unsigned i=0; i<policy.objects; ++i) needs_sessions |= policy.object[i].tcp.enabled;
         if (needs_sessions) {
@@ -311,6 +423,9 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         l->ready=&ready;
         l->running=running;
         atomic_init(&l->requested,false);
+        atomic_init(&l->block_pending,false);
+        l->blocks=block_path?&blocks[block_active]:NULL;
+        l->object_metrics=report.path!=NULL;
         if (count==1) {
             l->detail=collector;
             l->renderer=renderer;
@@ -322,12 +437,15 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     }
     /* Baseline starts after port setup, without exporting an empty interval. */
     collector->current.timestamp = time(NULL);
+    report.start=collector->current.timestamp;
     atomic_store(&ready,true);
     puts("Dataplane ready");
     fflush(stdout);
     while (atomic_load(running)) {
         sleep(1);
-        if (count>1 && atomic_load(running)) aggregate(lanes,count,collector);
+        if (atomic_load(running) && (count>1 || report.path))
+            aggregate(lanes,count,collector,o->defense_policy?&policy:NULL,&report);
+        if (block_path && atomic_load(running)) refresh_blocks(lanes,count,&policy,block_path,blocks,&block_active);
         if (sessions && atomic_load(running)) {
             uint64_t now_ns = monotonic_ns();
             if (now_ns) tg_tcp_sweep(sessions, now_ns);

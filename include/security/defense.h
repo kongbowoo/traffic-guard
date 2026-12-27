@@ -114,6 +114,10 @@ int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
  * counted; object-level rules remain active. A frame is charged once per rule. */
 bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
                      uint64_t now_ns, bool *state_miss, enum tg_def_access *access);
+/* Split evaluation allows a timed source deny between static access and rate checks. */
+enum tg_def_access tg_def_access_check(struct tg_def_worker *, const struct tg_def_packet *, int object);
+bool tg_def_rate_check(struct tg_def_worker *, const struct tg_def_packet *, int object,
+                       uint64_t now_ns, bool *state_miss);
 /* Longest prefix, without parent inheritance; -1 if unmatched. */
 int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip);
 const char *tg_def_selector_name(enum tg_def_selector selector);

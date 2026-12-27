@@ -7,6 +7,7 @@ import time
 from contextlib import closing
 
 import storage
+import monitor
 from policy import Policy
 
 MAX_PENDING = 86400
@@ -27,13 +28,16 @@ def save(c, sample, hits):
 
 def prune(c):
     days = c.execute("SELECT days FROM settings").fetchone()["days"]
-    storage.expire(c,int(time.time()),days)
+    now=int(time.time())
+    storage.expire(c,now,days)
+    monitor.prune(c,now,days)
 
 
 def spool(data):
     q = sqlite3.connect(data/"pending.db")
     q.execute("PRAGMA journal_mode=WAL")
     q.execute("CREATE TABLE IF NOT EXISTS pending(t INTEGER PRIMARY KEY, payload TEXT)")
+    q.execute("CREATE TABLE IF NOT EXISTS pending_objects(t INTEGER PRIMARY KEY,payload TEXT)")
     return q
 
 
@@ -58,6 +62,26 @@ def flush(data, q):
     return True
 
 
+def enqueue_objects(q,t,rows):
+    with q:
+        q.execute("INSERT OR IGNORE INTO pending_objects VALUES(?,?)",(t,json.dumps(rows)))
+        removed=q.execute("""DELETE FROM pending_objects WHERE t <=
+            (SELECT t FROM pending_objects ORDER BY t DESC LIMIT 1 OFFSET ?)""",(MAX_PENDING,)).rowcount
+        if removed:
+            print("Object outbox full, expired oldest intervals:",removed,flush=True)
+
+
+def flush_objects(data,q):
+    batch=q.execute("SELECT t,payload FROM pending_objects ORDER BY t LIMIT 30").fetchall()
+    if not batch:
+        return False
+    with storage.connect(data) as c:
+        monitor.append(c,[json.loads(payload) for _,payload in batch])
+    with q:
+        q.executemany("DELETE FROM pending_objects WHERE t=?",[(t,) for t,_ in batch])
+    return True
+
+
 def writer(data):
     deadline = 0
     with closing(spool(data)) as q:
@@ -67,7 +91,9 @@ def writer(data):
                     with storage.connect(data) as c:
                         prune(c)
                     deadline = time.monotonic()+3600
-                if not flush(data,q):
+                node=flush(data,q)
+                objects=flush_objects(data,q)
+                if not node and not objects:
                     time.sleep(.2)
             except storage.ERRORS as error:
                 print("Storage unavailable; retrying:",error,flush=True)
@@ -101,7 +127,7 @@ def serve(data):
         listener.settimeout(1)
         worker = threading.Thread(target=writer,args=(data,),daemon=True)
         worker.start()
-        print(f"TG_METRICS_SOCKET={path}",flush=True)
+        print(f"TG_METRICS_SOCKET={path}\nTG_OBJECT_SOCKET={path}",flush=True)
         acknowledged = None
         while True:
             if not worker.is_alive():
@@ -116,7 +142,14 @@ def serve(data):
                 tmp.replace(data/"active")
                 acknowledged = active.revision
             try:
-                sample = parse(listener.recv(256))
-                enqueue(q,sample,active.policy.match(*sample[1:]))
-            except (TimeoutError,ValueError):
+                raw=listener.recv(16385)
+                if len(raw)>16384:
+                    continue
+                if raw.startswith(b"TG2 "):
+                    t,rows=monitor.parse(raw)
+                    enqueue_objects(q,t,rows)
+                else:
+                    sample=parse(raw)
+                    enqueue(q,sample,active.policy.match(*sample[1:]))
+            except (TimeoutError,ValueError,IndexError):
                 continue

@@ -12,3 +12,16 @@ INSERT INTO policy_state VALUES(1,1) ON CONFLICT(id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS defense_catalog(
  id INTEGER PRIMARY KEY CHECK(id=1), revision BIGINT NOT NULL, document TEXT NOT NULL);
 INSERT INTO defense_catalog VALUES(1,0,'{"objects":[],"templates":[]}') ON CONFLICT(id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS object_samples(
+ t BIGINT NOT NULL, object_id TEXT NOT NULL, cidr TEXT NOT NULL, mode TEXT NOT NULL,
+ dt INTEGER NOT NULL CHECK(dt>0), packets BIGINT NOT NULL, bytes BIGINT NOT NULL,
+ hits BIGINT NOT NULL, drops BIGINT NOT NULL, rate_hits BIGINT NOT NULL,
+ acl_hits BIGINT NOT NULL, block_hits BIGINT NOT NULL, tcp_hits BIGINT NOT NULL,
+ state_miss BIGINT NOT NULL, PRIMARY KEY(t,object_id));
+CREATE INDEX IF NOT EXISTS object_sample_lookup ON object_samples(object_id,cidr,t DESC);
+CREATE TABLE IF NOT EXISTS block_state(id INTEGER PRIMARY KEY CHECK(id=1),revision BIGINT NOT NULL);
+INSERT INTO block_state VALUES(1,0) ON CONFLICT(id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS temporary_blocks(
+ object_id TEXT NOT NULL, cidr TEXT NOT NULL, src TEXT NOT NULL, created BIGINT NOT NULL,
+ expires BIGINT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL,
+ PRIMARY KEY(object_id,src));

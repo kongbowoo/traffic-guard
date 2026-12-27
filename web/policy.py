@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 import storage
+import monitor
 
 METRICS = ("pps", "bps", "tcp", "udp")
 CAPACITY = 16
@@ -67,10 +68,14 @@ def publish(data, previous):
 
 
 def serve(data):
-    revision = None
+    revision = block_revision = None
     while True:
         try:
             revision = publish(data, revision)
         except storage.ERRORS + (OSError, ValueError, TypeError, KeyError) as exc:
             print("Policy unchanged:", exc, flush=True)
+        try:
+            block_revision=monitor.publish(data,block_revision)
+        except storage.ERRORS + (OSError,ValueError,TypeError,KeyError) as exc:
+            print("Timed blocklist unchanged:",exc,flush=True)
         time.sleep(1)

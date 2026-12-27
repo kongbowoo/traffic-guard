@@ -28,7 +28,7 @@ class Platform(unittest.TestCase):
             # Integration job supplies an isolated ephemeral database.
             self.assertEqual(os.environ.get("TG_TEST_DB"),"isolated")
             with server.db() as c:
-                for table in ["samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
+                for table in ["object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
 
     def test_intervals(self):
@@ -50,6 +50,29 @@ class Platform(unittest.TestCase):
                 self.assertEqual(max(r["peak_bps"] for r in rows),720000)
                 self.assertEqual(sum(r["samples"] for r in rows),2)
             collector.prune(c)
+
+    def test_object_transport_and_rollup(self):
+        import monitor
+        t=int(time.time())//60*60-1
+        raw=f"TG2 {t} {t-1} monitor\nweb 192.0.2.0/24 10 400 4 0 2 1 1 1 0\n".encode()
+        _,rows=monitor.parse(raw,now=t)
+        for bad in [raw.replace(b" 4 0 ",b" 4 1 "),raw.replace(b"/24",b"/35"),
+                    raw+raw.split(b"\n")[1]+b"\n"]:
+            with self.assertRaises(ValueError):monitor.parse(bad,now=t)
+        with closing(collector.spool(self.data)) as q:
+            collector.enqueue_objects(q,t,rows)
+            with patch.object(storage,'connect',side_effect=storage.sqlite3.OperationalError):
+                with self.assertRaises(storage.sqlite3.OperationalError):
+                    collector.flush_objects(self.data,q)
+            self.assertEqual(q.execute("SELECT count(*) FROM pending_objects").fetchone()[0],1)
+            self.assertTrue(collector.flush_objects(self.data,q))
+            collector.enqueue_objects(q,t,rows)
+            self.assertTrue(collector.flush_objects(self.data,q))
+        with server.db() as c:
+            self.assertEqual(c.execute("SELECT sum(packets) n FROM object_samples").fetchone()["n"],10)
+            if storage.DSN:
+                self.assertEqual(c.execute("SELECT sum(packets) n FROM object_m1").fetchone()["n"],10)
+                self.assertEqual(c.execute("SELECT sum(block_hits) n FROM object_m1").fetchone()["n"],1)
 
     def test_overflow_and_validation(self):
         with closing(collector.spool(self.data)) as q, patch.object(collector,"MAX_PENDING",2):
@@ -99,9 +122,12 @@ class Platform(unittest.TestCase):
         t = int(time.time())
         with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
             sock.sendto(f"{t} {t-1} 100 8000 20 80".encode(),str(self.data/"metrics.sock"))
+            sock.sendto(f"TG2 {t} {t-1} monitor\nlab 192.0.2.0/24 10 400 0 0 0 0 0 0 0\n".encode(),
+                        str(self.data/"metrics.sock"))
         for i in range(60):
             with server.db() as c:
-                if c.execute("SELECT 1 FROM alerts WHERE t=? AND name='test'",(t,)).fetchone():
+                if (c.execute("SELECT 1 FROM alerts WHERE t=? AND name='test'",(t,)).fetchone()
+                    and c.execute("SELECT 1 FROM object_samples WHERE t=? AND object_id='lab'",(t,)).fetchone()):
                     return
             time.sleep(.1)
         self.fail("no alert with controller down")

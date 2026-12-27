@@ -7,7 +7,7 @@
 
 Separate management, control, telemetry and capture processes support SQLite or PostgreSQL with TimescaleDB. See [benchmarks](bench/README.md).
 
-[Local management console](web/README.md) · Users, protected objects, per-object source IP access lists, reusable policy templates, threshold alerts, traffic reports, CSV export and settings. Export a DPDK policy file to load at startup. Saving edits has no effect on live traffic.
+[Local management console](web/README.md) · Users, protected objects, per-object source IP access lists, reusable policy templates, live object monitoring, expiring operator-managed source blocks, threshold alerts, traffic reports, CSV export and settings. Export a DPDK policy file to load at startup. Saving static policy edits has no effect on live traffic; timed blocks can be updated by a separate versioned file.
 Use traffic-guard or the compatible traffic_analyzer command. Mirror mode observes copies. Inline mode forwards frames between two explicit data ports. Optional protected IPv4 object rate limits can run in monitor or explicit inline enforce mode. Optional cross-worker IPv4 TCP tracking provides new-session and concurrency controls. Automatic bypass remains pending. See the [defense roadmap](docs/antiddos-development.md) and [TCP session guide](docs/tcp-session.md).
 
 > **DPDK status**: NUMA-aware workers own individual RX queues. Single-queue mirror retains detailed analytics. Multi-queue mirror and inline forwarding report aggregate counters.

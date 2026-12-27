@@ -40,6 +40,7 @@ jobs:
         run: |
           node --check web/app.js
           node --check web/defense.js
+          node --check web/monitor.js
       - name: Build C policy library
         run: |
           mkdir -p build

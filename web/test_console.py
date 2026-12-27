@@ -21,7 +21,8 @@ class Console(unittest.TestCase):
             with app.db() as c:
                 c.execute("UPDATE defense_catalog SET revision=0,document=? WHERE id=1",
                           (json.dumps({"templates": [], "objects": []}),))
-                for table in ["users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                c.execute("UPDATE block_state SET revision=0 WHERE id=1")
+                for table in ["object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
@@ -187,3 +188,45 @@ class Console(unittest.TestCase):
         self.assertEqual(sum(len(x["policy"]["acl"]) for x in catalog["objects"]), 512)
         conf = self.post("defense/export", revision=9, lanes=1)["config"]
         self.assertEqual(conf.count("\nacl "), 512)
+
+    def test_object_monitor_and_timed_blocks(self):
+        import monitor
+        self.post("monitor",401)
+        self.post("login",name="admin",password=self.secret)
+        item=dict(id="",name="业务",cidr="192.0.2.0/24",
+                  policy=dict(limits=[],tcp=None,acl=[dict(action="allow",cidr="203.0.113.1")]))
+        obj=self.post("defense/change",revision=0,op="save",kind="objects",item=item)["objects"][0]
+        key="obj_"+obj["id"]
+        t=int(time.time())-2
+        raw=f"TG2 {t} {t-1} enforce\n{key} 192.0.2.0/24 100 8000 20 10 12 3 5 4 1\n".encode()
+        _,rows=monitor.parse(raw)
+        with app.db() as c:
+            monitor.append(c,[rows,rows])
+        query=dict(object=key,cidr=obj["cidr"],span=900)
+        r=self.post("monitor",**query)
+        self.assertEqual(r["latest"][0]["packets"],100)
+        self.assertEqual(r["events"][0]["block_hits"],5)
+        self.assertEqual(sum(r["hits"] for r in r["series"]),20)
+        block=dict(op="add",object=key,cidr=obj["cidr"],src="203.0.113.10",minutes=5,reason="人工研判")
+        self.post("monitor/block",**dict(block,minutes=0),code=400)
+        self.post("monitor/block",**dict(block,cidr="192.0.3.0/24"),code=400)
+        self.post("monitor/block",**block)
+        monitor.publish(app.DATA)
+        r=self.post("monitor",**query)
+        self.assertEqual(r["published"],r["revision"])
+        self.assertEqual(r["blocks"][0]["actor"],"admin")
+        self.assertIn("203.0.113.10",(app.DATA/"blocklist.conf").read_text())
+        self.post("user",name="observer",role="viewer",enabled=1,password=self.secret)
+        admin=self.cookie
+        self.post("login",name="observer",password=self.secret)
+        self.post("monitor",**query)
+        self.post("monitor/block",code=403,**block)
+        self.cookie=admin
+        self.post("monitor/block",op="remove",object=key,src=block["src"])
+        monitor.publish(app.DATA)
+        self.assertNotIn("203.0.113.10",(app.DATA/"blocklist.conf").read_text())
+        self.post("monitor/block",**block)
+        # Readdressing invalidates a temporary block bound to the OLD prefix.
+        obj["cidr"]="192.0.3.0/24"
+        self.post("defense/change",revision=1,op="save",kind="objects",item=obj)
+        self.assertEqual(self.post("monitor",**query)["blocks"],[])

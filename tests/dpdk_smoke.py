@@ -308,3 +308,61 @@ def test_tcp_sessions(root, mode, multi=False):
 for mode,multi in [("monitor",False),("enforce",False),("enforce",True)]:
     with tempfile.TemporaryDirectory() as folder:
         test_tcp_sessions(Path(folder),mode,multi)
+
+
+def test_object_monitor(root,mode):
+    import monitor
+    root=Path(root)
+    server="192.0.2.2"
+    queues=1
+    cores=",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(3))
+    args=[str(exe),"--lcores",cores,"--no-huge","--no-pci","--no-shconf","-m","192"]
+    inputs={}
+    for port in range(2):
+        inputs[port]=[tcp_frame(f"203.0.113.{src}",server,1000+port,443,2,100)
+                      for src in (1,9,10,11)]
+        inputs[port].append(tcp_frame("203.0.113.10","192.0.2.99",1000+port,443,2,100))
+        write(root/f"in{port}",inputs[port])
+        args+=["--vdev",f"net_pcap{port},rx_pcap=in{port},tx_pcap=out{port}"]
+    web_policy(root,2,[],acl=[dict(action="allow",cidr="203.0.113.1"),
+                              dict(action="deny",cidr="203.0.113.9")])
+    with storage.connect(root) as db:
+        obj=monitor.catalog(db)[0]
+        for source in ("203.0.113.1","203.0.113.10"):
+            monitor.change(db,dict(op="add",object=obj["id"],cidr=obj["cidr"],
+                                  src=source,minutes=5,reason="integration"),"admin")
+    monitor.publish(root)
+    args+=["--","--port","net_pcap0","--peer","net_pcap1","--mode","inline",
+           "--queues",str(queues),"--allow-remote","--defense-policy","policy","--defense-mode",mode]
+    # Use separate sockets here to verify the optional object telemetry independently.
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
+        sock.bind(str(root/"objects"))
+        sock.settimeout(12)
+        env=dict(os.environ,TG_OBJECT_SOCKET=str(root/"objects"),TG_BLOCKLIST_FILE=str(root/"blocklist.conf"))
+        with subprocess.Popen(args,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
+            try:
+                _,rows=monitor.parse(sock.recv(16384))
+                assert len(rows)==1,rows
+                assert rows[0][1:4]==[obj["id"],obj["cidr"],mode],rows
+                assert rows[0][5:]==[8,320,4,4 if mode=="enforce" else 0,0,2,2,0,0],rows
+                with storage.connect(root) as db:
+                    monitor.change(db,dict(op="remove",object=obj["id"],src="203.0.113.10"),"admin")
+                monitor.publish(root)
+                # Allow main to stage the newer snapshot and RX workers to switch.
+                time.sleep(2.2)
+            finally:
+                proc.send_signal(signal.SIGTERM)
+                log=proc.communicate(timeout=10)[0]
+                print(log)
+    assert proc.returncode==0
+    assert "Timed blocklist published revision=3" in log
+    for port in range(2):
+        expected=inputs[1-port]
+        if mode=="enforce":
+            expected=[expected[i] for i in (0,3,4)]
+        assert read(root/f"out{port}")==expected
+
+
+for mode in ("monitor","enforce"):
+    with tempfile.TemporaryDirectory() as folder:
+        test_object_monitor(folder,mode)

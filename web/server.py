@@ -8,6 +8,7 @@ import secrets
 import fcntl
 import collector
 import defense
+import monitor
 import policy
 import storage
 import sqlite3
@@ -129,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         files = {"/defense.js":("defense.js","text/javascript"),
-                 "/defense.css":("defense.css","text/css"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+                 "/defense.css":("defense.css","text/css"),"/monitor.js":("monitor.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
                  "/style.css":("style.css","text/css")}
         if not self.valid_host() or self.path not in files:
             return self.send(404,{})
@@ -148,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path in ("/report", "/defense", "/defense/export"):
+                if self.path in ("/report", "/defense", "/defense/export", "/monitor"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -173,8 +174,13 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(401,{})
                 if self.path == "/report":
                     result = report(c,d["span"],user)
+                elif self.path == "/monitor":
+                    result=monitor.report(c,d,DATA)
                 elif self.path == "/defense":
                     result = defense.read(c)
+                elif user["role"] == "admin" and self.path == "/monitor/block":
+                    monitor.change(c,d,user["name"])
+                    result={}
                 elif user["role"] == "admin" and self.path == "/defense/change":
                     result = defense.change(c, d)
                 elif user["role"] == "admin" and self.path == "/defense/export":

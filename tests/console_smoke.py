@@ -5,6 +5,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 
 from playwright.sync_api import sync_playwright
 
@@ -112,6 +113,35 @@ def exercise(p, root):
     assert not p.is_checked("#d-tcp") and not p.input_value("#d-cidr")
     assert p.locator(".d-acl-row").count() == 0
     assert p.locator(".d-limit-row").count() == 2
+    # Actual object telemetry and manual timed blacklist, independent of the
+    # in-progress configuration draft.
+    with app.db() as conn:
+        obj=app.monitor.catalog(conn)[0]
+        now=int(time.time())
+        rows=[]
+        for i in range(12):
+            t=now-i
+            rows.append([[t,obj["id"],obj["cidr"],"monitor",1,100+i*10,80000+i*10000,20,0,12,3,5,4,0]])
+        app.monitor.append(conn,rows)
+    p.get_by_role("button",name="防护监控",exact=True).click()
+    p.wait_for_selector("#m-events table")
+    assert "限速" in p.locator("#m-events").inner_text()
+    p.fill("#m-block [name=src]","203.0.113.99")
+    p.fill("#m-block [name=reason]","人工研判")
+    p.click("#m-block button")
+    p.get_by_text("203.0.113.99",exact=True).wait_for()
+    p.locator("#notice").wait_for(state="hidden")
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        p.evaluate("window.scrollTo(0,0)")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-monitor-{width}.png",full_page=True)
+    with p.expect_download() as download:
+        p.click("#m-export")
+    download.value.save_as(root/"object.csv")
+    assert "block_hits" in (root/"object.csv").read_text()
+    p.get_by_role("button",name="解除",exact=True).click()
+    p.get_by_text("203.0.113.99",exact=True).wait_for(state="detached")
     assert not errors, errors
     print("Object editor, ACL, template merge/replace/subset, responsive layout and export passed")
 
