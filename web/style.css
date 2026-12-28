@@ -65,3 +65,9 @@ table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}td,
 .a-actual{background:#087f8c}.a-base{background:#5277aa}.a-limit{background:#c47929}
 #a-status{color:#506273}
 @media(max-width:650px){.a-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.a-plugins{display:grid}.a-metric{width:100%}}
+#adaptive .m-toolbar label{min-width:0}
+#adaptive .m-toolbar select{width:100%;min-width:0}
+@media(max-width:650px){
+  #adaptive .m-toolbar label{flex:1 1 100%}
+  #adaptive .m-toolbar button{margin-left:auto}
+}

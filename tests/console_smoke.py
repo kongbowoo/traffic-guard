@@ -204,6 +204,9 @@ def exercise(p, root):
         p.set_viewport_size({"width":width,"height":900})
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if width==390:
+            left=p.locator("#a-object").bounding_box();right=p.locator("#a-mode").bounding_box()
+            assert left["y"]+left["height"]<=right["y"],(left,right)
         p.screenshot(path=f"console-adaptive-{width}.png",full_page=True)
     p.get_by_role("button",name="攻击事件中心",exact=True).click()
     p.get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
