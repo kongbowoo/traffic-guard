@@ -180,7 +180,7 @@ def exercise(p, root):
     with app.db() as c:
         target=app.monitor.catalog(c)[1]
     p.select_option("#a-object",label=target["name"]+" · "+target["cidr"])
-    p.wait_for_function("id => document.querySelector('#a-form').dataset.object===id",arg=target["id"])
+    p.locator(f'#a-form[data-object="{target["id"]}"]').wait_for()
     p.select_option("#a-form [name=mode]","learn")
     p.fill("#a-form [name=warmup]","30")
     p.get_by_role("button",name="保存检测配置",exact=True).click()
@@ -197,7 +197,7 @@ def exercise(p, root):
             rows.append([[now-32+i,target["id"],target["cidr"],"monitor",1,packets,packets*100,0,0,0,0,0,0,0,evidence]])
         app.monitor.append(c,rows)
     p.click("#a-refresh")
-    p.wait_for_function("document.querySelector('#a-metrics').textContent.includes('异常已确认')")
+    p.locator("#a-metrics td",has_text="异常已确认").first.wait_for()
     p.select_option("#a-metric","pps")
     p.locator("#notice").wait_for(state="hidden")
     for width in (1280,390):
