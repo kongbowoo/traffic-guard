@@ -196,6 +196,8 @@ class Platform(unittest.TestCase):
             self.assertEqual(r["analysis"]["label"],"自适应流量异常（疑似）")
             self.assertTrue({"pps","syn_pps","syn_share"}<={x["metric"] for x in r["adaptive"]})
             self.assertEqual(metrics(t+33)[1]["pps"]["mean"],200)
+            point=metrics(t+33)[0]["history"][-1]
+            self.assertEqual((point["t"],point["metrics"]["pps"]),(t+33,[1000.,200,300]))
             monitor.append(c,[row(t+i) for i in range(34,64)])
             self.assertEqual(incidents.report(c,dict(object=key[0]),now=t+63)["rows"][0]["status"],"quiet")
             n=metrics(t+63)[1]["pps"]["n"]

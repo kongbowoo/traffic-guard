@@ -197,9 +197,13 @@ def evaluate(c,rows):
             out[(row[0],row[1])]=process(model,profile,row)
             if model["last"]>before:
                 history=model.setdefault("history",[])
-                if not history or history[-1]["t"]//10!=model["last"]//10:
-                    point=dict(t=model["last"],metrics={k:[s["value"],s["mean"],s["threshold"]]
-                                                       for k,s in model["metrics"].items()})
+                point=dict(t=model["last"],metrics={k:[s["value"],s["mean"],s["threshold"]]
+                                                   for k,s in model["metrics"].items()})
+                if history and history[-1]["t"]//10==model["last"]//10:
+                    # Keep the latest value in each bucket, not the first one.
+                    # Incident evidence separately retains confirmed peaks.
+                    history[-1]=point
+                else:
                     history.append(point)
                     del history[:-60]
         if model["last"]:
