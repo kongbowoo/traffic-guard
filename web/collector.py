@@ -4,6 +4,7 @@ import socket
 import sqlite3
 import threading
 import time
+import zlib
 from contextlib import closing
 
 import storage
@@ -11,6 +12,7 @@ import monitor
 from policy import Policy
 
 MAX_PENDING = 86400
+MAX_DATAGRAM = 65536
 
 
 def parse(data):
@@ -64,7 +66,7 @@ def flush(data, q):
 
 def enqueue_objects(q,t,rows):
     with q:
-        q.execute("INSERT OR IGNORE INTO pending_objects VALUES(?,?)",(t,json.dumps(rows)))
+        q.execute("INSERT OR IGNORE INTO pending_objects VALUES(?,?)",(t,zlib.compress(json.dumps(rows,separators=(",",":")).encode(),1)))
         removed=q.execute("""DELETE FROM pending_objects WHERE t <=
             (SELECT t FROM pending_objects ORDER BY t DESC LIMIT 1 OFFSET ?)""",(MAX_PENDING,)).rowcount
         if removed:
@@ -76,7 +78,8 @@ def flush_objects(data,q):
     if not batch:
         return False
     with storage.connect(data) as c:
-        monitor.append(c,[json.loads(payload) for _,payload in batch])
+        monitor.append(c,[json.loads(zlib.decompress(payload) if isinstance(payload,bytes) else payload)
+                          for _,payload in batch])
     with q:
         q.executemany("DELETE FROM pending_objects WHERE t=?",[(t,) for t,_ in batch])
     return True
@@ -142,10 +145,10 @@ def serve(data):
                 tmp.replace(data/"active")
                 acknowledged = active.revision
             try:
-                raw=listener.recv(16385)
-                if len(raw)>16384:
+                raw=listener.recv(MAX_DATAGRAM+1)
+                if len(raw)>MAX_DATAGRAM:
                     continue
-                if raw.startswith(b"TG2 "):
+                if raw.startswith((b"TG2 ",b"TG3 ")):
                     t,rows=monitor.parse(raw)
                     enqueue_objects(q,t,rows)
                 else:

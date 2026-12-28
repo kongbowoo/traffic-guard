@@ -45,3 +45,5 @@ CREATE INDEX IF NOT EXISTS incident_object ON incidents(object_id,cidr,last_hit 
 CREATE TABLE IF NOT EXISTS incident_cursor(
  object_id TEXT NOT NULL,cidr TEXT NOT NULL,mode TEXT NOT NULL,
  last_seen BIGINT NOT NULL, active_id TEXT, quiet_since BIGINT, PRIMARY KEY(object_id,cidr,mode));
+CREATE TABLE IF NOT EXISTS incident_evidence(
+ incident_id TEXT PRIMARY KEY, document TEXT NOT NULL);

@@ -8,12 +8,29 @@ const incidentView=(()=>{
   let active=false,timer,serial=0,offset=0,view,selected
   const states={active:'持续观察',quiet:'已恢复',interrupted:'采集不连续'}
   const causes={rate_hits:'限速',acl_hits:'静态黑名单',block_hits:'临时黑名单',tcp_hits:'TCP 会话',state_miss:'状态资源不足'}
+  const featureNames={tcp_syn:'TCP SYN',tcp_syn_ack:'TCP SYN-ACK',tcp_ack_only:'TCP 无载荷 ACK',tcp_other:'其他 TCP',tcp_malformed:'TCP 畸形',tcp_frag:'TCP 分片',dns_query:'DNS Query 特征',dns_reply:'DNS Reply 特征',dns_short:'DNS 短报文',udp_443:'UDP/443 端口特征',udp_frag:'UDP 分片',udp_other:'其他 UDP',icmp:'ICMP',other:'其他 IP'}
+  const percent=n=>n==null?'—':(100*n).toFixed(1)+'%'
+  function evidence(r){
+    const a=r.analysis||{available:false,label:'证据不足'}
+    e('analysis-summary').replaceChildren()
+    opCard(e('analysis-summary'),'疑似攻击类型',a.label)
+    opCard(e('analysis-summary'),'类型证据覆盖率',a.available&&r.hits?percent(a.covered_hits/r.hits):'—')
+    opCard(e('analysis-summary'),'限速 / TCP 防御证据',a.available?fmt(a.diagnostic_hits)+' 包':'—')
+    opCard(e('analysis-summary'),'策略命中流量（已采集）',a.available?fmt(a.hit_bytes/1e6)+' MB':'—')
+    e('evidence-note').textContent=a.available?
+      '仅按命中报文的协议特征判别。至少 32 条同类限速或 TCP 防御命中，占诊断命中 ≥60%，才标记主类型；不是攻击确认或置信概率。DNS 仅固定头特征，UDP/443 不等同 QUIC。':
+      '该事件没有新版报文特征数据，历史采样无法补推攻击源或攻击类型。'
+    table('#i-features',['报文特征','全部命中 · 包','限速 / TCP 证据 · 包'],(a.features||[]).map(f=>[featureNames[f.kind]||f.kind,fmt(f.hits),fmt(f.diagnostic)]))
+    e('coverage').textContent=a.available?'Top 10 保守覆盖率 '+percent(a.source_coverage):'暂无源证据'
+    table('#i-sources',['排名','源 IPv4','至少命中 · 包','至少命中 · MB','实际丢包下界','占事件命中下界'],(a.sources||[]).map((x,i)=>[i+1,x.ip,fmt(x.hits),fmt(x.bytes/1e6),fmt(x.drops),percent(x.share)]))
+  }
   function detail(r){
     selected=r.id;e('detail').hidden=false
     e('title').textContent=r.name+' · '+r.cidr
     e('info').replaceChildren();e('causes').replaceChildren()
     for(const [k,v] of [['事件状态',states[r.status]],['处置模式',r.mode==='enforce'?'执行':'观察'],['首次窗口起点',stamp(r.started)],['最后异常窗口',stamp(r.last_hit)],['峰值带宽 Mbps',fmt(r.peak_bps/1e6)],['峰值包速率 pps',fmt(r.peak_pps)],['策略命中 · 包',fmt(r.hits)],['实际丢包 · 包',fmt(r.drops)],['异常窗口数',fmt(r.windows)],['异常窗口入方向报文',fmt(r.packets)],['异常窗口入方向 MB',fmt(r.bytes/1e6)],['最后采样',stamp(r.last_seen)]])opCard(e('info'),k,v)
     for(const [k,v] of Object.entries(causes))opCard(e('causes'),v,fmt(r[k]))
+    evidence(r)
     e('ack-text').textContent=r.ack_at?'已研判 · '+r.ack_by+' · '+stamp(r.ack_at)+' · '+r.ack_note:'尚未人工研判'
     e('ack').hidden=!!r.ack_at||state.user.role!=='admin'
   }
@@ -22,8 +39,8 @@ const incidentView=(()=>{
     e('object').replaceChildren(new Option('全部对象',''),...view.objects.map(o=>new Option(o.name,o.id)))
     e('object').value=key
     e('summary').textContent='最近 90 天 · 保留历史对象事件 · 每页 50 条'
-    table('#i-list',['对象','状态','首次窗口','最后异常','峰值 Mbps','命中 / 丢包','研判','详情'],view.rows.map(r=>[
-      r.name+' · '+r.cidr,states[r.status],stamp(r.started),stamp(r.last_hit),fmt(r.peak_bps/1e6),
+    table('#i-list',['对象','疑似类型','状态','首次窗口','最后异常','峰值 Mbps','命中 / 丢包','研判','详情'],view.rows.map(r=>[
+      r.name+' · '+r.cidr,r.analysis?.label||'证据不足',states[r.status],stamp(r.started),stamp(r.last_hit),fmt(r.peak_bps/1e6),
       fmt(r.hits)+' / '+fmt(r.drops),r.ack_at?'已研判':'未研判',[['查看',()=>{detail(r);e('detail').scrollIntoView({block:'start'})}]]
     ]))
     e('prev').disabled=offset===0;e('next').disabled=!view.more;e('page').textContent='第 '+(offset/50+1)+' 页'

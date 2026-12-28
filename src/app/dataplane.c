@@ -6,6 +6,7 @@
 #include "security/defense.h"
 #include "security/tcp_session.h"
 #include "security/blocklist.h"
+#include "security/attack_evidence.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <string.h>
@@ -32,6 +33,9 @@ struct object_report {
     struct object_counters previous[TG_DEF_OBJECTS];
     time_t start;
     const char *path;
+    bool collecting, attack_enabled;
+    uint32_t attack_seed;
+    struct tg_attack_evidence pending[TG_DEF_OBJECTS];
 };
 struct lane {
     struct dpdk_context *in, *out;
@@ -45,6 +49,8 @@ struct lane {
     const struct tg_def_config *pending_policy;
     unsigned index, lanes;
     struct object_counters objects[TG_DEF_OBJECTS], object_snapshot[TG_DEF_OBJECTS];
+    struct tg_attack_evidence *attack, *attack_snapshot;
+    uint32_t attack_seed;
     atomic_bool *running, *ready;
     uint16_t q;
     unsigned core;
@@ -175,6 +181,8 @@ static int poll_lane(void *arg)
                         ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;
                         v[M_RATE]+=rate; v[M_ACL]+=static_deny; v[M_BLOCK]+=dynamic_deny;
                         v[M_TCP]+=tcp_hit; v[M_MISS]+=miss;
+                        if (hit && l->attack)
+                            tg_attack_record(&l->attack[object],&p,rate||tcp_hit,drop,l->attack_seed);
                     }
                 }
             }
@@ -206,6 +214,11 @@ static int poll_lane(void *arg)
         if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
             l->snapshot = *c;
             if (l->object_metrics) memcpy(l->object_snapshot,l->objects,sizeof(l->objects));
+            if (l->attack) {
+                size_t bytes=l->defense->config->objects*sizeof(*l->attack);
+                memcpy(l->attack_snapshot,l->attack,bytes);
+                memset(l->attack,0,bytes);
+            }
             atomic_store_explicit(&l->requested, false, memory_order_release);
         }
     }
@@ -221,13 +234,14 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
     if (!r->path || end<=r->start) return;
     // Avoid publishing an invalid multi-day interval if the receiver was offline.
     if (end-r->start>86400) {
-        memcpy(r->previous,sum,sizeof(r->previous));r->start=end;return;
+        memcpy(r->previous,sum,sizeof(r->previous));
+        memset(r->pending,0,sizeof(r->pending));r->start=end;return;
     }
     struct sockaddr_un dst={.sun_family=AF_UNIX};
     if (strlen(r->path)>=sizeof(dst.sun_path)) return;
     strcpy(dst.sun_path,r->path);
-    char buffer[16384];
-    int len=snprintf(buffer,sizeof(buffer),"TG2 %jd %jd %s\n",(intmax_t)end,(intmax_t)r->start,
+    char buffer[65536];
+    int len=snprintf(buffer,sizeof(buffer),"%s %jd %jd %s\n",r->attack_enabled?"TG3":"TG2",(intmax_t)end,(intmax_t)r->start,
                      enforce?"enforce":"monitor");
     if (len<=0 || (size_t)len>=sizeof(buffer)) return;
     size_t offset=(size_t)len;
@@ -244,6 +258,33 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
             if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
             offset+=(size_t)len;
         }
+        if (r->attack_enabled) {
+            const struct tg_attack_evidence *e=&r->pending[i];
+            len=snprintf(buffer+offset,sizeof(buffer)-offset," %" PRIu64,e->hit_bytes);
+            if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+            offset+=(size_t)len;
+            for (unsigned kind=0;kind<2;++kind)
+                for (unsigned j=0;j<TG_AF_COUNT;++j) {
+                    uint64_t value=kind?e->signals[j]:e->features[j];
+                    len=snprintf(buffer+offset,sizeof(buffer)-offset," %" PRIu64,value);
+                    if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+                    offset+=(size_t)len;
+                }
+            struct tg_source_candidate top[TG_SRC_TOP];
+            unsigned n=tg_attack_top(e,top);
+            len=snprintf(buffer+offset,sizeof(buffer)-offset," %u",n);
+            if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+            offset+=(size_t)len;
+            for (unsigned j=0;j<n;++j) {
+                uint32_t src=top[j].ip;
+                len=snprintf(buffer+offset,sizeof(buffer)-offset,
+                    " %u.%u.%u.%u %" PRIu64 " %" PRIu64 " %" PRIu64,
+                    src>>24,(src>>16)&255,(src>>8)&255,src&255,
+                    top[j].hits,top[j].bytes,top[j].drops);
+                if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+                offset+=(size_t)len;
+            }
+        }
         if (offset==sizeof(buffer)) return;
         buffer[offset++]='\n';
     }
@@ -251,6 +292,7 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
     if (fd<0) return;
     if (sendto(fd,buffer,offset,MSG_DONTWAIT,(struct sockaddr*)&dst,sizeof(dst))==(ssize_t)offset) {
         memcpy(r->previous,sum,sizeof(r->previous));
+        memset(r->pending,0,sizeof(r->pending));
         r->start=end;
     }
     close(fd);
@@ -262,22 +304,30 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
     struct traffic_stats sum = {0};
     struct totals security = {0};
     struct object_counters objects[TG_DEF_OBJECTS]={0};
-    /* Skip a cycle if a previously requested snapshot is still pending. */
-    for (unsigned i = 0; i < count; ++i)
-        if (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) return;
-    for (unsigned i = 0; i < count; ++i)
-        atomic_store_explicit(&lanes[i].requested, true, memory_order_release);
+    /* Complete a requested round before requesting another. A timed-out
+     * worker must not cause its peers' already-reset sketches to be lost. */
+    if (!report->collecting) {
+        for (unsigned i=0;i<count;++i)
+            atomic_store_explicit(&lanes[i].requested,true,memory_order_release);
+        report->collecting=true;
+    }
     uint64_t deadline = rte_get_timer_cycles() + rte_get_timer_hz() / 10;
-    for (unsigned i = 0; i < count; ++i) {
-        while (atomic_load_explicit(&lanes[i].requested, memory_order_acquire)) {
-            if (rte_get_timer_cycles() >= deadline) return;
+    for (unsigned i=0;i<count;++i) {
+        while (atomic_load_explicit(&lanes[i].requested,memory_order_acquire)) {
+            if (rte_get_timer_cycles()>=deadline) return;
             rte_delay_us_sleep(50);
         }
+    }
+    report->collecting=false;
+    for (unsigned i=0;i<count;++i) {
         const struct totals t = lanes[i].snapshot;
         if (report->path && cfg)
             for (unsigned j=0;j<cfg->objects;++j)
                 for (unsigned m=0;m<M_COUNT;++m)
                     objects[j].value[m]+=lanes[i].object_snapshot[j].value[m];
+        if (report->attack_enabled && cfg)
+            for (unsigned j=0;j<cfg->objects;++j)
+                tg_attack_merge(&report->pending[j],&lanes[i].attack_snapshot[j],report->attack_seed);
         sum.total_packets += t.rx;
         sum.total_bytes += t.bytes;
         sum.tcp_packets += t.tcp;
@@ -471,6 +521,9 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     struct object_report report={.path=o->defense_policy?getenv("TG_OBJECT_SOCKET"):NULL};
     if (block_path && !*block_path) block_path=NULL;
     if (report.path && !*report.path) report.path=NULL;
+    const char *attack_opt=getenv("TG_ATTACK_ANALYSIS");
+    report.attack_enabled=report.path && (!attack_opt || strcmp(attack_opt,"0"));
+    report.attack_seed=(uint32_t)rte_rand();
     struct tg_tcp_table *sessions = NULL;
     struct lane lanes[RTE_MAX_LCORE] = {0};
     int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
@@ -548,6 +601,17 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
                                    (uint32_t)rte_rand(), now_ns)) {
                 fprintf(stderr, "Defense policy rate or allocation rejected on lane %u\n", i);
                 goto done;
+            }
+            if (report.attack_enabled) {
+                size_t bytes=policy.objects*sizeof(struct tg_attack_evidence);
+                lanes[i].attack=rte_zmalloc_socket("attack_evidence",2*bytes,
+                                      RTE_CACHE_LINE_SIZE,sockets[assignment[i]]);
+                if (!lanes[i].attack) {
+                    fprintf(stderr,"Attack telemetry allocation failed on lane %u\n",i);
+                    goto done;
+                }
+                lanes[i].attack_snapshot=lanes[i].attack+policy.objects;
+                lanes[i].attack_seed=(uint32_t)rte_rand();
             }
             lanes[i].enforce = o->defense_enforce;
         }
@@ -655,7 +719,7 @@ done:
     if (sessions && launched) tcp_table_report(sessions);
     live.state="stopped";policy_status(&live,count);
     rte_free(sessions);
-    for (unsigned i=0; i<count; ++i) rte_free(lanes[i].defense);
+    for (unsigned i=0; i<count; ++i) { rte_free(lanes[i].defense);rte_free(lanes[i].attack); }
     bool closed=true;
     for (unsigned p=0;p<np;p++)
         if (dpdk_close_port(&ports[p])) closed=false;

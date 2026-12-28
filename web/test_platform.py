@@ -28,7 +28,7 @@ class Platform(unittest.TestCase):
             # Integration job supplies an isolated ephemeral database.
             self.assertEqual(os.environ.get("TG_TEST_DB"),"isolated")
             with server.db() as c:
-                for table in ["incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
+                for table in ["incident_evidence","incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
 
     def test_intervals(self):
@@ -96,6 +96,63 @@ class Platform(unittest.TestCase):
             # Late unseen row is retained as raw data, not reopens a past incident.
             monitor.append(c,[[row(t+33,20)]])
             self.assertEqual(len(incidents.report(c,{},now=t+120)["rows"]),3)
+
+    def test_attack_evidence_transport_and_lifecycle(self):
+        import monitor
+        import incidents
+        import attack_analysis as aa
+        t=int(time.time())-2
+        def wire(end,mode="enforce",sources=None,kind=0,hits=40,signal=40,blocked=0):
+            fs=[0]*len(aa.FEATURES);ss=fs.copy()
+            fs[kind]=hits;ss[kind]=signal
+            drops=hits if mode=="enforce" else 0
+            sources=sources if sources is not None else ["203.0.113.1",30,1200,30 if drops else 0]
+            values=[100,4000,hits,drops,signal,blocked,0,0,0,hits*40,*fs,*ss,len(sources)//4,*sources]
+            return (f"TG3 {end} {end-1} {mode}\nweb 192.0.2.0/24 "+" ".join(map(str,values))+"\n").encode()
+        raw=wire(t)
+        _,rows=monitor.parse(raw,now=t)
+        for bad in (wire(t,sources=["203.0.113.1",41,1640,40]),
+                    wire(t,sources=["203.0.113.1",20,800,20,"203.0.113.1",10,400,10]),
+                    wire(t,signal=41),wire(t,mode="monitor",sources=["203.0.113.1",30,1200,30]),
+                    raw.replace(b" 1600 ",b" 399 ")):
+            with self.assertRaises(ValueError):monitor.parse(bad,now=t)
+        with closing(collector.spool(self.data)) as q:
+            collector.enqueue_objects(q,t,rows)
+            self.assertTrue(collector.flush_objects(self.data,q))
+            collector.enqueue_objects(q,t,rows)
+            self.assertTrue(collector.flush_objects(self.data,q))
+            _,rows2=monitor.parse(wire(t+1,sources=["203.0.113.1",20,800,20,"203.0.113.2",15,600,15]),now=t+1)
+            collector.enqueue_objects(q,t+1,rows2)
+            self.assertTrue(collector.flush_objects(self.data,q))
+        with server.db() as c:
+            r=incidents.report(c,{},now=t+1)["rows"][0]
+            self.assertEqual(r["hits"],80)
+            a=r["analysis"]
+            self.assertEqual(a["label"],"疑似 SYN Flood")
+            self.assertEqual(a["covered_hits"],80)
+            self.assertEqual(a["diagnostic_hits"],80)
+            self.assertEqual(a["sources"][0]["hits"],50)
+            self.assertAlmostEqual(a["source_coverage"],65/80)
+            self.assertEqual(a["hit_bytes"],3200)
+            # Older-format data must make a mixed-version event incomplete.
+            monitor.append(c,[[[t+2,"web","192.0.2.0/24","enforce",1,100,4000,5,5,5,0,0,0,0]]])
+            a=incidents.report(c,{},now=t+2)["rows"][0]["analysis"]
+            self.assertEqual(a["label"],"证据不完整，待研判")
+            self.assertEqual(a["covered_hits"],80)
+            _,r2=monitor.parse(wire(t+50,mode="monitor",signal=0,blocked=40),now=t+50)
+            monitor.append(c,[r2])
+            a=incidents.report(c,{},now=t+50)["rows"][0]["analysis"]
+            self.assertEqual(a["label"],"名单命中，未判定攻击类型")
+            incidents.prune(c,t+50+incidents.RETENTION+1)
+            self.assertEqual(c.execute("SELECT count(*) n FROM incident_evidence").fetchone()["n"],0)
+        # High churn cannot create unbounded incident JSON or overcount.
+        doc=aa.empty()
+        for i in range(300):
+            ip=f"198.51.{i//256}.{i%256}"
+            aa.merge(doc,dict(hit_bytes=40,features=[1]+[0]*13,signals=[1]+[0]*13,
+                              sources=[[ip,1,40,0]]),1)
+        self.assertEqual(len(doc["sources"]),aa.CAPACITY)
+        self.assertEqual(sum(v[1] for v in doc["sources"].values()),aa.CAPACITY)
 
     def test_overflow_and_validation(self):
         with closing(collector.spool(self.data)) as q, patch.object(collector,"MAX_PENDING",2):

@@ -174,14 +174,24 @@ def test_defense(root, mode, inline):
              "--fixed-queues", "--defense-policy", "policy", "--defense-mode", mode]
     if inline:
         args += ["--mode", "inline", "--peer", "net_pcap1"]
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock, socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as objsock:
         sock.bind(str(root/"metrics"))
         sock.settimeout(12)
-        with subprocess.Popen(args, cwd=root, env=dict(os.environ, TG_METRICS_SOCKET=str(root/"metrics")),
+        objsock.bind(str(root/"objects"));objsock.settimeout(12)
+        with subprocess.Popen(args, cwd=root, env=dict(os.environ, TG_METRICS_SOCKET=str(root/"metrics"), TG_OBJECT_SOCKET=str(root/"objects")),
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
             try:
                 metrics = list(map(int, sock.recv(256).split()))
                 assert metrics[2:] == [lanes*8, lanes*8*64, lanes*6, lanes], metrics
+                import monitor
+                _,rows=monitor.parse(objsock.recv(65536))
+                expected_rate=lanes*(4-4//lanes)
+                expected_hits=expected_rate+lanes
+                e=rows[0][14]
+                assert e["features"][0]==expected_hits and e["signals"][0]==expected_rate,rows
+                assert e["hit_bytes"]==50*expected_hits
+                assert {x[0]:x[1] for x in e["sources"]}=={"192.0.2.1":expected_rate,"192.0.2.9":lanes}
+                assert sum(x[3] for x in e["sources"])==(expected_hits if mode=="enforce" else 0)
             finally:
                 proc.send_signal(signal.SIGTERM)
                 try:
@@ -344,7 +354,13 @@ def test_object_monitor(root,mode):
                 _,rows=monitor.parse(sock.recv(16384))
                 assert len(rows)==1,rows
                 assert rows[0][1:4]==[obj["id"],obj["cidr"],mode],rows
-                assert rows[0][5:]==[8,320,4,4 if mode=="enforce" else 0,0,2,2,0,0],rows
+                assert rows[0][5:14]==[8,320,4,4 if mode=="enforce" else 0,0,2,2,0,0],rows
+                evidence=rows[0][14]
+                assert evidence["hit_bytes"]==160 and evidence["features"][0]==4
+                assert sum(evidence["signals"])==0 # ACL alone is not attack diagnosis
+                assert {r[0]:r[1:] for r in evidence["sources"]}=={
+                    "203.0.113.9":[2,80,2 if mode=="enforce" else 0],
+                    "203.0.113.10":[2,80,2 if mode=="enforce" else 0]}
                 with storage.connect(root) as db:
                     monitor.change(db,dict(op="remove",object=obj["id"],src="203.0.113.10"),"admin")
                 monitor.publish(root)

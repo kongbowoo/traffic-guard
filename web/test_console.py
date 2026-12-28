@@ -23,7 +23,7 @@ class Console(unittest.TestCase):
                           (json.dumps({"templates": [], "objects": []}),))
                 c.execute("UPDATE block_state SET revision=0 WHERE id=1")
                 c.execute("UPDATE defense_release_state SET revision=0 WHERE id=1")
-                for table in ["incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                for table in ["incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))

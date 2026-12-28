@@ -6,6 +6,7 @@ import time
 import defense
 import storage
 import incidents
+import attack_analysis
 
 FIELDS = ("dt","packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
 OBJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,31}")
@@ -17,24 +18,27 @@ def parse(data, now=None):
     version,t,start,mode = lines[0].split()
     t,start = int(t),int(start)
     now = time.time() if now is None else now
-    if version!="TG2" or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
+    if version not in ("TG2","TG3") or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
         raise ValueError("invalid object interval")
     if not 2<=len(lines)<=33:
         raise ValueError("invalid object count")
     rows,seen = [],set()
     for line in lines[1:]:
         key,cidr,*values = line.split()
-        if not OBJECT_ID.fullmatch(key) or key in seen or len(values)!=9:
+        if not OBJECT_ID.fullmatch(key) or key in seen or (len(values)!=9 if version=="TG2" else len(values)<9):
             raise ValueError("invalid object identifier or fields")
         if str(ipaddress.IPv4Network(cidr,strict=True)) != cidr:
             raise ValueError("noncanonical CIDR")
         seen.add(key)
-        packets,size,hits,drops,rate,acl,blocked,tcp,miss = map(int,values)
+        packets,size,hits,drops,rate,acl,blocked,tcp,miss = map(int,values[:9])
         if (not all(0<=n<=10**15 for n in (packets,size,hits,drops,rate,acl,blocked,tcp,miss)) or
             hits>packets or drops>hits or max(rate,acl,blocked,tcp)>hits or miss>packets or
             (mode=="monitor" and drops) or acl+blocked>hits):
             raise ValueError("invalid object counters")
-        rows.append([t,key,cidr,mode,t-start,packets,size,hits,drops,rate,acl,blocked,tcp,miss])
+        row=[t,key,cidr,mode,t-start,packets,size,hits,drops,rate,acl,blocked,tcp,miss]
+        if version=="TG3":
+            row.append(attack_analysis.parse_fields(values[9:],row[5:14]))
+        rows.append(row)
     return t,rows
 
 
@@ -47,17 +51,18 @@ def append(c, frames):
         values = ",".join(["("+",".join(["?"]*14)+")"]*len(rows))
         inserted = c.execute("INSERT INTO object_samples VALUES "+values+
                              " ON CONFLICT(t,object_id) DO NOTHING RETURNING t,object_id",
-                             [v for row in rows for v in row]).fetchall()
+                             [v for row in rows for v in row[:14]]).fetchall()
         accepted = {(r["t"],r["object_id"]) for r in inserted}
         for row in rows:
             if (row[0],row[1]) not in accepted:
                 continue
+            accepted.remove((row[0],row[1]))
             accepted_rows.append(row)
             if not storage.DSN:
                 continue
             key = ((row[0]-1)//60*60+60,*row[1:4])
             sums = bins.setdefault(key,[0]*len(FIELDS))
-            for i,value in enumerate(row[4:]):
+            for i,value in enumerate(row[4:14]):
                 sums[i] += value
     incidents.append(c, accepted_rows)
     if storage.DSN and bins:

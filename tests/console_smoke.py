@@ -121,7 +121,11 @@ def exercise(p, root):
         rows=[]
         for i in range(12):
             t=now-i
-            rows.append([[t,obj["id"],obj["cidr"],"monitor",1,100+i*10,80000+i*10000,20,0,12,3,5,4,0]])
+            features=[16]+[0]*10+[4,0,0]
+            signals=[12]+[0]*13
+            evidence=dict(hit_bytes=1200,features=features,signals=signals,
+                          sources=[["203.0.113.17",14,840,0],["198.51.100.22",4,240,0]])
+            rows.append([[t,obj["id"],obj["cidr"],"monitor",1,100+i*10,80000+i*10000,20,0,12,3,5,4,0,evidence]])
         app.monitor.append(conn,rows)
     p.get_by_role("button",name="防护监控",exact=True).click()
     p.wait_for_selector("#m-events table")
@@ -145,9 +149,13 @@ def exercise(p, root):
     p.get_by_role("button",name="攻击事件中心",exact=True).click()
     p.wait_for_selector("#i-list table")
     p.get_by_role("button",name="查看",exact=True).first.click()
+    assert "疑似 SYN Flood" in p.locator("#i-analysis-summary").inner_text()
+    assert "90.0%" in p.locator("#i-coverage").inner_text()
+    assert "203.0.113.17" in p.locator("#i-sources").inner_text()
     p.fill("#i-ack [name=note]","测试研判")
     p.click("#i-ack button")
     p.get_by_text("已研判 · admin",exact=False).wait_for()
+    p.locator("#notice").wait_for(state="hidden")
     for width in (1280,390):
         p.set_viewport_size({"width":width,"height":900})
         p.evaluate("window.scrollTo(0,0)")

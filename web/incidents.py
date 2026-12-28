@@ -1,11 +1,14 @@
 """Persistent object incident correlation, in the same transaction as raw samples.
 
 An incident is evidence of a policy hit or resource miss, not an assertion of
-an attack. Per-cause counts may overlap. No source attribution is inferred.
+an attack. Per-cause counts may overlap. Optional TG3 evidence describes
+visible packet sources and disjoint header features, not attacker identity.
 """
 import time
 import uuid
 import defense
+import json
+import attack_analysis
 
 GAP = 30
 RETENTION = 90*86400
@@ -28,7 +31,9 @@ def append(c, rows):
             if row:
                 event = {k:row[k] for k in EVENT_FIELDS}
         dirty = {}
-        for t,_,_,_,dt,*values in sorted(samples,key=lambda r:r[0]):
+        evidence_dirty = {}
+        for sample in sorted(samples,key=lambda r:r[0]):
+            t,_,_,_,dt,*values=sample[:14]
             # Deduplication happens at raw insert. Older delayed samples remain
             # visible in raw history, but never rewrite an acknowledged lifecycle.
             if t <= last:
@@ -54,6 +59,11 @@ def append(c, rows):
                     event[k]+=n
                 event["peak_pps"]=max(event["peak_pps"],values[0]/dt)
                 event["peak_bps"]=max(event["peak_bps"],8*values[1]/dt)
+                if len(sample)>14:
+                    event_id=event["id"]
+                    if event_id not in evidence_dirty:
+                        evidence_dirty[event_id]=attack_analysis.load(c,event_id)
+                    attack_analysis.merge(evidence_dirty[event_id],sample[14],values[2])
             if event:
                 event["last_seen"]=t
                 dirty[event["id"]]=event
@@ -68,6 +78,8 @@ def append(c, rows):
             updates=",".join(f"{k}=excluded.{k}" for k in EVENT_FIELDS[5:])
             c.execute("INSERT INTO incidents("+",".join(EVENT_FIELDS)+") VALUES("+",".join("?" for _ in EVENT_FIELDS)+
                       ") ON CONFLICT(id) DO UPDATE SET "+updates,[e[k] for k in EVENT_FIELDS])
+        for event_id,doc in evidence_dirty.items():
+            attack_analysis.save(c,event_id,doc)
         c.execute("""INSERT INTO incident_cursor VALUES(?,?,?,?,?,?)
           ON CONFLICT(object_id,cidr,mode) DO UPDATE SET last_seen=excluded.last_seen,active_id=excluded.active_id,quiet_since=excluded.quiet_since""",
           (*key,last,event["id"] if event else None,quiet_since))
@@ -75,6 +87,7 @@ def append(c, rows):
 
 def prune(c, now):
     c.execute("DELETE FROM incident_cursor WHERE last_seen<?",(now-RETENTION,))
+    c.execute("DELETE FROM incident_evidence WHERE incident_id IN (SELECT id FROM incidents WHERE last_seen<?)",(now-RETENTION,))
     c.execute("DELETE FROM incidents WHERE last_seen<?",(now-RETENTION,))
 
 
@@ -96,13 +109,15 @@ def report(c, data, now=None):
     elif status=="interrupted":
         clauses.append("(outcome='interrupted' OR (ended IS NULL AND last_seen<?))");args.append(cutoff)
     where=" AND ".join(clauses)
-    rows=[dict(r) for r in c.execute("SELECT * FROM incidents WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
+    rows=[dict(r) for r in c.execute("SELECT incidents.*,incident_evidence.document AS evidence FROM incidents LEFT JOIN incident_evidence ON incidents.id=incident_evidence.incident_id WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
     names={"obj_"+o["id"]:o["name"] for o in defense.read(c)["objects"]}
     objects=[dict(id=r["object_id"],name=names.get(r["object_id"],r["object_id"])) for r in
              c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500")]
     for r in rows:
         r["name"]=names.get(r["object_id"],r["object_id"])
         r["status"]=r["outcome"] or ("active" if r["last_seen"]>=cutoff else "interrupted")
+        doc=r.pop("evidence")
+        r["analysis"]=attack_analysis.report(r,json.loads(doc) if doc else None)
     return dict(rows=rows[:50],more=len(rows)>50,offset=offset,objects=objects,now=now)
 
 
