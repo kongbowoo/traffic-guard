@@ -53,7 +53,7 @@ static void classifier(void)
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_TCP_MALFORMED)));
     b[20] = 0x20;
     CHECK(tg_def_classify(b, 74, 74, &p) &&
-          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_TCP_FRAG)) && !p.tcp_valid);
+          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_TCP_FRAG)|CAT(TG_DEF_IP_FRAG)) && !p.tcp_valid);
     b[20] = 0; b[21] = 1;
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_TCP_FRAG)));
     CHECK(!tg_def_classify(b, 74, 73, &p));
@@ -78,7 +78,7 @@ static void classifier(void)
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_UDP)));
     b[20] = 0x20;
     CHECK(tg_def_classify(b, 74, 74, &p) &&
-          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_UDP_ALL)|CAT(TG_DEF_UDP_FRAG)));
+          p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_UDP_ALL)|CAT(TG_DEF_UDP_FRAG)|CAT(TG_DEF_IP_FRAG)));
     frame(b, 1);
     memmove(b + 22, b + 14, 60);
     b[12] = 0x88; b[13] = 0xa8; b[16] = 0x81; b[17] = 0;
@@ -88,6 +88,41 @@ static void classifier(void)
     CHECK(!tg_def_classify(b, 82, 82, &p));
     frame(b, 47);
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_OTHER)));
+}
+
+static void protocol_discard(void)
+{
+    uint8_t b[160];
+    struct tg_def_packet p;
+    frame(b,17);b[37]=53;b[39]=40;b[47]=1; /* standard query, QDCOUNT=1 */
+    b[54]=0; /* root name, QTYPE/QCLASS present */
+    CHECK(tg_def_classify(b,74,74,&p) && !(p.categories & CAT(TG_DEF_DNS_MALFORMED)));
+    b[54]=31; /* label exceeds the declared datagram */
+    CHECK(tg_def_classify(b,74,74,&p) && (p.categories & CAT(TG_DEF_DNS_MALFORMED)));
+    CHECK(tg_def_classify(b,54,74,&p) && !(p.categories & CAT(TG_DEF_DNS_MALFORMED))); /* prefix unavailable */
+    b[54]=0xc0; /* compressed name intentionally not rejected */
+    CHECK(tg_def_classify(b,74,74,&p) && !(p.categories & CAT(TG_DEF_DNS_MALFORMED)));
+    b[39]=7;
+    CHECK(tg_def_classify(b,74,74,&p) &&
+          (p.categories & CAT(TG_DEF_UDP_MALFORMED)) && (p.categories & CAT(TG_DEF_DNS_SHORT)));
+    CHECK(!load("object a 198.51.100.2/32\ndiscard a udp_malformed\ndiscard a dns_short\n"
+                "acl a allow 192.0.2.1/32\nlimit a ip object pps 1\n"));
+    CHECK(!tg_def_worker_init(&w[0],&cfg,0,1,7,0));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL)); /* allow does not bypass protocol checks */
+    CHECK(w[0].discard_matches[0][TG_DEF_UDP_MALFORMED]==1 &&
+          w[0].discard_matches[0][TG_DEF_DNS_SHORT]==1 && w[0].stats[0].matched==0);
+    b[39]=40;b[54]=0;
+    CHECK(tg_def_classify(b,74,74,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    p.dst=0xc6336403;
+    CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL)); /* outside object */
+    frame(b,1);b[17]=24;
+    CHECK(tg_def_classify(b,38,38,&p) && (p.categories & CAT(TG_DEF_ICMP_MALFORMED)));
+    b[20]=0x20;
+    CHECK(tg_def_classify(b,38,38,&p) && (p.categories & CAT(TG_DEF_IP_FRAG)) &&
+          !(p.categories & CAT(TG_DEF_ICMP_MALFORMED)));
+    CHECK(load("object a 198.51.100.2/32\ndiscard a ip\n")<0);
+    CHECK(load("object a 198.51.100.2/32\ndiscard a ip_frag\ndiscard a ip_frag\n")<0);
+    CHECK(!load("object a 198.51.100.2/32\ndiscard a dns_malformed\n"));
 }
 
 static void policies(void)
@@ -234,16 +269,19 @@ static void hot_policy(void)
     CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
     CHECK(generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\n",&next,&rev)<0);
     CHECK(generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\nend 3\n",&next,&rev)<0);
-    CHECK(!generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\nlimit a ip src pps 8\nacl a deny 203.0.113.9/32\nend 2\n",&next,&rev));
+    CHECK(!generation("generation 2\nobject a 192.0.2.2/32\nlimit a ip object pps 8\nlimit a ip src pps 8\nacl a deny 203.0.113.9/32\ndiscard a tcp_malformed\nend 2\n",&next,&rev));
     CHECK(rev==2 && tg_def_hot_compatible(&cfg,&next) && !tg_def_validate_lanes(&next,2));
     CHECK(tg_def_validate_lanes(&next,9)<0);
     tg_def_worker_apply(&w[0],&next,0,2,1);
     CHECK(tg_def_evaluate(&w[0],&p,1,NULL,NULL)); /* exhausted tokens not reset */
     CHECK(!tg_def_evaluate(&w[0],&p,1000000000,NULL,NULL));
+    p.categories|=CAT(TG_DEF_TCP_MALFORMED);
+    CHECK(tg_def_discard_check(&w[0],&p,0));
     p.src=0xcb007109;
     CHECK(tg_def_access_check(&w[0],&p,0)==TG_DEF_ACCESS_DENY);
     tg_def_worker_apply(&w[0],&cfg,0,2,1000000000);
     CHECK(tg_def_access_check(&w[0],&p,0)==TG_DEF_ACCESS_NONE);
+    CHECK(!tg_def_discard_check(&w[0],&p,0));
     CHECK(!generation("generation 3\nobject a 192.0.2.3/32\nlimit a ip object pps 8\nend 3\n",&next,&rev));
     CHECK(!tg_def_hot_compatible(&cfg,&next));
     CHECK(!generation("generation 3\nobject a 192.0.2.2/32\ntcp_session a strict 5 60\nend 3\n",&next,&rev));
@@ -253,6 +291,7 @@ static void hot_policy(void)
 int main(void)
 {
     classifier();
+    protocol_discard();
     policies();
     access_lists();
     hot_policy();

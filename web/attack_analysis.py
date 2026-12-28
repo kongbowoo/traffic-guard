@@ -23,7 +23,7 @@ LABELS = (
 )
 
 
-def parse_fields(fields, base):
+def parse_fields(fields, base, protocol=0):
     """Validate TG3 extension against the same datagram's exact TG2 counters."""
     n=len(FEATURES)
     if len(fields)<2+2*n:
@@ -37,7 +37,7 @@ def parse_fields(fields, base):
     if (not 0<=hit_bytes<=size or (hits==0 and hit_bytes) or hit_bytes<20*hits or
         not 0<=count<=TOP or len(tail)!=4*count or
         any(not 0<=s<=f<=hits for f,s in zip(features,signals)) or
-        sum(features)!=hits or not max(rate,tcp)<=sum(signals)<=min(hits-acl-blocked,rate+tcp)):
+        sum(features)!=hits or not max(rate,tcp)<=sum(signals)<=min(hits-acl-blocked-protocol,rate+tcp)):
         raise ValueError("inconsistent attack evidence")
     sources=[]
     seen=set()
@@ -93,7 +93,7 @@ def save(c, event_id, doc):
 def report(row, doc):
     hits=row["hits"]
     if not doc:
-        label="状态资源异常" if not hits and row["state_miss"] else "证据不足（旧版采样）"
+        label="协议规则命中" if row.get("protocol_hits",0) else "状态资源异常" if not hits and row["state_miss"] else "证据不足（旧版采样）"
         return dict(label=label,available=False)
     signal=sum(doc["signals"])
     order=sorted(range(len(FEATURES)),key=lambda i:(-doc["signals"][i],i))
@@ -103,6 +103,8 @@ def report(row, doc):
         label="状态资源异常"
     elif doc["covered_hits"]!=hits:
         label="证据不完整，待研判"
+    elif row.get("protocol_hits",0):
+        label="协议规则命中" if row["protocol_hits"]==hits else "含协议规则命中的混合事件"
     elif not signal:
         label="名单命中，未判定攻击类型"
     elif doc["signals"][best]>=MIN_SIGNAL and share>=DOMINANCE:

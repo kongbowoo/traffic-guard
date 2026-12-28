@@ -50,6 +50,13 @@ def initialize(c):
             c.execute(statement)
     if DSN:
         c.conn.execute(Path(__file__).with_name("timescale.sql").read_text())
+    # Additive migration preserves historical counters; zero means no
+    # independent discard counter was recorded by older producers.
+    for table in ("object_samples","incidents",*(("object_m1",) if DSN else ())):
+        if DSN:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS protocol_hits BIGINT NOT NULL DEFAULT 0")
+        elif not any(r["name"]=="protocol_hits" for r in c.execute(f"PRAGMA table_info({table})")):
+            c.execute(f"ALTER TABLE {table} ADD COLUMN protocol_hits BIGINT NOT NULL DEFAULT 0")
 
 
 def expire(c, now, days):

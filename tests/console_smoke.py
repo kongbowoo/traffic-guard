@@ -37,6 +37,7 @@ def exercise(p, root):
         row = p.locator(".d-limit-row").last
         row.locator("select").first.select_option(selector)
         row.locator("input").fill(rate)
+    p.check('#d-discards input[value="tcp_malformed"]')
     p.check("#d-tcp")
     p.fill("#d-new-src", "30")
     p.fill("#d-concurrent-object", "1024")
@@ -55,6 +56,7 @@ def exercise(p, root):
     p.select_option("#d-source", label="Web 基础防护")
     p.click("#d-apply-btn")
     assert p.input_value("#d-new-src") == "30"
+    assert p.is_checked('#d-discards input[value="tcp_malformed"]')
     assert p.locator(".d-acl-row").count() == 2
     assert p.locator(".d-acl-row select").first.input_value() == "deny"
     p.fill("#d-new-src", "20")
@@ -86,6 +88,7 @@ def exercise(p, root):
     assert "RX workers 4" in text and text.count("\nobject ") == 2
     assert " src 20\n" in text and " src 30\n" in text
     assert text.count(" deny 203.0.113.0/24\n") == 2
+    assert text.count(" tcp_malformed\n")==2
     assert text.count(" allow 203.0.113.10/32\n") == 2
     p.click("#d-templates")
     p.set_viewport_size({"width":1280,"height":900})
@@ -104,6 +107,7 @@ def exercise(p, root):
     p.click("#d-copy")
     p.fill("#d-template-name", "仅限速")
     p.uncheck('#d-choices input[value="tcp"]')
+    p.uncheck('#d-choices input[value="discard-tcp_malformed"]')
     for checkbox in p.locator('#d-choices input[value^="acl-"]').all():
         checkbox.uncheck()
     p.click("#d-confirm")
@@ -111,6 +115,7 @@ def exercise(p, root):
     p.click("#d-templates")
     p.click("#d-create-from")
     assert not p.is_checked("#d-tcp") and not p.input_value("#d-cidr")
+    assert not p.is_checked('#d-discards input[value="tcp_malformed"]')
     assert p.locator(".d-acl-row").count() == 0
     assert p.locator(".d-limit-row").count() == 2
     # Actual object telemetry and manual timed blacklist, independent of the

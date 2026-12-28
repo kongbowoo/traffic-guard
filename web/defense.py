@@ -8,7 +8,10 @@ SELECTORS = (
     "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
     "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
     "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
+    "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
 )
+DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dns_malformed",
+            "ip_frag", "tcp_frag", "udp_frag")
 SCOPES = ("object", "dst", "src")
 ACL_PER_OBJECT = 64
 ACL_TOTAL = 512
@@ -50,7 +53,12 @@ def validate_policy(policy):
     # Older saved catalogs and API clients do not include source ACLs.
     require(isinstance(policy, dict), "策略格式无效")
     policy.setdefault("acl", [])
-    fields(policy, ("limits", "tcp", "acl"))
+    policy.setdefault("discard", [])
+    fields(policy, ("limits", "tcp", "acl", "discard"))
+    discard=policy["discard"]
+    require(isinstance(discard,list) and all(isinstance(s,str) and s in DISCARDS for s in discard)
+            and len(discard)==len(set(discard)), "非法或重复的协议丢弃规则")
+    policy["discard"]=sorted(discard)
     acl = policy["acl"]
     require(isinstance(acl, list) and len(acl) <= ACL_PER_OBJECT,
             f"最多可配置 {ACL_PER_OBJECT} 条源 IP 名单")
@@ -63,7 +71,7 @@ def validate_policy(policy):
         sources.add(entry["cidr"])
     limits, tcp = policy["limits"], policy["tcp"]
     require(isinstance(limits, list) and len(limits) <= 128, "最多可配置 128 条限速策略")
-    require(limits or acl or tcp is not None, "请至少配置一项防护策略")
+    require(limits or acl or discard or tcp is not None, "请至少配置一项防护策略")
     seen = set()
     for i, rule in enumerate(limits, 1):
         fields(rule, ("selector", "scope", "unit", "rate"))
@@ -106,6 +114,7 @@ def read(c):
     for kind in ("objects", "templates"):
         for item in document[kind]:
             item["policy"].setdefault("acl", [])
+            item["policy"].setdefault("discard", [])
     return dict(revision=row["revision"], **document)
 
 
@@ -175,6 +184,8 @@ def export(c, data):
         policy = obj["policy"]
         for entry in policy["acl"]:
             lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
+        for selector in policy["discard"]:
+            lines.append(f'discard {key} {selector}')
         for rule in policy["limits"]:
             rate = rule["rate"]
             require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,

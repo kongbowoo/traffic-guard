@@ -148,7 +148,7 @@ def serve(data):
                 raw=listener.recv(MAX_DATAGRAM+1)
                 if len(raw)>MAX_DATAGRAM:
                     continue
-                if raw.startswith((b"TG2 ",b"TG3 ",b"TG4 ")):
+                if raw.startswith((b"TG2 ",b"TG3 ",b"TG4 ",b"TG5 ")):
                     t,rows=monitor.parse(raw)
                     enqueue_objects(q,t,rows)
                 else:

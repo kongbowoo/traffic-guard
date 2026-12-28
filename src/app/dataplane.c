@@ -23,11 +23,11 @@
 
 struct totals {
     uint64_t rx, bytes, tcp, udp, tx, unsent;
-    uint64_t defense_hits, policy_drop, state_miss, unclassified, acl_allow, acl_deny;
+    uint64_t defense_hits, policy_drop, state_miss, unclassified, acl_allow, acl_deny, protocol_hits;
     uint64_t tcp_new, tcp_established, tcp_retransmit, tcp_orphan, tcp_invalid;
     uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing;
 };
-enum object_metric { M_RX, M_BYTES, M_HIT, M_DROP, M_RATE, M_ACL, M_BLOCK, M_TCP, M_MISS, M_COUNT };
+enum object_metric { M_RX, M_BYTES, M_HIT, M_DROP, M_RATE, M_ACL, M_BLOCK, M_TCP, M_MISS, M_PROTOCOL, M_COUNT };
 struct object_counters { uint64_t value[M_COUNT]; };
 struct object_report {
     struct object_counters previous[TG_DEF_OBJECTS];
@@ -70,8 +70,8 @@ static uint64_t monotonic_ns(void)
 static void defense_report(const struct totals *c)
 {
     printf("DEFENSE hits=%" PRIu64 " policy_drop=%" PRIu64
-           " state_miss=%" PRIu64 " unclassified=%" PRIu64 " acl_allow=%" PRIu64 " acl_deny=%" PRIu64 "\n",
-           c->defense_hits,c->policy_drop,c->state_miss,c->unclassified,c->acl_allow,c->acl_deny);
+           " state_miss=%" PRIu64 " unclassified=%" PRIu64 " acl_allow=%" PRIu64 " acl_deny=%" PRIu64 " protocol_hits=%" PRIu64 "\n",
+           c->defense_hits,c->policy_drop,c->state_miss,c->unclassified,c->acl_allow,c->acl_deny,c->protocol_hits);
 }
 
 static void tcp_lane_report(const struct totals *c)
@@ -162,6 +162,9 @@ static int poll_lane(void *arg)
                     bool dynamic_deny=access==TG_DEF_ACCESS_NONE &&
                         tg_block_contains(l->blocks,object,p.src,now_ns);
                     bool denied=static_deny || dynamic_deny;
+                    bool protocol_hit=!denied && tg_def_discard_check(l->defense,&p,object);
+                    denied |= protocol_hit;
+                    c->protocol_hits += protocol_hit;
                     if (!denied) rate=tg_def_rate_check(l->defense,&p,object,now_ns,&miss);
                     bool hit=denied || rate;
                     c->acl_allow += access == TG_DEF_ACCESS_ALLOW;
@@ -180,7 +183,7 @@ static int poll_lane(void *arg)
                         uint64_t *v=l->objects[object].value;
                         ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;
                         v[M_RATE]+=rate; v[M_ACL]+=static_deny; v[M_BLOCK]+=dynamic_deny;
-                        v[M_TCP]+=tcp_hit; v[M_MISS]+=miss;
+                        v[M_TCP]+=tcp_hit; v[M_MISS]+=miss; v[M_PROTOCOL]+=protocol_hit;
                         if (l->attack)
                             tg_attack_observe(&l->attack[object],&p,hit,rate||tcp_hit,drop,l->attack_seed);
                     }
@@ -241,7 +244,7 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
     if (strlen(r->path)>=sizeof(dst.sun_path)) return;
     strcpy(dst.sun_path,r->path);
     char buffer[65536];
-    int len=snprintf(buffer,sizeof(buffer),"%s %jd %jd %s\n",r->attack_enabled?"TG4":"TG2",(intmax_t)end,(intmax_t)r->start,
+    int len=snprintf(buffer,sizeof(buffer),"%s %jd %jd %s\n","TG5",(intmax_t)end,(intmax_t)r->start,
                      enforce?"enforce":"monitor");
     if (len<=0 || (size_t)len>=sizeof(buffer)) return;
     size_t offset=(size_t)len;
@@ -343,6 +346,7 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         security.unclassified += t.unclassified;
         security.acl_allow += t.acl_allow;
         security.acl_deny += t.acl_deny;
+        security.protocol_hits += t.protocol_hits;
         security.tcp_new += t.tcp_new;
         security.tcp_established += t.tcp_established;
         security.tcp_retransmit += t.tcp_retransmit;
@@ -700,9 +704,9 @@ done:
         }
         if (l->defense) {
             printf("FINAL DEFENSE port=%s q=%u hits=%" PRIu64 " policy_drop=%" PRIu64
-                   " state_miss=%" PRIu64 " unclassified=%" PRIu64 " acl_allow=%" PRIu64 " acl_deny=%" PRIu64 "\n",
+                   " state_miss=%" PRIu64 " unclassified=%" PRIu64 " acl_allow=%" PRIu64 " acl_deny=%" PRIu64 " protocol_hits=%" PRIu64 "\n",
                    l->in->port_name,l->q,l->counters.defense_hits,l->counters.policy_drop,
-                   l->counters.state_miss,l->counters.unclassified,l->counters.acl_allow,l->counters.acl_deny);
+                   l->counters.state_miss,l->counters.unclassified,l->counters.acl_allow,l->counters.acl_deny,l->counters.protocol_hits);
             const struct tg_def_config *current=l->defense->config;
             for (unsigned id=0; id<current->acl_rules; ++id) {
                 const struct tg_def_acl *r = &current->acl[id];
@@ -712,6 +716,12 @@ done:
                        (unsigned)((r->network >> 8) & 255),(unsigned)(r->network & 255),(unsigned)r->prefix,
                        r->action == TG_DEF_ACCESS_ALLOW ? "allow" : "deny",l->defense->acl_matches[id]);
             }
+            for (unsigned obj=0;obj<current->objects;++obj)
+                for (unsigned sel=0;sel<TG_DEF_SELECTORS;++sel)
+                    if (current->object[obj].discard_mask & (UINT32_C(1)<<sel))
+                        printf("DISCARD_RULE port=%s q=%u object=%s selector=%s matched=%" PRIu64 "\n",
+                               l->in->port_name,l->q,current->object[obj].name,
+                               tg_def_selector_name((enum tg_def_selector)sel),l->defense->discard_matches[obj][sel]);
             for (unsigned id=0; id<current->rules; ++id) {
                 const struct tg_def_rule_stats *s = &l->defense->stats[id];
                 printf("RULE port=%s q=%u id=%u object=%s selector=%s matched=%" PRIu64

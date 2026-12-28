@@ -74,6 +74,36 @@ class Platform(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT sum(packets) n FROM object_m1").fetchone()["n"],10)
                 self.assertEqual(c.execute("SELECT sum(block_hits) n FROM object_m1").fetchone()["n"],1)
 
+    def test_protocol_discard_telemetry(self):
+        import monitor, incidents
+        t=int(time.time())-2
+        features=[0]*14;features[4]=5
+        base=[10,400,5,5,0,0,0,0,0,5]
+        traffic=features.copy();traffic[0]=5
+        def wire(end,values):
+            return f"TG5 {end} {end-1} enforce\nlab 192.0.2.0/24 ".encode()+" ".join(map(str,values)).encode()+b"\n"
+        values=base+traffic+[200]+features+[0]*14+[0]
+        _,rows=monitor.parse(wire(t,values),now=t)
+        self.assertEqual(rows[0][14]["protocol_hits"],5)
+        _,minimal=monitor.parse(wire(t+1,base),now=t+1)
+        self.assertEqual(minimal[0][14],{"protocol_hits":5})
+        for bad in (base[:9]+[6],base[:4]+[1]+base[5:],base[:9],base+traffic+[200]+features+features+[0]):
+            with self.assertRaises(ValueError):
+                monitor.parse(wire(t,bad),now=t)
+        with server.db() as c:
+            monitor.append(c,[rows,rows,minimal])
+            event=incidents.report(c,dict(object="lab"),now=t+1)["rows"][0]
+            self.assertEqual((event["hits"],event["drops"],event["protocol_hits"],event["rate_hits"]),(10,10,10,0))
+            self.assertEqual(c.execute("SELECT sum(protocol_hits) n FROM object_samples").fetchone()["n"],10)
+            if storage.DSN:
+                self.assertEqual(c.execute("SELECT sum(protocol_hits) n FROM object_m1").fetchone()["n"],10)
+            if not storage.DSN:
+                # Simulate an old database and re-run the additive migration.
+                c.execute("ALTER TABLE object_samples DROP COLUMN protocol_hits")
+                storage.initialize(c)
+                self.assertEqual(c.execute("SELECT count(*) n FROM object_samples").fetchone()["n"],2)
+                self.assertEqual(c.execute("SELECT sum(protocol_hits) n FROM object_samples").fetchone()["n"],0)
+
     def test_incident_lifecycle(self):
         import monitor
         import incidents

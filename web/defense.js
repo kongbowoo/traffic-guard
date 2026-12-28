@@ -6,13 +6,19 @@ const defenseView = (() => {
     fin_rst:'TCP FIN / RST',tcp_malformed:'TCP 异常报文',tcp_frag:'TCP 分片',
     udp_all:'全部 UDP',udp:'普通 UDP',udp_frag:'UDP 分片',icmp:'ICMP',other:'其他 IP 协议',
     dns_query:'DNS 请求',dns_reply:'DNS 应答',dns_short:'DNS 长度异常',
-    http_port:'HTTP · TCP 80',tls_port:'TLS · TCP 443',quic_port:'QUIC · UDP 443',sip_port:'SIP · 5060'
+    http_port:'HTTP · TCP 80',tls_port:'TLS · TCP 443',quic_port:'QUIC · UDP 443',sip_port:'SIP · 5060',
+    udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',ip_frag:'IPv4 分片',dns_malformed:'DNS 问题段异常'
+  }
+  const discards={
+    tcp_malformed:'TCP 结构/标志异常',udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',
+    dns_short:'DNS 固定头/长度异常',dns_malformed:'DNS 问题段结构异常',ip_frag:'全部 IPv4 分片',
+    tcp_frag:'TCP 分片',udp_frag:'UDP 分片'
   }
   const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
   const units = {pps:'包/秒',kbps:'Kbps'}
   const quotas = {new:'新建连接/秒',concurrent:'并发连接数'}
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
-  const blank = () => ({acl:[],limits:[],tcp:null})
+  const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
   let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false
   const objects = () => kind==='objects'
@@ -80,10 +86,22 @@ const defenseView = (() => {
       b.setAttribute('aria-pressed',String(selected===x.id))
       b.append(create('span',x.name))
       if(objects())b.append(create('small',x.cidr))
-      b.append(create('small',x.policy.acl.length+' 条名单 · '+x.policy.limits.length+' 条限速'+(x.policy.tcp?' · TCP 会话':'')))
+      b.append(create('small',x.policy.acl.length+' 条名单 · '+x.policy.limits.length+' 条限速'+(x.policy.discard?.length?' · '+x.policy.discard.length+' 项协议规则':'')+(x.policy.tcp?' · TCP 会话':'')))
       b.onclick=()=>{if(x.id!==selected && canLeave())edit(x)}
       list.append(b)
     }
+  }
+  function countDiscards(){
+    const n=el('discards').querySelectorAll('input:checked').length
+    el('discard-count').textContent=n+' 项'
+  }
+  for(const [key,title] of Object.entries(discards)){
+    const cb=create('input')
+    cb.type='checkbox';cb.value=key;cb.dataset.discard=key
+    cb.onchange=countDiscards
+    const label=create('label',undefined,'d-discard')
+    label.append(cb,create('span',title))
+    el('discards').append(label)
   }
   function countAcl(){
     const entries=[...el('acl').children].map(row=>row.readRule())
@@ -154,6 +172,8 @@ const defenseView = (() => {
     el('risk').hidden=el('mode').value!=='strict'
   }
   function putPolicy(policy){
+    for(const cb of el('discards').querySelectorAll('input'))cb.checked=(policy.discard||[]).includes(cb.value)
+    countDiscards()
     el('acl').replaceChildren()
     for(const entry of policy.acl||[])addAcl(entry)
     countAcl()
@@ -177,7 +197,7 @@ const defenseView = (() => {
         if(input.value!=='')tcp[k][scope]=input.valueAsNumber
       }
     }
-    return {acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp}
+    return {acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp,discard:[...el('discards').querySelectorAll('input:checked')].map(cb=>cb.value)}
   }
   function updateCatalog(data){
     catalog=data
@@ -271,6 +291,7 @@ const defenseView = (() => {
       if(!confirm('使用“'+t.name+'”替换当前全部策略？保存对象后才会写入配置。'))return
     }else{
       const local=readPolicy()
+      local.discard=[...new Set([...local.discard,...(incoming.discard||[])])]
       const sources=new Set(local.acl.map(aclKey))
       for(const entry of incoming.acl)if(!sources.has(aclKey(entry)))local.acl.push(entry)
       if(local.acl.length>64)return notice('合并后超过 64 条源 IP 名单')
@@ -325,8 +346,8 @@ const defenseView = (() => {
   }
   el('dismiss').onclick=()=>dialog.close()
   el('copy').onclick=()=>{
-    const {acl,limits,tcp}=readPolicy()
-    if(!acl.length&&!limits.length&&!tcp)return notice('请先配置策略')
+    const {acl,limits,tcp,discard}=readPolicy()
+    if(!acl.length&&!limits.length&&!tcp&&!discard.length)return notice('请先配置策略')
     const choices=el('choices')
     choices.replaceChildren()
     function choice(index,summary){
@@ -340,6 +361,7 @@ const defenseView = (() => {
     }
     acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr))
     limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · ')))
+    discard.forEach(key=>choice('discard-'+key,'丢弃 · '+discards[key]))
     if(tcp)choice('tcp','TCP 会话管理及连接限制')
     el('template-name').value=''
     openDialog(true)
@@ -385,6 +407,7 @@ const defenseView = (() => {
     policy.acl=policy.acl.filter((_,i)=>selectedRules.has('acl-'+i))
     policy.limits=policy.limits.filter((_,i)=>selectedRules.has(String(i)))
     if(!selectedRules.has('tcp'))policy.tcp=null
+    policy.discard=policy.discard.filter(key=>selectedRules.has('discard-'+key))
     const item={id:'',name:el('template-name').value.trim(),policy}
     perform(async()=>{
       updateCatalog(await change('save','templates',item))

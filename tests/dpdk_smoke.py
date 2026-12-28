@@ -144,11 +144,11 @@ def policy_frames(port, q):
     return result + [bytes(syn), base[1], base[2]]
 
 
-def web_policy(root, lanes, limits, tcp=None, acl=None):
+def web_policy(root, lanes, limits, tcp=None, acl=None, discard=None):
     """Feed the actual management export into the net_pcap PMD tests."""
     with storage.connect(root) as db:
         storage.initialize(db)
-        policy = dict(limits=limits, tcp=tcp, acl=acl or [])
+        policy = dict(limits=limits, tcp=tcp, acl=acl or [],discard=discard or [])
         item = dict(id="", name="站点", cidr="192.0.2.2", policy=policy)
         defense.change(db, dict(kind="objects", op="save", revision=0, item=item))
         config = defense.export(db, dict(revision=1, lanes=lanes))["config"]
@@ -386,6 +386,53 @@ for mode in ("monitor","enforce"):
         test_object_monitor(folder,mode)
 
 
+def test_protocol_discard(root,mode):
+    import monitor
+    queues=2;lanes=4
+    cores=",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(1+lanes))
+    args=[str(exe),"--lcores",cores,"--no-huge","--no-pci","--no-shconf","-m","192"]
+    normal=tcp_frame("203.0.113.1","192.0.2.2",1234,443,2,100)
+    invalid=tcp_frame("203.0.113.1","192.0.2.2",1234,443,3,100)
+    outside=tcp_frame("203.0.113.1","192.0.2.99",1234,443,3,100)
+    for port in range(2):
+        dev=f"net_pcap{port}"
+        for q in range(queues):
+            write(root/f"in{port}{q}",[normal,invalid,outside])
+            dev+=f",rx_pcap=in{port}{q},tx_pcap=out{port}{q}"
+        args+=["--vdev",dev]
+    web_policy(root,lanes,[],acl=[dict(action="allow",cidr="203.0.113.1")],
+               discard=["tcp_malformed"])
+    args+=["--","--port","net_pcap0","--peer","net_pcap1","--mode","inline","--queues","2",
+           "--fixed-queues","--allow-remote","--defense-policy","policy","--defense-mode",mode]
+    with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as sock:
+        sock.bind(str(root/"objects"));sock.settimeout(12)
+        env=dict(os.environ,TG_OBJECT_SOCKET=str(root/"objects"),TG_ATTACK_ANALYSIS="0" if mode=="monitor" else "1")
+        with subprocess.Popen(args,cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
+            try:
+                raw=sock.recv(65536)
+                assert raw.startswith(b"TG5 "),raw
+                _,rows=monitor.parse(raw)
+                r=rows[0]
+                assert r[5:14]==[8,320,4,4 if mode=="enforce" else 0,0,0,0,0,0],r
+                assert r[14]["protocol_hits"]==4,r
+                if mode=="enforce":
+                    assert r[14]["features"][4]==4 and not sum(r[14]["signals"]),r
+                else: assert "traffic" not in r[14],r
+            finally:
+                proc.send_signal(signal.SIGTERM)
+                log=proc.communicate(timeout=8)[0]
+                print(log)
+        assert proc.returncode==0
+    for port in range(2):
+        for q in range(queues):
+            assert read(root/f"out{port}{q}")==([normal,outside] if mode=="enforce" else [normal,invalid,outside])
+            assert f"DISCARD_RULE port=net_pcap{port} q={q}" in log
+
+for mode in ("monitor","enforce"):
+    with tempfile.TemporaryDirectory() as folder:
+        test_protocol_discard(Path(folder),mode)
+
+
 def test_live_policy(root):
     """Repeat a benign, local PCAP input while publishing an ACL and rollback.
     No external packets or physical NICs. Check actual hit counters after all
@@ -395,7 +442,7 @@ def test_live_policy(root):
     import releases
     from copy import deepcopy
     cores=",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(2))
-    write(root/"input",[tcp_frame("203.0.113.1","192.0.2.2",1234,443,2,100)])
+    write(root/"input",[tcp_frame("203.0.113.1","192.0.2.2",1234,443,3,100)])
     web_policy(root,1,[],acl=[dict(action="allow",cidr="203.0.113.1")])
     with storage.connect(root) as c:
         item=deepcopy(defense.read(c)["objects"][0])
@@ -415,11 +462,11 @@ def test_live_policy(root):
                     if proc.poll() is not None:break
                     time.sleep(.1)
                 raise AssertionError((active,requested,state,releases.status(root)))
-            def observe(denied):
+            def observe(denied,protocol=False):
                 for _ in range(8):
                     _,rows=monitor.parse(sock.recv(16384))
                     r=rows[0]
-                    if r[5]>0 and r[7]==(r[5] if denied else 0) and r[8]==0:return
+                    if r[5]>0 and r[7]==(r[5] if denied else 0) and r[8]==0 and r[14]["protocol_hits"]==(r[5] if protocol else 0):return
                 raise AssertionError(("unexpected rule behavior",rows))
             try:
                 wait_status(1,1,"applied");observe(False)
@@ -441,6 +488,18 @@ def test_live_policy(root):
                 releases.publish(root)
                 wait_status(4,4,"applied");observe(False)
                 assert (root/(releases.FILE+".accepted")).read_text().startswith("generation 4\n")
+                with storage.connect(root) as c:
+                    item["cidr"]="192.0.2.2"
+                    item["policy"]["acl"][0]["action"]="allow"
+                    item["policy"]["discard"]=["tcp_malformed"]
+                    defense.change(c,dict(kind="objects",op="save",revision=3,item=item))
+                    releases.change(c,dict(op="publish",revision=4,draft=4,lanes=1,reason="protocol discard"),"admin")
+                releases.publish(root)
+                wait_status(5,5,"applied");observe(True,protocol=True)
+                with storage.connect(root) as c:
+                    releases.change(c,dict(op="rollback",revision=5,target=1,reason="discard rollback"),"admin")
+                releases.publish(root)
+                wait_status(6,6,"applied");observe(False)
             finally:
                 proc.send_signal(signal.SIGTERM)
                 proc.wait(timeout=10)

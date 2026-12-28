@@ -5,7 +5,7 @@ const monitorView=(()=>{
   const pair=o=>JSON.stringify([o.id,o.cidr])
   const label=o=>o.name+' · '+o.cidr
   const modes={monitor:'观察',enforce:'执行'}
-  const causes=[['rate_hits','限速'],['acl_hits','静态名单'],['block_hits','临时名单'],['tcp_hits','TCP 会话'],['state_miss','资源不足']]
+  const causes=[['rate_hits','限速'],['acl_hits','静态名单'],['block_hits','临时名单'],['tcp_hits','TCP 会话'],['protocol_hits','协议规则'],['state_miss','资源不足']]
   function tile(title,value){
     const box=document.createElement('div'), n=document.createElement('b')
     box.textContent=title
@@ -106,7 +106,7 @@ const monitorView=(()=>{
   el('span').onchange=refresh
   el('export').onclick=()=>{
     if(!view?.series.length)return
-    const keys=['t','dt','packets','bytes','hits','drops','rate_hits','acl_hits','block_hits','tcp_hits','state_miss']
+    const keys=['t','dt','packets','bytes','hits','drops','rate_hits','acl_hits','block_hits','tcp_hits','state_miss','protocol_hits']
     const csv=[keys.join(','),...view.series.map(r=>keys.map(k=>r[k]).join(','))].join('\n')
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
     a.download='traffic-guard-object.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)

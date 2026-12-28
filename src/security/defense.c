@@ -12,7 +12,8 @@ _Static_assert(TG_DEF_SELECTORS <= 32, "category mask");
 static const char *const selectors[] = {
     "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
     "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
-    "dns_short", "http_port", "tls_port", "quic_port", "sip_port"
+    "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
+    "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed"
 };
 
 const char *tg_def_selector_name(enum tg_def_selector s)
@@ -31,6 +32,35 @@ static uint32_t be32(const uint8_t *p)
 static bool has_port(uint16_t a, uint16_t b, uint16_t p)
 {
     return a == p || b == p;
+}
+
+static bool discard_supported(unsigned s)
+{
+    return s == TG_DEF_TCP_MALFORMED || s == TG_DEF_UDP_MALFORMED ||
+           s == TG_DEF_ICMP_MALFORMED || s == TG_DEF_DNS_SHORT ||
+           s == TG_DEF_DNS_MALFORMED || s == TG_DEF_IP_FRAG ||
+           s == TG_DEF_TCP_FRAG || s == TG_DEF_UDP_FRAG;
+}
+
+/* Only positively identify a broken uncompressed single question in a
+ * standard query. A bounded prefix cannot prove an inaccessible field bad.
+ * Compression, other opcodes/section layouts are intentionally not rejected. */
+static bool dns_question_malformed(const uint8_t *dns, size_t len, size_t cap)
+{
+    if (len < 12 || cap < 12 || (dns[2] & 0xf8u) || be16(dns + 4) != 1)
+        return false;
+    size_t pos = 12, name_bytes = 0;
+    while (pos < len && pos < cap) {
+        unsigned label = dns[pos++];
+        if (label & 0xc0u) return false; /* compression/extended label: unsupported */
+        ++name_bytes;
+        if (!label) return len - pos < 4 || name_bytes > 255;
+        if (label > len - pos || name_bytes + label >= 255) return true;
+        if (label > cap - pos) return false;
+        name_bytes += label;
+        pos += label;
+    }
+    return pos >= len; /* no terminating root label in the declared UDP payload */
 }
 
 bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_packet *out)
@@ -52,6 +82,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
                                  .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP)};
     unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
     uint32_t *cat = &out->categories;
+    if (frag) *cat |= BIT(TG_DEF_IP_FRAG);
     const uint8_t *l4 = ip + ihl;
     size_t l4len = len - ihl, available = cap - off - ihl;
     switch (ip[9]) {
@@ -91,17 +122,27 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
     case 17:
         *cat |= BIT(TG_DEF_UDP_ALL);
         if (frag) { *cat |= BIT(TG_DEF_UDP_FRAG); break; }
-        if (l4len < 8) break;
+        if (l4len < 8) { *cat |= BIT(TG_DEF_UDP_MALFORMED); break; }
         if (available < 8) return false;
         {
             uint16_t src = be16(l4), dst = be16(l4 + 2), udp = be16(l4 + 4);
+            if (udp < 8 || udp > l4len) {
+                *cat |= BIT(TG_DEF_UDP_MALFORMED);
+                if (has_port(src,dst,53)) *cat |= BIT(TG_DEF_DNS_SHORT);
+                break;
+            }
             if (has_port(src, dst, 53)) {
                 /* Only check complete UDP length + DNS fixed header.
                  * QR classifies query vs reply; full DNS grammar is separate. */
                 if (udp < 20 || udp > l4len)
                     *cat |= BIT(TG_DEF_DNS_SHORT);
-                else if (available >= 20)
+                else if (available >= 20) {
                     *cat |= BIT((l4[10] & 0x80u) ? TG_DEF_DNS_REPLY : TG_DEF_DNS_QUERY);
+                    size_t dns_cap=available-8;
+                    if (dns_cap>udp-8u) dns_cap=udp-8u;
+                    if (dns_question_malformed(l4+8,udp-8u,dns_cap))
+                        *cat |= BIT(TG_DEF_DNS_MALFORMED);
+                }
                 else return false;
             } else if (has_port(src, dst, 443)) {
                 *cat |= BIT(TG_DEF_QUIC_PORT);
@@ -112,7 +153,10 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
             }
         }
         break;
-    case 1: *cat |= BIT(TG_DEF_ICMP); break;
+    case 1:
+        *cat |= BIT(TG_DEF_ICMP);
+        if (!frag && l4len < 8) *cat |= BIT(TG_DEF_ICMP_MALFORMED);
+        break;
     default: *cat |= BIT(TG_DEF_OTHER); break;
     }
     return true;
@@ -264,6 +308,15 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
             cfg->acl[cfg->acl_rules++] = (struct tg_def_acl){
                 .network = network, .mask = mask, .object = (uint16_t)object,
                 .prefix = (uint8_t)prefix, .action = action};
+        } else if (!strcmp(v[0], "discard") && n == 3) {
+            int object=lookup(cfg,v[1]), selector=-1;
+            for (unsigned i=0;i<TG_DEF_SELECTORS;++i)
+                if (!strcmp(selectors[i],v[2])) selector=(int)i;
+            if (object<0 || selector<0 || !discard_supported((unsigned)selector) ||
+                (cfg->object[object].discard_mask & BIT(selector))) {
+                why="invalid/duplicate discard selector"; goto bad;
+            }
+            cfg->object[object].discard_mask |= BIT(selector);
         } else if (!strcmp(v[0], "limit") && n == 6) {
             int object = lookup(cfg, v[1]), selector = -1;
             for (unsigned i = 0; i < TG_DEF_SELECTORS; ++i)
@@ -326,7 +379,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
     if (ferror(f) || !cfg->objects || (revision && !footer)) { why = "read error or empty policy"; goto bad; }
     for (unsigned i = 0; i < cfg->objects; ++i) {
         const struct tg_def_object *o = &cfg->object[i];
-        if (!o->count && !o->tcp.enabled && !o->acl_count) { why = "object has no rules"; goto bad; }
+        if (!o->count && !o->tcp.enabled && !o->acl_count && !o->discard_mask) { why = "object has no rules"; goto bad; }
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
             if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j])) {
                 why = "TCP limits require tcp_session"; goto bad;
@@ -426,6 +479,7 @@ void tg_def_worker_apply(struct tg_def_worker *w,const struct tg_def_config *cfg
         }
     /* Per-rule ACL counters are generation-local; object totals remain continuous. */
     memset(w->acl_matches,0,sizeof(w->acl_matches));
+    memset(w->discard_matches,0,sizeof(w->discard_matches));
     w->config=cfg;
 }
 
@@ -494,6 +548,19 @@ enum tg_def_access tg_def_access_check(struct tg_def_worker *w, const struct tg_
     return TG_DEF_ACCESS_NONE;
 }
 
+bool tg_def_discard_check(struct tg_def_worker *w,const struct tg_def_packet *p,int object)
+{
+    if (object<0) return false;
+    uint32_t matched=w->config->object[object].discard_mask & p->categories;
+    if (!matched) return false;
+    do {
+        unsigned bit=(unsigned)__builtin_ctz(matched);
+        ++w->discard_matches[object][bit];
+        matched &= matched-1;
+    } while (matched);
+    return true;
+}
+
 bool tg_def_rate_check(struct tg_def_worker *w, const struct tg_def_packet *p, int object,
                        uint64_t now, bool *state_miss)
 {
@@ -531,5 +598,5 @@ bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
     int object=tg_def_match_object(w->config,p->dst);
     enum tg_def_access result=tg_def_access_check(w,p,object);
     if (access) *access=result;
-    return result==TG_DEF_ACCESS_DENY || tg_def_rate_check(w,p,object,now,state_miss);
+    return result==TG_DEF_ACCESS_DENY || tg_def_discard_check(w,p,object) || tg_def_rate_check(w,p,object,now,state_miss);
 }

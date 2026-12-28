@@ -25,6 +25,7 @@ enum tg_def_selector {
     TG_DEF_UDP_ALL, TG_DEF_UDP, TG_DEF_UDP_FRAG, TG_DEF_ICMP, TG_DEF_OTHER,
     TG_DEF_DNS_QUERY, TG_DEF_DNS_REPLY, TG_DEF_DNS_SHORT,
     TG_DEF_HTTP_PORT, TG_DEF_TLS_PORT, TG_DEF_QUIC_PORT, TG_DEF_SIP_PORT,
+    TG_DEF_UDP_MALFORMED, TG_DEF_ICMP_MALFORMED, TG_DEF_IP_FRAG, TG_DEF_DNS_MALFORMED,
     TG_DEF_SELECTORS
 };
 enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC, TG_DEF_SCOPES };
@@ -66,6 +67,7 @@ struct tg_def_object {
     unsigned prefix, count;
     uint16_t rules[TG_DEF_RULES];
     struct tg_tcp_policy tcp;
+    uint32_t discard_mask; /* opt-in, stateless category rejection */
     unsigned acl_count;
     uint16_t acl[TG_DEF_ACL_PER_OBJECT];
 };
@@ -90,6 +92,7 @@ struct tg_def_worker {
     uint64_t lane_rate[TG_DEF_RULES];
     struct tg_def_rule_stats stats[TG_DEF_RULES];
     uint64_t acl_matches[TG_DEF_ACL_RULES];
+    uint64_t discard_matches[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
     struct tg_def_entry entries[TG_DEF_SETS][TG_DEF_WAYS];
     const struct tg_def_config *config;
     uint32_t seed;
@@ -115,15 +118,16 @@ void tg_def_worker_apply(struct tg_def_worker *, const struct tg_def_config *,
  * Reject unsupported rates before admitting any traffic. */
 int tg_def_worker_init(struct tg_def_worker *w, const struct tg_def_config *cfg,
                        unsigned lane, unsigned lanes, uint32_t seed, uint64_t now_ns);
-/* Evaluate source access first, then all matching rate rules. A deny stops
+/* Evaluate source access, opt-in protocol discard, then matching rate rules. A deny stops
  * evaluation; an allow never bypasses rate or TCP checks. Return true on deny
  * or if at least one matching rate rule exceeds its budget.
  * State-table saturation is fail-open for the affected rule and separately
  * counted; object-level rules remain active. A frame is charged once per rule. */
 bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
                      uint64_t now_ns, bool *state_miss, enum tg_def_access *access);
-/* Split evaluation allows a timed source deny between static access and rate checks. */
+/* Split evaluation allows a timed source deny before protocol and rate checks. */
 enum tg_def_access tg_def_access_check(struct tg_def_worker *, const struct tg_def_packet *, int object);
+bool tg_def_discard_check(struct tg_def_worker *, const struct tg_def_packet *, int object);
 bool tg_def_rate_check(struct tg_def_worker *, const struct tg_def_packet *, int object,
                        uint64_t now_ns, bool *state_miss);
 /* Longest prefix, without parent inheritance; -1 if unmatched. */

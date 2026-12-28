@@ -83,3 +83,8 @@
   #d-fields>.d-grid{grid-template-columns:1fr}
   #d-session .d-grid{grid-template-columns:1fr 1fr}
 }
+
+.d-discard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.d-discard{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid #dbe5ef;border-radius:8px;padding:10px;background:#f8fafc}
+.d-discard input{width:auto;flex:none}
+@media(max-width:640px){.d-discard-grid{grid-template-columns:1fr}}

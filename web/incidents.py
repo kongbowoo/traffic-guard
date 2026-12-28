@@ -13,7 +13,7 @@ import adaptive
 
 GAP = 30
 RETENTION = 90*86400
-COUNTERS = ("packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
+COUNTERS = ("packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss","protocol_hits")
 EVENT_FIELDS = ("id","object_id","cidr","mode","started","last_hit","last_seen","ended","outcome","windows",
                 *COUNTERS,"peak_pps","peak_bps")
 
@@ -72,11 +72,12 @@ def append(c, rows, adaptive_results=None):
                                peak_pps=0.,peak_bps=0.,**dict.fromkeys(COUNTERS,0))
                 event["last_hit"]=t
                 event["windows"]+=1
-                for k,n in zip(COUNTERS,values):
+                protocol=sample[14].get("protocol_hits",0) if len(sample)>14 else 0
+                for k,n in zip(COUNTERS,(*values,protocol)):
                     event[k]+=n
                 event["peak_pps"]=max(event["peak_pps"],values[0]/dt)
                 event["peak_bps"]=max(event["peak_bps"],8*values[1]/dt)
-                if len(sample)>14:
+                if len(sample)>14 and "features" in sample[14]:
                     event_id=event["id"]
                     if event_id not in evidence_dirty:
                         evidence_dirty[event_id]=attack_analysis.load(c,event_id)

@@ -9,7 +9,7 @@ import incidents
 import attack_analysis
 import adaptive
 
-FIELDS = ("dt","packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
+FIELDS = ("dt","packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss","protocol_hits")
 OBJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,31}")
 SPANS = (900,3600,86400,604800,2592000)
 
@@ -19,7 +19,7 @@ def parse(data, now=None):
     version,t,start,mode = lines[0].split()
     t,start = int(t),int(start)
     now = time.time() if now is None else now
-    if version not in ("TG2","TG3","TG4") or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
+    if version not in ("TG2","TG3","TG4","TG5") or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
         raise ValueError("invalid object interval")
     if not 2<=len(lines)<=33:
         raise ValueError("invalid object count")
@@ -37,18 +37,34 @@ def parse(data, now=None):
             (mode=="monitor" and drops) or acl+blocked>hits):
             raise ValueError("invalid object counters")
         row=[t,key,cidr,mode,t-start,packets,size,hits,drops,rate,acl,blocked,tcp,miss]
-        if version in ("TG3","TG4"):
-            n=len(attack_analysis.FEATURES) if version=="TG4" else 0
-            evidence=attack_analysis.parse_fields(values[9+n:],row[5:14])
+        protocol=0
+        base=9
+        if version=="TG5":
+            if len(values)<10:
+                raise ValueError("missing protocol hits")
+            protocol=int(values[9])
+            if not 0<=protocol<=hits-acl-blocked or max(rate,tcp)>hits-acl-blocked-protocol:
+                raise ValueError("inconsistent protocol hits")
+            base=10
+        if version in ("TG3","TG4") or (version=="TG5" and len(values)>base):
+            n=len(attack_analysis.FEATURES) if version in ("TG4","TG5") else 0
+            evidence=attack_analysis.parse_fields(values[base+n:],row[5:14],protocol)
             if n:
-                traffic=list(map(int,values[9:9+n]))
+                traffic=list(map(int,values[base:base+n]))
                 if (len(traffic)!=n or sum(traffic)!=packets or
                     any(not 0<=f<=packets or f<h for f,h in zip(traffic,evidence["features"]))):
                     raise ValueError("invalid all-traffic feature counters")
                 evidence["traffic"]=traffic
+            if version=="TG5": evidence["protocol_hits"]=protocol
             row.append(evidence)
+        elif version=="TG5":
+            row.append({"protocol_hits":protocol})
         rows.append(row)
     return t,rows
+
+
+def protocol_hits(row):
+    return row[14].get("protocol_hits",0) if len(row)>14 else 0
 
 
 def append(c, frames):
@@ -57,10 +73,10 @@ def append(c, frames):
     for rows in frames:
         if not rows:
             continue
-        values = ",".join(["("+",".join(["?"]*14)+")"]*len(rows))
-        inserted = c.execute("INSERT INTO object_samples VALUES "+values+
+        values = ",".join(["("+",".join(["?"]*15)+")"]*len(rows))
+        inserted = c.execute("INSERT INTO object_samples(t,object_id,cidr,mode,"+",".join(FIELDS)+") VALUES "+values+
                              " ON CONFLICT(t,object_id) DO NOTHING RETURNING t,object_id",
-                             [v for row in rows for v in row[:14]]).fetchall()
+                             [v for row in rows for v in (*row[:14],protocol_hits(row))]).fetchall()
         accepted = {(r["t"],r["object_id"]) for r in inserted}
         for row in rows:
             if (row[0],row[1]) not in accepted:
@@ -71,14 +87,14 @@ def append(c, frames):
                 continue
             key = ((row[0]-1)//60*60+60,*row[1:4])
             sums = bins.setdefault(key,[0]*len(FIELDS))
-            for i,value in enumerate(row[4:14]):
+            for i,value in enumerate((*row[4:14],protocol_hits(row))):
                 sums[i] += value
     signals=adaptive.evaluate(c, accepted_rows)
     incidents.append(c, accepted_rows, signals)
     if storage.DSN and bins:
-        values=",".join(["("+",".join(["?"]*14)+")"]*len(bins))
+        values=",".join(["("+",".join(["?"]*15)+")"]*len(bins))
         update=",".join(f"{field}=a.{field}+excluded.{field}" for field in FIELDS)
-        c.execute(f"INSERT INTO object_m1 AS a VALUES {values} ON CONFLICT(t,object_id,cidr,mode) DO UPDATE SET {update}",
+        c.execute(f"INSERT INTO object_m1 AS a(t,object_id,cidr,mode,{','.join(FIELDS)}) VALUES {values} ON CONFLICT(t,object_id,cidr,mode) DO UPDATE SET {update}",
                   [v for key,sums in bins.items() for v in (*key,*sums)])
 
 

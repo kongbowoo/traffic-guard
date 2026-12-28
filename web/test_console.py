@@ -94,6 +94,20 @@ class Console(unittest.TestCase):
         self.post("incidents/ack",409,id=r["id"],note="重复")
         self.assertEqual(self.post("incidents")["rows"][0]["ack_by"],"admin")
 
+    def test_protocol_discard_configuration(self):
+        self.post("login",name="admin",password=self.secret)
+        policy=dict(limits=[],acl=[],tcp=None,discard=["tcp_malformed","dns_malformed"])
+        obj=dict(id="",name="协议防护",cidr="192.0.2.7",policy=policy)
+        for bad in (["ip"],["tcp_malformed","tcp_malformed"],[{}],[]):
+            self.post("defense/change",400,revision=0,kind="objects",op="save",item=dict(obj,policy=dict(policy,discard=bad)))
+        result=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)
+        item=result["objects"][0]
+        key="obj_"+item["id"]
+        self.assertIn("discard "+key+" tcp_malformed",self.post("defense/export",revision=1,lanes=2)["config"])
+        self.post("defense/release",op="publish",revision=0,draft=1,lanes=2,reason="协议规则")
+        app.releases.publish(app.DATA)
+        self.assertIn("discard "+key+" dns_malformed",(app.DATA/app.releases.FILE).read_text())
+
     def test_adaptive_configuration(self):
         self.post("login",name="admin",password=self.secret)
         obj=dict(id="",name="Adaptive",cidr="192.0.2.7",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
@@ -195,7 +209,8 @@ class Console(unittest.TestCase):
             save(dict(obj, policy=dict(policy, tcp=bad)))
         rules = [dict(selector=s, scope=k, unit=u, rate=100) for s in app.defense.SELECTORS
                  for k in app.defense.SCOPES for u in ("kbps", "pps")]
-        save(dict(obj, policy=dict(policy, limits=rules)), 200)
+        save(dict(obj, policy=dict(policy, limits=rules)))
+        save(dict(obj, policy=dict(policy, limits=rules[:128])), 200)
         save(dict(obj, name="重复网段"), revision=1)
         save(dict(obj, cidr="192.0.2.1"), revision=1)
         save(dict(obj, cidr="192.0.2.1", name="超过上限",

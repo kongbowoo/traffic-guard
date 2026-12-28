@@ -7,7 +7,7 @@ const incidentView=(()=>{
   const e=id=>$('#i-'+id)
   let active=false,timer,serial=0,offset=0,view,selected
   const states={active:'持续观察',quiet:'已恢复',interrupted:'采集不连续'}
-  const causes={rate_hits:'限速',acl_hits:'静态黑名单',block_hits:'临时黑名单',tcp_hits:'TCP 会话',state_miss:'状态资源不足'}
+  const causes={rate_hits:'限速',acl_hits:'静态黑名单',block_hits:'临时黑名单',tcp_hits:'TCP 会话',protocol_hits:'协议规则丢弃',state_miss:'状态资源不足'}
   const featureNames={tcp_syn:'TCP SYN',tcp_syn_ack:'TCP SYN-ACK',tcp_ack_only:'TCP 无载荷 ACK',tcp_other:'其他 TCP',tcp_malformed:'TCP 畸形',tcp_frag:'TCP 分片',dns_query:'DNS Query 特征',dns_reply:'DNS Reply 特征',dns_short:'DNS 短报文',udp_443:'UDP/443 端口特征',udp_frag:'UDP 分片',udp_other:'其他 UDP',icmp:'ICMP',other:'其他 IP'}
   const percent=n=>n==null?'—':(100*n).toFixed(1)+'%'
   function evidence(r){
@@ -19,7 +19,7 @@ const incidentView=(()=>{
     opCard(e('analysis-summary'),'策略命中流量（已采集）',a.available?fmt(a.hit_bytes/1e6)+' MB':'—')
     e('evidence-note').textContent=r.adaptive?.length&&!r.hits?
       '该事件来自全量对象流量异常，未触发静态防护。没有策略命中包的源证据，不推断攻击者或自动封禁。':a.available?
-      '仅按命中报文的协议特征判别。至少 32 条同类限速或 TCP 防御命中，占诊断命中 ≥60%，才标记主类型；不是攻击确认或置信概率。DNS 仅固定头特征，UDP/443 不等同 QUIC。':
+      (r.protocol_hits?'协议规则命中单独计数，不参与 Flood 诊断。':'')+'仅按命中报文的协议特征判别。至少 32 条同类限速或 TCP 防御命中，占诊断命中 ≥60%，才标记主类型；不是攻击确认或置信概率。DNS 仅固定头特征，UDP/443 不等同 QUIC。':
       '该事件没有新版报文特征数据，历史采样无法补推攻击源或攻击类型。'
     table('#i-features',['报文特征','全部命中 · 包','限速 / TCP 证据 · 包'],(a.features||[]).map(f=>[featureNames[f.kind]||f.kind,fmt(f.hits),fmt(f.diagnostic)]))
     e('coverage').textContent=a.available?'Top 10 保守覆盖率 '+percent(a.source_coverage):'暂无源证据'
