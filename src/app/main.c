@@ -58,7 +58,7 @@ static uint16_t positive_u16(const char *s)
 }
 #else
 /* Packet capture using libpcap (non-DPDK mode) */
-static int raw_socket_receive(const char *interface, struct stats_collector *collector)
+static int raw_socket_receive(const char *interface, struct stats_collector *collector, int promiscuous)
 {
     char errbuf[PCAP_ERRBUF_SIZE];
     pcap_t *handle;
@@ -69,10 +69,10 @@ static int raw_socket_receive(const char *interface, struct stats_collector *col
     int ret;
 
     /* Open the device for packet capture */
-    handle = pcap_open_live(interface, 65536, 1, 1000, errbuf);
+    handle = pcap_open_live(interface, 65536, promiscuous, 1000, errbuf);
     if (handle == NULL) {
         fprintf(stderr, "Could not open device %s: %s\n", interface, errbuf);
-        return -1;
+        return EXIT_FAILURE;
     }
 
     printf("Listening on interface %s (non-DPDK mode using libpcap)...\n", interface);
@@ -108,7 +108,8 @@ static int raw_socket_receive(const char *interface, struct stats_collector *col
 
         if (ret < 0) {
             fprintf(stderr, "Error reading packet: %s\n", pcap_geterr(handle));
-            break;
+            pcap_close(handle);
+            return g_running ? EXIT_FAILURE : EXIT_SUCCESS;
         }
 
         /* Parse the packet */
@@ -169,6 +170,8 @@ static void print_usage(const char *prog_name)
 #else
     printf("Non-DPDK Mode (raw socket):\n");
     printf("  -i INTERFACE     Network interface to capture from\n");
+    printf("  --headless       Disable interactive terminal display\n");
+    printf("  --no-promisc     Capture without requesting promiscuous mode\n");
 #endif
     printf("  --help          Show this help message\n");
     printf("\nExamples:\n");
@@ -182,6 +185,7 @@ static void print_usage(const char *prog_name)
 int main(int argc, char *argv[])
 {
     int ret = 0;
+    int headless = 0;
 
 #ifdef USE_DPDK
     struct tg_options options = {.queues=1,.ring=512};
@@ -223,10 +227,15 @@ int main(int argc, char *argv[])
 #else
     /* Parse non-DPDK arguments */
     const char *interface = "eth0";
+    int promiscuous = 1;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-i") == 0 && i + 1 < argc) {
             interface = argv[++i];
+        } else if (strcmp(argv[i], "--headless") == 0) {
+            headless = 1;
+        } else if (strcmp(argv[i], "--no-promisc") == 0) {
+            promiscuous = 0;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(argv[0]);
             return 0;
@@ -254,16 +263,17 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    /* Initialize renderer */
-    g_renderer = renderer_console_create();
-    if (!g_renderer) {
-        fprintf(stderr, "Failed to initialize renderer\n");
-        stats_collector_destroy(g_collector);
-        return EXIT_FAILURE;
-    }
-
-    if (g_renderer->init) {
-        g_renderer->init(g_renderer);
+    /* Initialize renderer unless running as a headless service. */
+    if (!headless) {
+        g_renderer = renderer_console_create();
+        if (!g_renderer) {
+            fprintf(stderr, "Failed to initialize renderer\n");
+            stats_collector_destroy(g_collector);
+            return EXIT_FAILURE;
+        }
+        if (g_renderer->init) {
+            g_renderer->init(g_renderer);
+        }
     }
 
 #ifdef USE_DPDK
@@ -271,16 +281,16 @@ int main(int argc, char *argv[])
     rte_eal_cleanup();
 #else
     /* Run raw socket receiver */
-    raw_socket_receive(interface, g_collector);
+    ret = raw_socket_receive(interface, g_collector, promiscuous);
 #endif
 
     /* Cleanup */
     printf("\nShutting down...\n");
 
-    if (g_renderer->cleanup) {
-        g_renderer->cleanup(g_renderer);
+    if (g_renderer) {
+        if (g_renderer->cleanup) g_renderer->cleanup(g_renderer);
+        renderer_destroy(g_renderer);
     }
-    renderer_destroy(g_renderer);
 
     stats_collector_destroy(g_collector);
 

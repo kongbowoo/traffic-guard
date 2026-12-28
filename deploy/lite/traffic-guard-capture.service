@@ -1,0 +1,31 @@
+[Unit]
+Description=TrafficGuard libpcap observation
+After=network.target traffic-guard@collector.service
+Requires=traffic-guard@collector.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=trafficguard
+Group=trafficguard
+WorkingDirectory=/opt/traffic-guard
+Environment=TG_HOME=/var/lib/traffic-guard
+Environment=TG_METRICS_SOCKET=/var/lib/traffic-guard/metrics.sock
+EnvironmentFile=/etc/traffic-guard/lite.env
+ExecStart=/opt/traffic-guard/build/traffic-guard -i ${TG_CAPTURE_INTERFACE} --headless --no-promisc
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CPUQuota=30%
+MemoryHigh=96M
+MemoryMax=160M
+
+[Install]
+WantedBy=multi-user.target

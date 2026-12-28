@@ -22,6 +22,16 @@ jobs:
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Verify Lite deployment entry points
+        run: |
+          bash -n deploy/lite/build.sh
+          bash -n deploy/lite/install.sh
+          ./build/traffic-guard --help | grep -- --headless
+          if ./build/traffic-guard -i tg-invalid0 --headless --no-promisc; then
+            echo "Invalid capture interface must fail" >&2
+            exit 1
+          fi
+
       - name: Benchmark parser and policy windows
         run: |
           set -o pipefail
