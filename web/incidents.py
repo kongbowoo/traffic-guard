@@ -9,6 +9,7 @@ import uuid
 import defense
 import json
 import attack_analysis
+import adaptive
 
 GAP = 30
 RETENTION = 90*86400
@@ -17,7 +18,8 @@ EVENT_FIELDS = ("id","object_id","cidr","mode","started","last_hit","last_seen",
                 *COUNTERS,"peak_pps","peak_bps")
 
 
-def append(c, rows):
+def append(c, rows, adaptive_results=None):
+    adaptive_results=adaptive_results or {}
     groups = {}
     for row in rows:
         groups.setdefault(tuple(row[1:4]), []).append(row)
@@ -30,8 +32,10 @@ def append(c, rows):
             row = c.execute("SELECT * FROM incidents WHERE id=?",(cursor["active_id"],)).fetchone()
             if row:
                 event = {k:row[k] for k in EVENT_FIELDS}
+        current_adaptive=adaptive.evidence_get(c,event["id"]) if event else {}
         dirty = {}
         evidence_dirty = {}
+        adaptive_dirty = {}
         for sample in sorted(samples,key=lambda r:r[0]):
             t,_,_,_,dt,*values=sample[:14]
             # Deduplication happens at raw insert. Older delayed samples remain
@@ -43,13 +47,26 @@ def append(c, rows):
                 event.update(ended=event["last_hit"],outcome="interrupted")
                 dirty[event["id"]]=event
                 event=None
+                current_adaptive={}
             if start>last:
                 quiet_since=None
             last=t
-            abnormal=values[2]>0 or values[-1]>0
+            observed=adaptive_results.get((t,sample[1]),{})
+            signals=observed.get("signals",[])
+            static_abnormal=values[2]>0 or values[-1]>0
+            abnormal=static_abnormal or bool(signals)
+            # Disabled/missing detectors or a discontinuous window can never
+            # prove recovery of an incident that depended on adaptive evidence.
+            if event and current_adaptive and not abnormal and not set(current_adaptive)<=set(observed.get("checked",[])):
+                event.update(ended=event["last_hit"],outcome="interrupted")
+                dirty[event["id"]]=event
+                event=None
+                current_adaptive={}
+                quiet_since=None
             if abnormal:
                 quiet_since=None
                 if event is None:
+                    current_adaptive={}
                     event=dict(id=uuid.uuid4().hex,object_id=key[0],cidr=key[1],mode=key[2],
                                started=start,last_hit=t,last_seen=t,ended=None,outcome=None,windows=0,
                                peak_pps=0.,peak_bps=0.,**dict.fromkeys(COUNTERS,0))
@@ -64,15 +81,21 @@ def append(c, rows):
                     if event_id not in evidence_dirty:
                         evidence_dirty[event_id]=attack_analysis.load(c,event_id)
                     attack_analysis.merge(evidence_dirty[event_id],sample[14],values[2])
+                if signals:
+                    adaptive.evidence_merge(current_adaptive,signals)
+                    adaptive_dirty[event["id"]]=current_adaptive
             if event:
                 event["last_seen"]=t
                 dirty[event["id"]]=event
-                if not abnormal:
+                if not abnormal and observed.get("suspect"):
+                    quiet_since=None
+                elif not abnormal:
                     if quiet_since is None:
                         quiet_since=start
                     if t-quiet_since>=GAP:
                         event.update(ended=event["last_hit"],outcome="quiet")
                         event=None
+                        current_adaptive={}
                         quiet_since=None
         for e in dirty.values():
             updates=",".join(f"{k}=excluded.{k}" for k in EVENT_FIELDS[5:])
@@ -80,6 +103,8 @@ def append(c, rows):
                       ") ON CONFLICT(id) DO UPDATE SET "+updates,[e[k] for k in EVENT_FIELDS])
         for event_id,doc in evidence_dirty.items():
             attack_analysis.save(c,event_id,doc)
+        for event_id,doc in adaptive_dirty.items():
+            adaptive.evidence_save(c,event_id,doc)
         c.execute("""INSERT INTO incident_cursor VALUES(?,?,?,?,?,?)
           ON CONFLICT(object_id,cidr,mode) DO UPDATE SET last_seen=excluded.last_seen,active_id=excluded.active_id,quiet_since=excluded.quiet_since""",
           (*key,last,event["id"] if event else None,quiet_since))
@@ -88,6 +113,7 @@ def append(c, rows):
 def prune(c, now):
     c.execute("DELETE FROM incident_cursor WHERE last_seen<?",(now-RETENTION,))
     c.execute("DELETE FROM incident_evidence WHERE incident_id IN (SELECT id FROM incidents WHERE last_seen<?)",(now-RETENTION,))
+    c.execute("DELETE FROM incident_adaptive WHERE incident_id IN (SELECT id FROM incidents WHERE last_seen<?)",(now-RETENTION,))
     c.execute("DELETE FROM incidents WHERE last_seen<?",(now-RETENTION,))
 
 
@@ -109,7 +135,7 @@ def report(c, data, now=None):
     elif status=="interrupted":
         clauses.append("(outcome='interrupted' OR (ended IS NULL AND last_seen<?))");args.append(cutoff)
     where=" AND ".join(clauses)
-    rows=[dict(r) for r in c.execute("SELECT incidents.*,incident_evidence.document AS evidence FROM incidents LEFT JOIN incident_evidence ON incidents.id=incident_evidence.incident_id WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
+    rows=[dict(r) for r in c.execute("SELECT incidents.*,incident_evidence.document AS evidence,incident_adaptive.document AS adaptive_evidence FROM incidents LEFT JOIN incident_evidence ON incidents.id=incident_evidence.incident_id LEFT JOIN incident_adaptive ON incidents.id=incident_adaptive.incident_id WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
     names={"obj_"+o["id"]:o["name"] for o in defense.read(c)["objects"]}
     objects=[dict(id=r["object_id"],name=names.get(r["object_id"],r["object_id"])) for r in
              c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500")]
@@ -118,6 +144,10 @@ def report(c, data, now=None):
         r["status"]=r["outcome"] or ("active" if r["last_seen"]>=cutoff else "interrupted")
         doc=r.pop("evidence")
         r["analysis"]=attack_analysis.report(r,json.loads(doc) if doc else None)
+        adoc=r.pop("adaptive_evidence")
+        r["adaptive"]=list(json.loads(adoc).values()) if adoc else []
+        if r["adaptive"] and not r["hits"] and not r["state_miss"]:
+            r["analysis"]["label"]="自适应流量异常（疑似）"
     return dict(rows=rows[:50],more=len(rows)>50,offset=offset,objects=objects,now=now)
 
 

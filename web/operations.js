@@ -17,7 +17,8 @@ const incidentView=(()=>{
     opCard(e('analysis-summary'),'类型证据覆盖率',a.available&&r.hits?percent(a.covered_hits/r.hits):'—')
     opCard(e('analysis-summary'),'限速 / TCP 防御证据',a.available?fmt(a.diagnostic_hits)+' 包':'—')
     opCard(e('analysis-summary'),'策略命中流量（已采集）',a.available?fmt(a.hit_bytes/1e6)+' MB':'—')
-    e('evidence-note').textContent=a.available?
+    e('evidence-note').textContent=r.adaptive?.length&&!r.hits?
+      '该事件来自全量对象流量异常，未触发静态防护。没有策略命中包的源证据，不推断攻击者或自动封禁。':a.available?
       '仅按命中报文的协议特征判别。至少 32 条同类限速或 TCP 防御命中，占诊断命中 ≥60%，才标记主类型；不是攻击确认或置信概率。DNS 仅固定头特征，UDP/443 不等同 QUIC。':
       '该事件没有新版报文特征数据，历史采样无法补推攻击源或攻击类型。'
     table('#i-features',['报文特征','全部命中 · 包','限速 / TCP 证据 · 包'],(a.features||[]).map(f=>[featureNames[f.kind]||f.kind,fmt(f.hits),fmt(f.diagnostic)]))
@@ -31,6 +32,12 @@ const incidentView=(()=>{
     for(const [k,v] of [['事件状态',states[r.status]],['处置模式',r.mode==='enforce'?'执行':'观察'],['首次窗口起点',stamp(r.started)],['最后异常窗口',stamp(r.last_hit)],['峰值带宽 Mbps',fmt(r.peak_bps/1e6)],['峰值包速率 pps',fmt(r.peak_pps)],['策略命中 · 包',fmt(r.hits)],['实际丢包 · 包',fmt(r.drops)],['异常窗口数',fmt(r.windows)],['异常窗口入方向报文',fmt(r.packets)],['异常窗口入方向 MB',fmt(r.bytes/1e6)],['最后采样',stamp(r.last_seen)]])opCard(e('info'),k,v)
     for(const [k,v] of Object.entries(causes))opCard(e('causes'),v,fmt(r[k]))
     evidence(r)
+    const signals=r.adaptive||[]
+    e('adaptive').hidden=!signals.length
+    const format=(n,u)=>u==='share'?(100*n).toFixed(1)+'%':u==='bps'?fmt(n/1e6)+' Mbps':fmt(n)+' pps'
+    table('#i-adaptive-table',['检测指标','峰值','当时基线','当时阈值','异常窗口','配置版本'],signals.map(s=>[
+      s.name,format(s.value,s.unit),format(s.baseline,s.unit),format(s.threshold,s.unit),fmt(s.windows),s.revision
+    ]))
     e('ack-text').textContent=r.ack_at?'已研判 · '+r.ack_by+' · '+stamp(r.ack_at)+' · '+r.ack_note:'尚未人工研判'
     e('ack').hidden=!!r.ack_at||state.user.role!=='admin'
   }

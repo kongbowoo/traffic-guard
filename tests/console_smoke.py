@@ -175,6 +175,40 @@ def exercise(p, root):
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         p.screenshot(path=f"console-releases-{width}.png",full_page=True)
+    p.get_by_role("button",name="自适应检测",exact=True).click()
+    p.wait_for_selector("#a-object option:nth-child(2)",state="attached")
+    with app.db() as c:
+        target=app.monitor.catalog(c)[1]
+    p.select_option("#a-object",label=target["name"]+" · "+target["cidr"])
+    p.wait_for_function("id => document.querySelector('#a-form').dataset.object===id",arg=target["id"])
+    p.select_option("#a-form [name=mode]","learn")
+    p.fill("#a-form [name=warmup]","30")
+    p.get_by_role("button",name="保存检测配置",exact=True).click()
+    p.get_by_text("检测配置已保存",exact=True).wait_for()
+    with app.db() as c:
+        now=int(time.time())
+        # Synthetic historical windows only in this isolated test database.
+        c.execute("UPDATE adaptive_profiles SET updated=? WHERE object_id=?",(now-35,target["id"]))
+        rows=[]
+        for i in range(33):
+            packets,syn=(200,20) if i<30 else (1000,900)
+            evidence=dict(hit_bytes=0,features=[0]*14,signals=[0]*14,sources=[],
+                          traffic=[syn]+[0]*10+[packets-syn,0,0])
+            rows.append([[now-32+i,target["id"],target["cidr"],"monitor",1,packets,packets*100,0,0,0,0,0,0,0,evidence]])
+        app.monitor.append(c,rows)
+    p.click("#a-refresh")
+    p.wait_for_function("document.querySelector('#a-metrics').textContent.includes('异常已确认')")
+    p.select_option("#a-metric","pps")
+    p.locator("#notice").wait_for(state="hidden")
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        p.evaluate("window.scrollTo(0,0)")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-adaptive-{width}.png",full_page=True)
+    p.get_by_role("button",name="攻击事件中心",exact=True).click()
+    p.get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
+    p.locator("#i-list tr",has_text="自适应流量异常（疑似）").get_by_role("button",name="查看").click()
+    assert "总包速率" in p.locator("#i-adaptive-table").inner_text()
     assert not errors, errors
     print("Object editor, ACL, template merge/replace/subset, responsive layout and export passed")
 

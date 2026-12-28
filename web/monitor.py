@@ -7,6 +7,7 @@ import defense
 import storage
 import incidents
 import attack_analysis
+import adaptive
 
 FIELDS = ("dt","packets","bytes","hits","drops","rate_hits","acl_hits","block_hits","tcp_hits","state_miss")
 OBJECT_ID = re.compile(r"[A-Za-z0-9_-]{1,31}")
@@ -18,7 +19,7 @@ def parse(data, now=None):
     version,t,start,mode = lines[0].split()
     t,start = int(t),int(start)
     now = time.time() if now is None else now
-    if version not in ("TG2","TG3") or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
+    if version not in ("TG2","TG3","TG4") or mode not in ("monitor","enforce") or abs(now-t)>10 or not 1<=t-start<=86400:
         raise ValueError("invalid object interval")
     if not 2<=len(lines)<=33:
         raise ValueError("invalid object count")
@@ -36,8 +37,16 @@ def parse(data, now=None):
             (mode=="monitor" and drops) or acl+blocked>hits):
             raise ValueError("invalid object counters")
         row=[t,key,cidr,mode,t-start,packets,size,hits,drops,rate,acl,blocked,tcp,miss]
-        if version=="TG3":
-            row.append(attack_analysis.parse_fields(values[9:],row[5:14]))
+        if version in ("TG3","TG4"):
+            n=len(attack_analysis.FEATURES) if version=="TG4" else 0
+            evidence=attack_analysis.parse_fields(values[9+n:],row[5:14])
+            if n:
+                traffic=list(map(int,values[9:9+n]))
+                if (len(traffic)!=n or sum(traffic)!=packets or
+                    any(not 0<=f<=packets or f<h for f,h in zip(traffic,evidence["features"]))):
+                    raise ValueError("invalid all-traffic feature counters")
+                evidence["traffic"]=traffic
+            row.append(evidence)
         rows.append(row)
     return t,rows
 
@@ -64,7 +73,8 @@ def append(c, frames):
             sums = bins.setdefault(key,[0]*len(FIELDS))
             for i,value in enumerate(row[4:14]):
                 sums[i] += value
-    incidents.append(c, accepted_rows)
+    signals=adaptive.evaluate(c, accepted_rows)
+    incidents.append(c, accepted_rows, signals)
     if storage.DSN and bins:
         values=",".join(["("+",".join(["?"]*14)+")"]*len(bins))
         update=",".join(f"{field}=a.{field}+excluded.{field}" for field in FIELDS)
@@ -74,6 +84,7 @@ def append(c, frames):
 
 def prune(c, now, days):
     incidents.prune(c,now)
+    adaptive.prune(c,now)
     if storage.DSN:
         c.execute("SELECT drop_chunks('object_samples', older_than => ?::bigint)",(now-86400,))
         c.execute("SELECT drop_chunks('object_m1', older_than => ?::bigint)",(now-90*86400,))

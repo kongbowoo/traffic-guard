@@ -23,7 +23,7 @@ class Console(unittest.TestCase):
                           (json.dumps({"templates": [], "objects": []}),))
                 c.execute("UPDATE block_state SET revision=0 WHERE id=1")
                 c.execute("UPDATE defense_release_state SET revision=0 WHERE id=1")
-                for table in ["incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
@@ -58,7 +58,8 @@ class Console(unittest.TestCase):
         self.post("login", name="reader", password=self.secret)
         self.assertEqual(self.post("report", span=900)["users"], [])
         self.assertEqual(self.post("defense")["objects"], [])
-        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release"):
+        self.assertEqual(self.post("adaptive")["objects"], [])
+        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","adaptive/change"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
@@ -92,6 +93,19 @@ class Console(unittest.TestCase):
         self.post("incidents/ack",id=r["id"],note="已确认")
         self.post("incidents/ack",409,id=r["id"],note="重复")
         self.assertEqual(self.post("incidents")["rows"][0]["ack_by"],"admin")
+
+    def test_adaptive_configuration(self):
+        self.post("login",name="admin",password=self.secret)
+        obj=dict(id="",name="Adaptive",cidr="192.0.2.7",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)["objects"][0]
+        args=dict(object="obj_"+obj["id"],cidr=obj["cidr"],revision=0,config=dict(app.adaptive.DEFAULT,mode="learn",warmup=30))
+        self.assertEqual(self.post("adaptive")["profile"]["config"]["mode"],"off")
+        for bad in (dict(args["config"],warmup=1),dict(args["config"],plugins=["missing"]),dict(args["config"],plugins=["volume","volume"]),dict(args["config"],alpha=True)):
+            self.post("adaptive/change",400,**dict(args,config=bad))
+        self.assertEqual(self.post("adaptive/change",**args)["revision"],1)
+        self.post("adaptive/change",409,**args)
+        self.assertEqual(self.post("adaptive")["profile"]["config"]["mode"],"learn")
+        self.assertEqual(self.post("adaptive/change",**dict(args,revision=1,reset=True))["generation"],2)
 
     def test_threshold(self):
         self.post("login", name="admin", password=self.secret)

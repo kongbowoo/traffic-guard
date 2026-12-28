@@ -45,14 +45,22 @@ static void offer(struct tg_attack_evidence *e,uint32_t ip,uint64_t hits,
                                       .bytes=bytes,.drops=drops,.ip=ip};
 }
 
-void tg_attack_record(struct tg_attack_evidence *e,const struct tg_def_packet *p,
-                      bool diagnostic_hit,bool dropped,uint32_t seed)
+void tg_attack_observe(struct tg_attack_evidence *e,const struct tg_def_packet *p,
+                       bool hit,bool diagnostic_hit,bool dropped,uint32_t seed)
 {
     enum tg_attack_feature f=tg_attack_feature(p);
+    ++e->traffic[f];
+    if (!hit) return;
     ++e->features[f];
     e->signals[f]+=diagnostic_hit;
     e->hit_bytes+=p->ip_bytes;
     offer(e,p->src,1,p->ip_bytes,dropped,seed);
+}
+
+void tg_attack_record(struct tg_attack_evidence *e,const struct tg_def_packet *p,
+                      bool diagnostic_hit,bool dropped,uint32_t seed)
+{
+    tg_attack_observe(e,p,true,diagnostic_hit,dropped,seed);
 }
 
 void tg_attack_merge(struct tg_attack_evidence *dst,const struct tg_attack_evidence *src,
@@ -61,6 +69,7 @@ void tg_attack_merge(struct tg_attack_evidence *dst,const struct tg_attack_evide
     dst->hit_bytes+=src->hit_bytes;
     for (unsigned i=0;i<TG_AF_COUNT;++i) {
         dst->features[i]+=src->features[i];dst->signals[i]+=src->signals[i];
+        dst->traffic[i]+=src->traffic[i];
     }
     for (unsigned i=0;i<TG_SRC_SETS;++i)
         for (unsigned j=0;j<TG_SRC_WAYS;++j) {

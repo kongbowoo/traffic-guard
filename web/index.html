@@ -10,7 +10,7 @@
 <div id="console" hidden>
 <header><strong>◈ TrafficGuard</strong><span id="account"></span><button id="logout">退出</button></header>
 <main>
-<nav><button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
+<nav><button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>自适应检测</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
 <div class="row"><h1></h1><span id="node"></span></div>
 <section>
 <div class="row"><span id="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
@@ -149,7 +149,12 @@
 <article id="i-detail" hidden>
   <div class="row"><h2 id="i-title"></h2><button class="secondary" id="i-close">关闭详情</button></div>
   <div id="i-info" class="op-grid"></div>
-  <h2>攻击类型识别与证据</h2>
+  <div id="i-adaptive" hidden>
+  <h2>自适应检测证据</h2>
+  <p>超过正常基线的观察告警；不代表已执行防御。显示事件内各指标峰值及当时阈值。</p>
+  <div id="i-adaptive-table" class="op-table"></div>
+</div>
+<h2>攻击类型识别与证据</h2>
   <div id="i-analysis-summary" class="op-grid"></div>
   <p id="i-evidence-note"></p>
   <div id="i-features" class="op-table"></div>
@@ -185,6 +190,38 @@
   <div class="row"><button type="button" class="secondary" id="r-cancel">取消</button><button>确认回滚</button></div>
 </form></dialog>
 </section>
+<section id="adaptive" hidden>
+<div class="m-toolbar">
+  <label>防护对象<select id="a-object" aria-label="基线防护对象"></select></label>
+  <label>数据面处置模式<select id="a-mode"><option value="monitor">观察</option><option value="enforce">直路执行</option></select></label>
+  <button id="a-refresh">刷新</button>
+</div>
+<p id="a-status" role="status"></p>
+<div id="a-summary" class="op-grid"></div>
+<article>
+  <div class="row"><h2>对象检测配置</h2><small>仅观察与告警，不自动丢包</small></div>
+  <form id="a-form" hidden>
+    <div class="a-grid">
+      <label>学习模式<select name="mode"><option value="off">关闭检测</option><option value="learn">持续学习与检测</option><option value="frozen">冻结基线，仅检测</option></select></label>
+      <label>预热正常窗口数<input name="warmup" type="number" min="30" max="600" required></label>
+      <label>标准差倍数<input name="sigma" type="number" min="2" max="8" required></label>
+      <label>最小增长比例（%）<input name="growth" type="number" min="125" max="500" required></label>
+      <label>学习速率（%）<input name="alpha" type="number" min="1" max="20" required></label>
+      <label>连续异常确认窗口<input name="confirm" type="number" min="2" max="10" required></label>
+    </div>
+    <div id="a-plugins" class="a-plugins"></div>
+    <div class="row"><button type="button" id="a-reset" class="secondary">重置基线</button><button type="submit">保存检测配置</button></div>
+  </form>
+  <p id="a-readonly" hidden>只读用户可以查看模型和检测状态。</p>
+  <p>请在确认业务正常时开启学习。预热采用中位数与 MAD；已知策略命中、资源异常或疑似超阈值窗口不更新基线。冻结模式保留已学习状态。</p>
+</article>
+<article>
+  <div class="row"><h2>动态基线与阈值</h2><label class="a-metric">指标<select id="a-metric" aria-label="基线趋势指标"></select></label></div>
+  <canvas id="a-chart" aria-label="实际值、基线和动态阈值走势"></canvas>
+  <div class="a-legend"><span><i class="a-actual"></i>实际值</span><span><i class="a-base"></i>学习基线</span><span><i class="a-limit"></i>比较阈值</span><small>最近 60 个约 10 秒采样点，间断不连线</small></div>
+  <div id="a-metrics" class="op-table"></div>
+</article>
+</section>
 <section hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
 <form id="rule"><label>策略名<input name="name" required maxlength="32"></label>
 <label>监测指标<select name="metric"><option value="pps">总包速率 · pps</option><option value="bps">带宽 · bps</option><option value="tcp">TCP · pps</option><option value="udp">UDP · pps</option></select></label>
@@ -201,4 +238,4 @@
 <form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
 <label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
 <label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
-</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script></body></html>
+</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script><script src="/adaptive.js"></script></body></html>

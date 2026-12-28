@@ -28,7 +28,7 @@ class Platform(unittest.TestCase):
             # Integration job supplies an isolated ephemeral database.
             self.assertEqual(os.environ.get("TG_TEST_DB"),"isolated")
             with server.db() as c:
-                for table in ["incident_evidence","incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
+                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
 
     def test_intervals(self):
@@ -153,6 +153,95 @@ class Platform(unittest.TestCase):
                               sources=[[ip,1,40,0]]),1)
         self.assertEqual(len(doc["sources"]),aa.CAPACITY)
         self.assertEqual(sum(v[1] for v in doc["sources"].values()),aa.CAPACITY)
+
+    def test_adaptive_baseline_lifecycle(self):
+        import adaptive, detectors, defense, incidents, monitor
+        t=int(time.time())-100
+        def wire(end, packets=200, syn=20, hit=0, version="TG4"):
+            traffic=[syn]+[0]*10+[packets-syn,0,0]
+            features=[hit]+[0]*13
+            prefix=[packets,packets*50,hit,0,hit,0,0,0,0]
+            values=prefix+(traffic if version=="TG4" else [])+[hit*50]+features+features+[0]
+            return (f"{version} {end} {end-1} monitor\n{key[0]} {key[1]} "+" ".join(map(str,values))+"\n").encode()
+        def row(end, packets=200, syn=20, hit=0, version="TG4"):
+            return monitor.parse(wire(end,packets,syn,hit,version),now=end)[1]
+        with server.db() as c:
+            revision=defense.read(c)["revision"]
+            item=dict(id="",name="Adaptive lab",cidr="198.51.100.17",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=1000)],acl=[],tcp=None))
+            result=defense.change(c,dict(revision=revision,kind="objects",op="save",item=item))
+            obj=next(o for o in result["objects"] if o["id"]==result["selected"])
+            key=("obj_"+obj["id"],obj["cidr"])
+            config=dict(adaptive.DEFAULT,mode="learn",warmup=30)
+            args=dict(object=key[0],cidr=key[1],revision=0,config=config)
+            adaptive.change(c,args,"admin",now=t-2)
+            # Enabled configuration: no learning of older replayed samples.
+            self.assertEqual(adaptive.report(c,args,now=t)["models"],[])
+            monitor.append(c,[row(t-4)])
+            self.assertEqual(adaptive.report(c,args,now=t)["models"],[])
+            with self.assertRaises(ValueError):
+                monitor.parse(wire(t).replace(b" 20 0 0 ",b" 21 0 0 ",1),now=t)
+            monitor.append(c,[row(t+i) for i in range(30)])
+            def metrics(now):
+                m=adaptive.report(c,args,now=now)["models"][0]
+                return m,{x["key"]:x for x in m["metrics"]}
+            m,ms=metrics(t+29)
+            self.assertEqual((m["status"],ms["pps"]["n"],ms["pps"]["mean"],ms["pps"]["threshold"]),("ready",30,200,300))
+            monitor.append(c,[row(t+29)])
+            self.assertEqual(metrics(t+29)[1]["pps"]["n"],30)
+            monitor.append(c,[row(t+30,1000,900),row(t+31,1000,900)])
+            self.assertEqual(incidents.report(c,dict(object=key[0]),now=t+31)["rows"],[])
+            monitor.append(c,[row(t+32,1000,900),row(t+33,1000,900)])
+            r=incidents.report(c,dict(object=key[0]),now=t+33)["rows"][0]
+            self.assertEqual((r["hits"],r["drops"],r["windows"]),(0,0,2))
+            self.assertEqual(r["analysis"]["label"],"自适应流量异常（疑似）")
+            self.assertTrue({"pps","syn_pps","syn_share"}<={x["metric"] for x in r["adaptive"]})
+            self.assertEqual(metrics(t+33)[1]["pps"]["mean"],200)
+            monitor.append(c,[row(t+i) for i in range(34,64)])
+            self.assertEqual(incidents.report(c,dict(object=key[0]),now=t+63)["rows"][0]["status"],"quiet")
+            n=metrics(t+63)[1]["pps"]["n"]
+            monitor.append(c,[row(t+64,hit=1)])
+            self.assertEqual(metrics(t+64)[1]["pps"]["n"],n)
+            monitor.append(c,[row(t+66)])
+            self.assertEqual(metrics(t+66)[0]["status"],"gap")
+            self.assertEqual(metrics(t+66)[1]["pps"]["n"],n)
+            # TG3 has total volume but no all-traffic protocol distribution.
+            monitor.append(c,[row(t+67,version="TG3")])
+            self.assertEqual(metrics(t+67)[1]["syn_pps"]["status"],"unavailable")
+            self.assertEqual(metrics(t+67)[1]["pps"]["n"],n+1)
+            args.update(revision=1,config=dict(config,mode="frozen"))
+            adaptive.change(c,args,"admin",now=t+67)
+            monitor.append(c,[row(t+68)])
+            self.assertEqual(metrics(t+68)[1]["pps"]["n"],n+1)
+            self.assertEqual(metrics(t+68)[0]["status"],"frozen")
+            self.assertEqual(metrics(t+90)[0]["status"],"stale")
+            args.update(revision=2,config=config,reset=True)
+            adaptive.change(c,args,"admin",now=t+68)
+            self.assertEqual(adaptive.report(c,args,now=t+68)["models"],[])
+            monitor.append(c,[row(t+69)])
+            self.assertEqual(metrics(t+69)[1]["pps"]["n"],1)
+            monitor.append(c,[row(t+i) for i in range(70,99)]+[row(t+i,1000,900) for i in range(99,102)])
+            self.assertEqual(incidents.report(c,dict(object=key[0]),now=t+101)["rows"][0]["status"],"active")
+            monitor.append(c,[row(t+102,version="TG3")])
+            self.assertEqual(incidents.report(c,dict(object=key[0]),now=t+102)["rows"][0]["status"],"interrupted")
+            adaptive.prune(c,t+102+adaptive.RETENTION+1)
+            self.assertEqual(adaptive.report(c,args,now=t+102)["models"],[])
+
+    def test_detector_plugin_isolation(self):
+        import detectors, adaptive
+        faulty=detectors.Plugin("faulty","Faulty",1,(detectors.Metric("fault","Fault","pps",1),),
+                                lambda row: {"fault":float("nan")})
+        with self.assertRaises(ValueError):
+            detectors.register(detectors.REGISTRY["volume"])
+        row=[1,"lab","192.0.2.0/24","monitor",1,100,4000,0,0,0,0,0,0,0]
+        with patch.dict(detectors.REGISTRY,{"faulty":faulty}):
+            values,failed=detectors.measure(row,["faulty","volume"])
+            self.assertEqual(values,{"pps":100.,"bps":32000.})
+            self.assertEqual(failed,["faulty"])
+            profile=dict(generation=1,revision=1,updated=0,config=dict(adaptive.DEFAULT,mode="learn",plugins=["volume","faulty"]))
+            model=adaptive.blank(profile)
+            adaptive.process(model,profile,row)
+            self.assertEqual(model["status"],"plugin_error")
+            self.assertEqual(model["metrics"]["pps"]["n"],0)
 
     def test_overflow_and_validation(self):
         with closing(collector.spool(self.data)) as q, patch.object(collector,"MAX_PENDING",2):

@@ -12,6 +12,7 @@ int main(void)
                             .categories=BIT(TG_DEF_IP)|BIT(TG_DEF_TCP)|BIT(TG_DEF_SYN)};
     for (unsigned i=0;i<1000;++i) tg_attack_record(&a,&p,true,false,17);
     for (unsigned i=0;i<100;++i) tg_attack_record(&b,&p,true,true,29);
+    for (unsigned i=0;i<10;++i) tg_attack_observe(&a,&p,false,false,false,17);
     p.src=0xc0000202;p.categories=BIT(TG_DEF_IP)|BIT(TG_DEF_UDP_ALL)|BIT(TG_DEF_DNS_QUERY);
     for (unsigned i=0;i<20;++i) tg_attack_record(&b,&p,false,true,29);
     tg_attack_merge(&merged,&a,7);tg_attack_merge(&merged,&b,7);
@@ -22,6 +23,7 @@ int main(void)
     CHECK(merged.features[TG_AF_TCP_SYN]==1100 && merged.signals[TG_AF_TCP_SYN]==1100);
     CHECK(merged.features[TG_AF_DNS_QUERY]==20 && merged.signals[TG_AF_DNS_QUERY]==0);
     CHECK(merged.hit_bytes==44800);
+    CHECK(merged.traffic[TG_AF_TCP_SYN]==1110 && merged.traffic[TG_AF_DNS_QUERY]==20);
     // Churn all hash sets. Exact counters must survive; candidates never inflate.
     a=(struct tg_attack_evidence){0};
     for (uint32_t ip=1;ip<=10000;++ip) {

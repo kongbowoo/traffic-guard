@@ -181,8 +181,8 @@ static int poll_lane(void *arg)
                         ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;
                         v[M_RATE]+=rate; v[M_ACL]+=static_deny; v[M_BLOCK]+=dynamic_deny;
                         v[M_TCP]+=tcp_hit; v[M_MISS]+=miss;
-                        if (hit && l->attack)
-                            tg_attack_record(&l->attack[object],&p,rate||tcp_hit,drop,l->attack_seed);
+                        if (l->attack)
+                            tg_attack_observe(&l->attack[object],&p,hit,rate||tcp_hit,drop,l->attack_seed);
                     }
                 }
             }
@@ -241,7 +241,7 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
     if (strlen(r->path)>=sizeof(dst.sun_path)) return;
     strcpy(dst.sun_path,r->path);
     char buffer[65536];
-    int len=snprintf(buffer,sizeof(buffer),"%s %jd %jd %s\n",r->attack_enabled?"TG3":"TG2",(intmax_t)end,(intmax_t)r->start,
+    int len=snprintf(buffer,sizeof(buffer),"%s %jd %jd %s\n",r->attack_enabled?"TG4":"TG2",(intmax_t)end,(intmax_t)r->start,
                      enforce?"enforce":"monitor");
     if (len<=0 || (size_t)len>=sizeof(buffer)) return;
     size_t offset=(size_t)len;
@@ -260,6 +260,11 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
         }
         if (r->attack_enabled) {
             const struct tg_attack_evidence *e=&r->pending[i];
+            for (unsigned j=0;j<TG_AF_COUNT;++j) {
+                len=snprintf(buffer+offset,sizeof(buffer)-offset," %" PRIu64,e->traffic[j]);
+                if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
+                offset+=(size_t)len;
+            }
             len=snprintf(buffer+offset,sizeof(buffer)-offset," %" PRIu64,e->hit_bytes);
             if (len<=0 || (size_t)len>=sizeof(buffer)-offset) return;
             offset+=(size_t)len;

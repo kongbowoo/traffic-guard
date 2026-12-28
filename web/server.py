@@ -10,6 +10,7 @@ import collector
 import defense
 import monitor
 import incidents
+import adaptive
 import releases
 import policy
 import storage
@@ -133,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         files = {"/defense.js":("defense.js","text/javascript"),
                  "/defense.css":("defense.css","text/css"),"/monitor.js":("monitor.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
-                 "/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript")}
+                 "/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript"),"/adaptive.js":("adaptive.js","text/javascript")}
         if not self.valid_host() or self.path not in files:
             return self.send(404,{})
         file, mime = files[self.path]
@@ -151,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases"):
+                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/adaptive"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -180,6 +181,10 @@ class Handler(BaseHTTPRequestHandler):
                     result=monitor.report(c,d,DATA)
                 elif self.path == "/incidents":
                     result=incidents.report(c,d)
+                elif self.path == "/adaptive":
+                    result=adaptive.report(c,d)
+                elif user["role"] == "admin" and self.path == "/adaptive/change":
+                    result=adaptive.change(c,d,user["name"])
                 elif self.path == "/defense/releases":
                     result=releases.report(c,DATA)
                 elif user["role"] == "admin" and self.path == "/incidents/ack":

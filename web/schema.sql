@@ -47,3 +47,11 @@ CREATE TABLE IF NOT EXISTS incident_cursor(
  last_seen BIGINT NOT NULL, active_id TEXT, quiet_since BIGINT, PRIMARY KEY(object_id,cidr,mode));
 CREATE TABLE IF NOT EXISTS incident_evidence(
  incident_id TEXT PRIMARY KEY, document TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS adaptive_profiles(
+ object_id TEXT NOT NULL,cidr TEXT NOT NULL,revision BIGINT NOT NULL,generation BIGINT NOT NULL,
+ updated BIGINT NOT NULL,actor TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(object_id,cidr));
+CREATE TABLE IF NOT EXISTS adaptive_models(
+ object_id TEXT NOT NULL,cidr TEXT NOT NULL,mode TEXT NOT NULL,last_seen BIGINT NOT NULL,
+ document TEXT NOT NULL,PRIMARY KEY(object_id,cidr,mode));
+CREATE TABLE IF NOT EXISTS incident_adaptive(
+ incident_id TEXT PRIMARY KEY,document TEXT NOT NULL);

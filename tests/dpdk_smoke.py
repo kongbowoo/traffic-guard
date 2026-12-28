@@ -189,6 +189,7 @@ def test_defense(root, mode, inline):
                 expected_hits=expected_rate+lanes
                 e=rows[0][14]
                 assert e["features"][0]==expected_hits and e["signals"][0]==expected_rate,rows
+                assert sum(e["traffic"])==rows[0][5] and e["traffic"][0]==lanes*5,rows
                 assert e["hit_bytes"]==50*expected_hits
                 assert {x[0]:x[1] for x in e["sources"]}=={"192.0.2.1":expected_rate,"192.0.2.9":lanes}
                 assert sum(x[3] for x in e["sources"])==(expected_hits if mode=="enforce" else 0)
@@ -356,6 +357,7 @@ def test_object_monitor(root,mode):
                 assert rows[0][1:4]==[obj["id"],obj["cidr"],mode],rows
                 assert rows[0][5:14]==[8,320,4,4 if mode=="enforce" else 0,0,2,2,0,0],rows
                 evidence=rows[0][14]
+                assert sum(evidence["traffic"])==8 and evidence["traffic"][0]==8
                 assert evidence["hit_bytes"]==160 and evidence["features"][0]==4
                 assert sum(evidence["signals"])==0 # ACL alone is not attack diagnosis
                 assert {r[0]:r[1:] for r in evidence["sources"]}=={

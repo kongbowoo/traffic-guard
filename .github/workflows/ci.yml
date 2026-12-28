@@ -42,6 +42,7 @@ jobs:
           node --check web/defense.js
           node --check web/monitor.js
           node --check web/operations.js
+          node --check web/adaptive.js
       - name: Build C policy library
         run: |
           mkdir -p build
