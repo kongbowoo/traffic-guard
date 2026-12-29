@@ -23,6 +23,7 @@ const incidentView=(()=>{
       '该事件没有新版报文特征数据，历史采样无法补推攻击源或攻击类型。'
     table('#i-features',['报文特征','全部命中 · 包','限速 / TCP 证据 · 包'],(a.features||[]).map(f=>[featureNames[f.kind]||f.kind,fmt(f.hits),fmt(f.diagnostic)]))
     e('coverage').textContent=a.available?'Top 10 保守覆盖率 '+percent(a.source_coverage):'暂无源证据'
+    dashBars(e('source-bars'),(a.sources||[]).map(x=>[x.ip+' · 命中下界',x.hits,'bar-warn']),'暂无源地址证据')
     table('#i-sources',['排名','源 IPv4','至少命中 · 包','至少命中 · MB','实际丢包下界','占事件命中下界'],(a.sources||[]).map((x,i)=>[i+1,x.ip,fmt(x.hits),fmt(x.bytes/1e6),fmt(x.drops),percent(x.share)]))
   }
   function detail(r){
@@ -45,7 +46,13 @@ const incidentView=(()=>{
     const key=e('object').value
     e('object').replaceChildren(new Option('全部对象',''),...view.objects.map(o=>new Option(o.name,o.id)))
     e('object').value=key
-    e('summary').textContent='最近 90 天 · 保留历史对象事件 · 每页 50 条'
+    e('summary').textContent='符合筛选条件 '+fmt(view.summary.total)+' 条 · 每页 50 条 · 异常事件不等于确认攻击'
+    const summary=view.summary
+    dashCards(e('overview'),[['事件数',fmt(summary.total)],['持续观察',fmt(summary.counts.active)],['采集不连续',fmt(summary.counts.interrupted)],['已研判',fmt(summary.reviewed)]])
+    const types={}
+    for(const r of view.rows){const name=r.analysis?.label||'证据不足';types[name]=(types[name]||0)+1}
+    dashBars(e('types'),Object.entries(types).sort((a,b)=>b[1]-a[1]).map(([name,count])=>[name,count,'bar-warn']),'暂无符合条件的事件')
+    drawTrend()
     table('#i-list',['对象','疑似类型','状态','首次窗口','最后异常','峰值 Mbps','命中 / 丢包','研判','详情'],view.rows.map(r=>[
       r.name+' · '+r.cidr,r.analysis?.label||'证据不足',states[r.status],stamp(r.started),stamp(r.last_hit),fmt(r.peak_bps/1e6),
       fmt(r.hits)+' / '+fmt(r.drops),r.ack_at?'已研判':'未研判',[['查看',()=>{detail(r);e('detail').scrollIntoView({block:'start'})}]]
@@ -55,17 +62,21 @@ const incidentView=(()=>{
     if(row)detail(row)
     else {selected=null;e('detail').hidden=true}
   }
+  function drawTrend(){
+    if(active&&view)dashPlot(e('trend'),view.summary.trend,view.summary.end,view.span,[{key:'n',color:dashColors.event}],{step:view.summary.step})
+  }
+  window.addEventListener('resize',drawTrend)
   async function refresh(){
     clearTimeout(timer);const id=++serial
     try{
-      const r=await api('incidents',{object:e('object').value,status:e('status').value,offset})
+      const r=await api('incidents',{object:e('object').value,status:e('status').value,span:Number(e('span').value),offset})
       if(!active||id!==serial)return
       view=r;render()
     }catch(err){if(active&&id===serial)e('summary').textContent=err.message}
-    if(active&&id===serial)timer=setTimeout(refresh,(state?.settings.refresh||5)*1000)
+    if(active&&id===serial)timer=setTimeout(refresh,Math.max(15,state?.settings.refresh||5)*1000)
   }
   e('refresh').onclick=refresh
-  for(const k of ['object','status'])e(k).onchange=()=>{offset=0;refresh()}
+  for(const k of ['object','status','span'])e(k).onchange=()=>{offset=0;refresh()}
   e('prev').onclick=()=>{offset=Math.max(0,offset-50);refresh()}
   e('next').onclick=()=>{offset+=50;refresh()}
   e('close').onclick=()=>{selected=null;e('detail').hidden=true}

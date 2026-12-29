@@ -26,7 +26,12 @@ def exercise(p, root):
     p.click("#login button")
     # Assert the workbench uses genuine empty states and real protocol counts.
     p.wait_for_selector("#console")
-    assert p.locator("nav button[aria-current=page]").inner_text() == "流量报表"
+    assert p.locator("nav button[aria-current=page]").inner_text() == "安全态势总览"
+    p.wait_for_selector("#o-cards b")
+    assert "暂无对象采样" in p.locator("#o-status").inner_text()
+    p.screenshot(path="console-overview-empty-1280.png", full_page=True)
+    p.get_by_role("button",name="流量报表",exact=True).click()
+    p.wait_for_selector("#cards b")
     assert p.locator("#protocol").inner_text() == "暂无采样"
     assert p.locator("#cards b").all_inner_texts() == ["—"]*4
     p.screenshot(path="console-dashboard-empty-1280.png", full_page=True)
@@ -175,12 +180,40 @@ def exercise(p, root):
     assert "block_hits" in (root/"object.csv").read_text()
     p.get_by_role("button",name="解除",exact=True).click()
     p.get_by_text("203.0.113.99",exact=True).wait_for(state="detached")
+    import hoststats
+    with app.db() as conn:
+        hoststats.append(conn,(now-15,None,2,1717986918,600000000,40000000000,23000000000,0.4,120))
+        hoststats.append(conn,(now,32.5,2,1717986918,700000000,40000000000,23000000000,0.6,135))
+    for page,prefix,selector in (("安全态势总览","overview","#o-cards b"),
+                                  ("策略命中统计","hits","#h-ranking table"),
+                                  ("系统资源监控","resources","#s-cards progress")):
+        p.get_by_role("button",name=page,exact=True).click()
+        p.wait_for_selector(selector)
+        if prefix=="overview":
+            assert "240 包" in p.locator("#o-cards").inner_text()
+        elif prefix=="hits":
+            assert "240 包" in p.locator("#h-cards").inner_text()
+            p.select_option("#h-mode","enforce")
+            p.locator("#h-status",has_text="暂无所选范围").wait_for()
+            assert p.locator("#h-cards b").all_inner_texts()==["—"]*4
+            p.select_option("#h-mode","all")
+            p.locator("#h-status",has_text="数据粒度").wait_for()
+        else:
+            assert "32.5%" in p.locator("#s-cards").inner_text()
+        for width in (1280,390):
+            p.set_viewport_size({"width":width,"height":900})
+            p.evaluate("window.scrollTo(0,0)")
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            p.screenshot(path=f"console-{prefix}-{width}.png",full_page=True)
     p.get_by_role("button",name="攻击事件中心",exact=True).click()
     p.wait_for_selector("#i-list table")
+    p.wait_for_selector("#i-types progress")
+    assert p.locator("#i-overview b").first.inner_text()=="1"
     p.get_by_role("button",name="查看",exact=True).first.click()
     assert "疑似 SYN Flood" in p.locator("#i-analysis-summary").inner_text()
     assert "90.0%" in p.locator("#i-coverage").inner_text()
     assert "203.0.113.17" in p.locator("#i-sources").inner_text()
+    assert p.locator("#i-source-bars progress").count()==2
     p.fill("#i-ack [name=note]","测试研判")
     p.click("#i-ack button")
     p.get_by_text("已研判 · admin",exact=False).wait_for()
@@ -240,7 +273,7 @@ def exercise(p, root):
             assert left["y"]+left["height"]<=right["y"],(left,right)
         p.screenshot(path=f"console-adaptive-{width}.png",full_page=True)
     p.get_by_role("button",name="攻击事件中心",exact=True).click()
-    p.get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
+    p.locator("#i-list").get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
     p.locator("#i-list tr",has_text="自适应流量异常（疑似）").get_by_role("button",name="查看").click()
     assert "总包速率" in p.locator("#i-adaptive-table").inner_text()
     assert not errors, errors

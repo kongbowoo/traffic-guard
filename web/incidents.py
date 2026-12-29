@@ -118,6 +118,28 @@ def prune(c, now):
     c.execute("DELETE FROM incidents WHERE last_seen<?",(now-RETENTION,))
 
 
+def summarize(c, where, args, now, span):
+    cutoff=now-GAP
+    state="CASE WHEN outcome IS NOT NULL THEN outcome WHEN last_seen>=? THEN 'active' ELSE 'interrupted' END"
+    counts=dict(active=0,quiet=0,interrupted=0)
+    reviewed=0
+    for r in c.execute(f"""SELECT {state} status,count(*) n,
+                      sum(CASE WHEN ack_at IS NOT NULL THEN 1 ELSE 0 END) reviewed
+                      FROM incidents WHERE {where} GROUP BY 1""",
+                      (cutoff,*args)):
+        counts[r["status"]]=r["n"]
+        reviewed+=r["reviewed"]
+    step=max(1,span//60)
+    start=now-span
+    # Each event contributes exactly once, at its last abnormal window.
+    trend=[dict(r) for r in c.execute(f"""SELECT (last_hit-?)/? AS bucket,count(*) n
+          FROM incidents WHERE {where} GROUP BY 1 ORDER BY bucket""",
+          (start,step,*args))]
+    return dict(counts=counts,total=sum(counts.values()),reviewed=reviewed,
+                trend=[dict(t=min(now,start+(r["bucket"]+1)*step),n=r["n"]) for r in trend],
+                step=step,start=start,end=now)
+
+
 def report(c, data, now=None):
     now=int(time.time()) if now is None else now
     defense.require(isinstance(data,dict),"请求格式无效")
@@ -125,8 +147,10 @@ def report(c, data, now=None):
     key=data.get("object","")
     defense.require(status in ("all","active","quiet","interrupted") and isinstance(key,str) and len(key)<=31,"筛选参数无效")
     offset=defense.integer(data.get("offset",0),0,10000,"页偏移")
+    span=data.get("span",RETENTION)
+    defense.require(type(span) is int and span in (3600,86400,604800,RETENTION),"事件统计周期无效")
     cutoff=now-GAP
-    clauses=["last_hit>=?"];args=[now-RETENTION]
+    clauses=["last_hit>=?","last_hit<=?"];args=[now-span,now]
     if key:
         clauses.append("object_id=?");args.append(key)
     if status=="active":
@@ -149,7 +173,7 @@ def report(c, data, now=None):
         r["adaptive"]=list(json.loads(adoc).values()) if adoc else []
         if r["adaptive"] and not r["hits"] and not r["state_miss"]:
             r["analysis"]["label"]="自适应流量异常（疑似）"
-    return dict(rows=rows[:50],more=len(rows)>50,offset=offset,objects=objects,now=now)
+    return dict(rows=rows[:50],more=len(rows)>50,offset=offset,objects=objects,now=now,span=span,summary=summarize(c,where,args,now,span))
 
 
 def acknowledge(c, data, actor):

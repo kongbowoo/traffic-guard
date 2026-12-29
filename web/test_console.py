@@ -23,7 +23,7 @@ class Console(unittest.TestCase):
                           (json.dumps({"templates": [], "objects": []}),))
                 c.execute("UPDATE block_state SET revision=0 WHERE id=1")
                 c.execute("UPDATE defense_release_state SET revision=0 WHERE id=1")
-                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts",*(t[0] for t in app.storage.TIERS)]:
+                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts","host_samples",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
@@ -54,6 +54,8 @@ class Console(unittest.TestCase):
     def test_permissions(self):
         self.post("report", 401, span=900)
         self.post("defense", 401)
+        self.post("dashboard",401)
+        self.post("resources",401)
         self.post("login", 403, origin="https://example.org")
         self.post("login", name="admin", password=self.secret)
         self.post("user", 400, name="admin", role="viewer", enabled=1, password="")
@@ -63,12 +65,68 @@ class Console(unittest.TestCase):
         self.assertEqual(self.post("report", span=900)["users"], [])
         self.assertEqual(self.post("defense")["objects"], [])
         self.assertEqual(self.post("adaptive")["objects"], [])
+        self.assertEqual(self.post("dashboard")["totals"]["windows"],0)
+        self.assertIsNone(self.post("resources")["latest"])
         for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","adaptive/change"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
         self.cookie = reader
         self.post("report", 401, span=900)
+
+    def test_observability(self):
+        import hoststats
+        self.post("login",name="admin",password=self.secret)
+        self.post("dashboard",400,span=7)
+        self.post("dashboard",400,mode="invalid")
+        self.post("resources",400,span=7)
+        self.post("incidents",400,span=7)
+        empty=self.post("dashboard")
+        self.assertEqual(empty["totals"]["windows"],0)
+        self.assertEqual(empty["events"]["total"],0)
+        t=int(time.time())-2
+        with app.db() as c:
+            rows=[
+                [t,"obj1","192.0.2.0/24","monitor",1,100,1000,6,0,5,1,0,2,1],
+                [t,"obj2","198.51.100.0/24","enforce",1,50,500,4,3,2,0,0,0,0,{"protocol_hits":2}],
+                [t-7200,"old","203.0.113.0/24","monitor",1,9,90,9,0,9,0,0,0,0],
+            ]
+            app.monitor.append(c,[[rows[0],rows[1]],[rows[0],rows[1]],[rows[2]]])
+            app.storage.append(c,[((t,1,150,1500,100,20),[("test","pps",150,100)])])
+            hoststats.append(c,(t-15,None,2,1000,500,2000,400,0.1,100))
+            hoststats.append(c,(t,25.5,2,1000,750,2000,600,0.25,115))
+        all_stats=self.post("dashboard")
+        self.assertEqual((all_stats["totals"]["hits"],all_stats["totals"]["drops"],all_stats["totals"]["windows"]),(10,3,2))
+        self.assertEqual(all_stats["totals"]["protocol_hits"],2)
+        self.assertEqual(all_stats["totals"]["state_miss"],1)
+        self.assertEqual(all_stats["modes"]["monitor"]["drops"],0)
+        self.assertEqual(sum(x["hits"] for x in all_stats["series"]),10)
+        self.assertEqual(sum(x["drops"] for x in all_stats["series"]),3)
+        self.assertEqual(all_stats["alert_count"],1)
+        self.assertEqual(all_stats["events"]["total"],2)
+        self.assertEqual(self.post("dashboard",mode="enforce")["totals"]["hits"],4)
+        self.assertEqual(self.post("dashboard",mode="monitor")["totals"]["drops"],0)
+        if app.storage.DSN:
+            # A finished minute rollup can lag the current partial minute.
+            self.assertGreaterEqual(self.post("dashboard",span=86400)["totals"]["hits"],9)
+        else:
+            self.post("dashboard",400,span=86400)
+        event=self.post("incidents",span=3600)
+        self.assertEqual(event["summary"]["total"],2)
+        self.assertEqual(sum(x["n"] for x in event["summary"]["trend"]),2)
+        self.assertEqual(self.post("incidents",span=3600,object="obj1")["summary"]["total"],1)
+        self.assertEqual(self.post("incidents",span=3600,offset=50)["summary"]["total"],2)
+        self.post("incidents/ack",id=event["rows"][0]["id"],note="已研判")
+        self.assertEqual(self.post("incidents",span=3600)["summary"]["reviewed"],1)
+        res=self.post("resources",span=900)
+        self.assertEqual(res["latest"]["cpu_pct"],25.5)
+        self.assertEqual(res["latest"]["mem_used"],750)
+        self.assertTrue(any(r["memory"]==75.0 for r in res["series"]))
+        self.assertTrue(any(r["cpu"] is None for r in res["series"]))
+        with app.db() as c:
+            hoststats.append(c,(t-hoststats.RETENTION-1,None,None,None,None,None,None,None,None))
+            hoststats.prune(c,t)
+            self.assertEqual(c.execute("SELECT count(*) n FROM host_samples").fetchone()["n"],2)
 
     def test_release_and_incident(self):
         self.post("login",name="admin",password=self.secret)

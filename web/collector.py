@@ -9,6 +9,7 @@ from contextlib import closing
 
 import storage
 import monitor
+import hoststats
 from policy import Policy
 
 MAX_PENDING = 86400
@@ -33,6 +34,7 @@ def prune(c):
     now=int(time.time())
     storage.expire(c,now,days)
     monitor.prune(c,now,days)
+    hoststats.prune(c,now)
 
 
 def spool(data):
@@ -86,7 +88,8 @@ def flush_objects(data,q):
 
 
 def writer(data):
-    deadline = 0
+    deadline = resource_deadline = 0
+    sampler = hoststats.Sampler()
     with closing(spool(data)) as q:
         while True:
             try:
@@ -94,6 +97,10 @@ def writer(data):
                     with storage.connect(data) as c:
                         prune(c)
                     deadline = time.monotonic()+3600
+                if time.monotonic() >= resource_deadline:
+                    resource_deadline = time.monotonic()+hoststats.INTERVAL
+                    with storage.connect(data) as c:
+                        hoststats.append(c,sampler.sample(data))
                 node=flush(data,q)
                 objects=flush_objects(data,q)
                 if not node and not objects:

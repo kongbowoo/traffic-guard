@@ -55,3 +55,8 @@ CREATE TABLE IF NOT EXISTS adaptive_models(
  document TEXT NOT NULL,PRIMARY KEY(object_id,cidr,mode));
 CREATE TABLE IF NOT EXISTS incident_adaptive(
  incident_id TEXT PRIMARY KEY,document TEXT NOT NULL);
+-- Low-frequency management resource telemetry, independent of data-plane samples.
+CREATE TABLE IF NOT EXISTS host_samples(
+ t BIGINT PRIMARY KEY,cpu_pct DOUBLE PRECISION,cpu_count INTEGER,
+ mem_total BIGINT,mem_used BIGINT,disk_total BIGINT,disk_used BIGINT,
+ load1 DOUBLE PRECISION,uptime BIGINT);

@@ -28,8 +28,25 @@ class Platform(unittest.TestCase):
             # Integration job supplies an isolated ephemeral database.
             self.assertEqual(os.environ.get("TG_TEST_DB"),"isolated")
             with server.db() as c:
-                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","object_samples","object_m1","temporary_blocks","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
+                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","object_samples","object_m1","temporary_blocks","host_samples","samples","alerts","rules",*(x[0] for x in storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
+
+    def test_resource_sampling(self):
+        import hoststats
+        proc=self.data/"proc"
+        proc.mkdir()
+        (proc/"stat").write_text("cpu 10 0 10 80 0 0 0 0 999 999\ncpu0 1 0 1 8 0 0 0 0\n")
+        (proc/"meminfo").write_text("MemTotal: 1024 kB\nMemAvailable: 512 kB\n")
+        (proc/"uptime").write_text("100.0 50.0\n")
+        sampler=hoststats.Sampler(proc)
+        first=sampler.sample(self.data,1)
+        self.assertIsNone(first[1])
+        self.assertEqual(first[2:5],(1,1048576,524288))
+        (proc/"stat").write_text("cpu 40 0 20 140 0 0 0 0 999 999\ncpu0 1 0 1 8 0 0 0 0\n")
+        self.assertEqual(sampler.sample(self.data,16)[1],40.0)
+        self.assertIsNone(hoststats.cpu_delta((100,80),(10,5)))
+        (proc/"meminfo").unlink()
+        self.assertEqual(sampler.sample(self.data,31)[3:5],(None,None))
 
     def test_intervals(self):
         now = int(time.time())//86400*86400

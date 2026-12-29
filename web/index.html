@@ -11,11 +11,23 @@
 <header><strong class="brand"><span class="brand-mark" aria-hidden="true">TG</span>TrafficGuard</strong><div class="account-tools"><span id="account"></span><button id="logout">退出</button></div></header>
 <main>
 <nav aria-label="管理控制台导航">
-<button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>自适应检测</button><button>节点告警</button><button>用户管理</button><button>系统参数</button>
+<button data-page="overview">安全态势总览</button><button data-page="traffic">流量报表</button><button data-page="defense">防护对象</button><button data-page="monitor">防护监控</button><button data-page="incidents">攻击事件中心</button><button data-page="hits">策略命中统计</button><button data-page="releases">策略发布</button><button data-page="adaptive">自适应检测</button><button data-page="rules-page">节点告警</button><button data-page="resources">系统资源监控</button><button data-page="users-page" data-admin>用户管理</button><button data-page="settings-page" data-admin>系统参数</button>
 </nav>
 <div class="workspace">
 <div class="row page-heading"><h1></h1><span id="node"></span></div>
-<section id="traffic" aria-label="流量报表">
+<section id="overview" hidden>
+<div class="row report-toolbar"><span id="o-status" role="status">正在加载统计…</span><label class="dash-filter">时间范围<select id="o-span"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option></select></label><button id="o-refresh" class="secondary">刷新</button></div>
+<div id="o-cards" class="op-grid dash-cards"></div>
+<div class="dash-panels">
+<article><div class="row"><h2>防护命中与丢包趋势</h2><small>包 / 时间桶</small></div><div class="dash-legend"><span class="dash-hit">策略命中</span><span class="dash-drop">实际丢包</span></div><canvas id="o-trend" aria-label="策略命中与实际丢包时间趋势"></canvas><p id="o-trend-note" class="dash-note"></p></article>
+<article><h2>异常事件状态</h2><div id="o-event-states" class="dash-bars"></div><p id="o-review"></p><button type="button" class="secondary" data-jump="incidents">查看事件中心</button></article>
+</div>
+<div class="dash-panels">
+<article><h2>防护对象命中排行</h2><div id="o-ranking" class="dash-bars"></div><button type="button" class="secondary" data-jump="hits">查看命中统计</button></article>
+<article><h2>节点与运行资源</h2><div id="o-health" class="dash-health"></div><button type="button" class="secondary" data-jump="resources">查看资源监控</button></article>
+</div>
+</section>
+<section id="traffic" aria-label="流量报表" hidden>
 <div class="row report-toolbar"><span id="status" role="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
 <div id="cards"></div>
 <div class="report-panels">
@@ -144,10 +156,16 @@
 <section id="incidents" hidden>
 <div class="m-toolbar">
   <label>防护对象<select id="i-object"><option value="">全部对象</option></select></label>
+  <label>时间范围<select id="i-span"><option value="3600">最近 1 小时</option><option value="86400" selected>最近 24 小时</option><option value="604800">最近 7 天</option><option value="7776000">最近 90 天</option></select></label>
   <label>事件状态<select id="i-status"><option value="all">全部状态</option><option value="active">持续观察</option><option value="quiet">已恢复</option><option value="interrupted">采集不连续</option></select></label>
   <button id="i-refresh">刷新</button>
 </div>
 <p id="i-summary" role="status"></p>
+<div id="i-overview" class="op-grid dash-cards"></div>
+<div class="dash-panels">
+<article><h2>异常事件时间分布</h2><canvas id="i-trend" aria-label="按最后异常时间分桶的事件数量"></canvas><p class="dash-note">按最后异常时间分桶，每个事件仅统计一次。</p></article>
+<article><h2>当前页疑似攻击类型</h2><div id="i-types" class="dash-bars"></div><p class="dash-note">仅统计当前页的识别结果，不代表全周期类型分布。</p></article>
+</div>
 <article>
   <h2>事件列表</h2>
   <p>相同对象、处置模式的异常窗口合并为事件。连续正常采样 30 秒后标记恢复；遥测中断不视为攻击结束。</p>
@@ -167,6 +185,7 @@
   <p id="i-evidence-note"></p>
   <div id="i-features" class="op-table"></div>
   <div class="row i-heading"><h2>疑似攻击源 Top 10</h2><small id="i-coverage"></small></div>
+  <div id="i-source-bars" class="dash-bars"></div>
   <div id="i-sources" class="op-table"></div>
   <p>源 IP 为策略命中报文的可见源地址，可能由代理、NAT 或伪造地址产生。候选统计为保守下界，不代表已确认攻击者。</p>
   <h2>命中原因</h2><div id="i-causes" class="op-grid"></div>
@@ -174,6 +193,21 @@
   <p id="i-ack-text"></p>
   <form id="i-ack" hidden><label>研判说明<input name="note" required maxlength="120" placeholder="记录误报、攻击确认或后续处置"></label><button>标记已研判</button></form>
 </article>
+</section>
+<section id="hits" hidden>
+<div class="m-toolbar">
+<label>时间范围<select id="h-span"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option></select></label>
+<label>处置模式<select id="h-mode"><option value="all">全部模式</option><option value="monitor">观察模式</option><option value="enforce">直路执行</option></select></label>
+<button id="h-refresh">刷新</button>
+</div>
+<p id="h-status" role="status"></p>
+<div id="h-cards" class="op-grid dash-cards"></div>
+<div class="dash-panels">
+<article><div class="row"><h2>命中与丢包趋势</h2><small>包 / 时间桶</small></div><div class="dash-legend"><span class="dash-hit">命中</span><span class="dash-drop">丢包</span></div><canvas id="h-trend" aria-label="防护命中及实际丢包趋势"></canvas></article>
+<article><h2>防护类别计数</h2><div id="h-causes" class="dash-bars"></div><p class="dash-note">类别可能重叠，不能相加为总命中；资源不足单独统计。</p></article>
+</div>
+<article><h2>对象与处置模式统计</h2><div id="h-modes" class="op-table"></div><div id="h-ranking" class="op-table"></div><p class="dash-note">对象 / 地址 / 模式独立统计，最多展示命中排名前 100 项。当前数据面仅提供类别计数，不能区分同类规则的独立命中数。</p></article>
+<article><h2>节点阈值告警次数</h2><p id="h-alert-note"></p><div id="h-alerts" class="op-table"></div><p class="dash-note">告警为采样窗口触发次数，不是命中报文数，不受处置模式筛选。</p></article>
 </section>
 <section id="releases" hidden>
 <div class="op-grid" id="r-cards"></div>
@@ -230,20 +264,26 @@
   <div id="a-metrics" class="op-table"></div>
 </article>
 </section>
-<section hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
+<section id="rules-page" hidden><p>镜像检测模式下，速率达到或超过阈值时记录告警。策略针对整个采集节点，不执行丢包或限速。</p>
 <form id="rule"><label>策略名<input name="name" required maxlength="32"></label>
 <label>监测指标<select name="metric"><option value="pps">总包速率 · pps</option><option value="bps">带宽 · bps</option><option value="tcp">TCP · pps</option><option value="udp">UDP · pps</option></select></label>
 <label>告警阈值<input name="threshold" type="number" min="1" max="1000000000000000" required></label>
 <label>状态<select name="enabled"><option value="1">启用</option><option value="0">停用</option></select></label><button>保存策略</button></form>
 <article><h2>策略列表</h2><p id="revision"></p><div id="rules"></div></article></section>
-<section hidden><p>新建用户须设置 12～128 位密码。编辑时留空保留原密码，修改后该用户须重新登录。</p>
+<section id="resources" hidden>
+<div class="row report-toolbar"><span id="s-status" role="status">正在加载资源采样…</span><label class="dash-filter">时间范围<select id="s-span"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option></select></label><button id="s-refresh" class="secondary">刷新</button></div>
+<div id="s-cards" class="resource-grid"></div>
+<article><h2>主机资源使用率趋势</h2><div class="dash-legend"><span class="dash-cpu">CPU</span><span class="dash-memory">内存</span><span class="dash-disk">数据目录所在磁盘</span></div><canvas id="s-trend" aria-label="CPU、内存和磁盘使用率时间趋势"></canvas><p class="dash-note">15 秒采样，历史保留 7 天。无流量时仍采集；采样间断不补零。CPU 为主机非空闲时间比例，内存为总量减可用量，非 TrafficGuard 独占资源。</p></article>
+<article><h2>主机信息</h2><div id="s-info" class="op-grid"></div><p class="dash-note">资源指标为运行主机视角，不代表各个 TrafficGuard 进程的独立消耗。</p></article>
+</section>
+<section id="users-page" hidden><p>新建用户须设置 12～128 位密码。编辑时留空保留原密码，修改后该用户须重新登录。</p>
 <form id="user"><label>用户名<input name="name" required maxlength="32"></label>
 <label>角色<select name="role"><option value="viewer">只读用户</option><option value="admin">管理员</option></select></label>
 <label>密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"></label>
 <label>状态<select name="enabled"><option value="1">启用</option><option value="0">停用</option></select></label><button>保存用户</button></form>
 <article><h2>用户列表</h2><div id="users"></div></article></section>
-<section hidden><p><span id="retention"></span></p>
+<section id="settings-page" hidden><p><span id="retention"></span></p>
 <form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
 <label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
 <label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
-</div></main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script><script src="/adaptive.js"></script></body></html>
+</div></main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script><script src="/adaptive.js"></script><script src="/dashboard.js"></script></body></html>
