@@ -97,10 +97,11 @@ else:
         raise AssertionError("short DNS datagram escaped enforcement")
 """
 TCP_SERVER = """
-import socket
+import socket,sys
 s=socket.socket()
+s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
 s.settimeout(5)
-s.bind(("198.51.100.2",8080)); s.listen(1)
+s.bind(("198.51.100.2",int(sys.argv[1]))); s.listen(1)
 print("TCP READY",flush=True)
 c,_=s.accept()
 with c:
@@ -109,8 +110,8 @@ with c:
     c.sendall(b"world")
 """
 TCP_CLIENT = """
-import socket
-with socket.create_connection(("198.51.100.2",8080),timeout=5) as s:
+import socket,sys
+with socket.create_connection(("198.51.100.2",int(sys.argv[1])),timeout=5) as s:
     s.sendall(b"hello")
     assert s.recv(16)==b"world"
 """
@@ -141,9 +142,10 @@ try:
             ready(udp,"UDP READY")
             ns(left,sys.executable,"-c",UDP_CLIENT,mode)
             assert udp.wait(timeout=5)==0
-            tcp=run(right,sys.executable,"-u","-c",TCP_SERVER)
+            port="8080" if mode=="monitor" else "8081"
+            tcp=run(right,sys.executable,"-u","-c",TCP_SERVER,port)
             ready(tcp,"TCP READY")
-            ns(left,sys.executable,"-c",TCP_CLIENT)
+            ns(left,sys.executable,"-c",TCP_CLIENT,port)
             assert tcp.wait(timeout=5)==0
             out=finish(dp)
             assert dp.returncode==0, out
