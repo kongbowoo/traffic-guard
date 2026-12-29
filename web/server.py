@@ -25,7 +25,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("TG_HOME", "~/.traffic-guard")).expanduser().resolve()
-PORT = 8765
+# Optional deployment-specific settings are packaged by the deployment hub.
+try:
+    import deployment_config
+except ModuleNotFoundError as exc:
+    if exc.name != "deployment_config":
+        raise
+    deployment_config = None
+
+def web_config():
+    bind = os.environ.get("TG_WEB_BIND", getattr(deployment_config, "BIND", "127.0.0.1"))
+    port = int(os.environ.get("TG_WEB_PORT", getattr(deployment_config, "PORT", 8765)))
+    hosts = os.environ.get("TG_WEB_ALLOWED_HOSTS", getattr(deployment_config, "HOSTS", "localhost,127.0.0.1")).split(",")
+    if bind not in ("127.0.0.1", "0.0.0.0") or not 1 <= port <= 65535:
+        raise ValueError("Invalid web bind or port")
+    if not all(re.fullmatch(r"[A-Za-z0-9.-]+", h) for h in hosts):
+        raise ValueError("Invalid web host allowlist")
+    if bind == "0.0.0.0" and not set(hosts) - {"localhost", "127.0.0.1"}:
+        raise ValueError("External bind requires explicit external host")
+    return bind, port, frozenset(f"{h.lower()}:{port}" for h in hosts)
+
+BIND, PORT, ALLOWED_HOSTS = web_config()
 METRICS = policy.METRICS
 
 
@@ -129,7 +149,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def valid_host(self):
-        return self.headers.get("Host") in (f"127.0.0.1:{PORT}",f"localhost:{PORT}")
+        hosts = self.headers.get_all("Host", [])
+        return len(hosts) == 1 and hosts[0].lower() in ALLOWED_HOSTS
 
     def do_GET(self):
         files = {"/defense.js":("defense.js","text/javascript"),
@@ -238,6 +259,6 @@ if __name__ == "__main__":
                     sys.exit("密码不一致")
                 conn.execute("INSERT INTO users VALUES('admin',?,'admin',1)",(password(first),))
         sys.exit(0)
-    with ThreadingHTTPServer(("127.0.0.1",PORT),Handler) as server:
-        print(f"http://127.0.0.1:{PORT}",flush=True)
+    with ThreadingHTTPServer((BIND,PORT),Handler) as server:
+        print(f"http://{BIND}:{PORT}",flush=True)
         server.serve_forever()
