@@ -3,9 +3,11 @@
 #include "app/frame_pipeline.h"
 /* Linux backend. Caller owns descriptors and receive buffer.
  * Open only explicitly selected interfaces in an isolated test namespace.
- * No interface flags, routes or bridge configuration are modified. */
+ * No persistent interface flags, routes or bridge configuration are modified. */
 struct tg_packet_socket { int fd; unsigned ifindex; };
 int tg_packet_socket_open(struct tg_packet_socket *, const char *);
+/* Socket-scoped promiscuous membership is released on close. */
+int tg_packet_socket_promisc(struct tg_packet_socket *);
 void tg_packet_socket_close(struct tg_packet_socket *);
 /* 1: frame, 0: no incoming frame, -1: error. Truncation is represented
  * by captured_len < wire_len. Outgoing frames are ignored. */

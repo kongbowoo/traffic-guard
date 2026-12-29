@@ -18,6 +18,42 @@ sudo bash deploy/lite/install.sh lo
 ## 验证边界
 
 - 节点级 libpcap 流量报表、用户管理、防护对象配置/模板、事件页面和策略配置接口可验证。
-- 对象级 TG5 遥测、攻击源识别和实际防护规则执行目前依赖 DPDK 数据面，在 libpcap Lite 不应宣称已经生效；可用隔离测试验证其软件逻辑，直路部署另行硬件验收。
+- 对象级 TG5 遥测、攻击源识别仍依赖 DPDK 数据面；默认 libpcap Lite 不执行实际防护规则。显式 AF_PACKET 实验后端可复用共享防护引擎（见下文），直路生产部署另行硬件验收。
 - 使用 systemctl is-active 与 journalctl 核对四服务；用管理账号从 SSH 隧道登录检验报表，检查实际 SQLite 采样和资源占用。
 - 独立服务升级/回滚需要备份数据库、停止本项目服务、验证构建产物和迁移兼容性。首次安装脚本不承担已有实例升级。
+
+## P0：AF_PACKET 实验数据面（不改变默认部署）
+
+Linux 非 DPDK 构建增加显式 `--af-packet` 后端；默认 systemd 仍使用
+libpcap 旁路观察，原部署命令和资源限制不变。AF_PACKET 模式下两个收发
+方向共用一个 worker、同一个策略预算和 TCP 会话表，复用 DPDK 的
+`tg_def_classify` / `tg_policy_inspect`，支持 IPv4 对象 ACL、TCP 会话及
+新建限速、UDP PPS/Kbps、DNS query/reply 分类与短报文/部分畸形报文丢弃。
+monitor 仅记录策略建议，enforce 才执行丢弃；非 IPv4、无法分类报文沿用
+DPDK 的透传语义。限速状态耗尽沿用共享引擎的 fail-open 规则。
+
+仅在有两个独立 veth 的测试命名空间中验证。禁止使用 ECS 的管理网卡，
+不要将两端口加入系统网桥或配置 IP 路由；必须关闭 TX checksum、GSO、
+TSO、GRO 及 VLAN tag stripping 等影响帧一致性的 offload。程序申请
+socket 级混杂成员关系，关闭时释放；不配置网络或提供硬件 bypass。
+截断、被剥离 VLAN 或未完成校验和的帧拒绝转发，并计入 rejected。
+当前实现使用非阻塞 poll、固定大小缓冲区、每方向有界批次，避免空闲忙轮询；
+拥塞时发送失败计入 tx_errors，不做无界重试。默认 1 个 worker，不代表线速。
+
+隔离 CI 验证（需要 root、iproute2、ethtool；测试自行创建和清理命名空间）：
+
+```bash
+cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+sudo python3 tests/lite_netns_smoke.py ./build/traffic-guard
+```
+
+实验入口：`--af-packet -i PORT_A --mode inline --peer PORT_B
+--defense-policy PATH --defense-mode monitor|enforce --headless`。
+inline 必须提供两个不同 Ethernet 接口；enforce 必须显式指定策略。
+节点级采集仍复用原统计通道；日志输出 LITE_FRAME 和 LITE_DEFENSE
+累计计数。定时 blocklist 文件当前仅启动加载，过期仍由共享引擎控制。
+对象级 TG5 遥测、Web 实时策略世代协议、运行期 blocklist 更新暂未接入，
+因此不允许设置 live policy 或 object socket 后误以为已经启用。适配具体
+网卡、VLAN/offload、MTU、故障旁路、长稳和性能验证后才考虑生产直路。

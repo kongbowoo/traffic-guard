@@ -14,7 +14,7 @@
 
 ## 部署配置
 
-- [TrafficGuard Lite（低资源 Linux 验证配置）](deploy/lite/README.md)：复用同一源码和管理接口，使用 libpcap、SQLite 和独立 systemd 进程；不修改网络转发路径。
+- [TrafficGuard Lite（低资源 Linux 验证配置）](deploy/lite/README.md)：复用同一源码和管理接口，默认使用 libpcap、SQLite 和独立 systemd 进程，不修改网络转发路径；新增显式 AF_PACKET 双向直路实验模式，复用 DPDK 防护判决引擎，尚需隔离及硬件验收。
 
 ## 部署方式
 

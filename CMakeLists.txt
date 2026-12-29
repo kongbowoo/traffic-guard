@@ -105,11 +105,12 @@ target_link_libraries(display_lib PUBLIC stats_lib analyzer_lib)
 
 set(APP_SOURCES
     src/app/frame_pipeline.c
+    src/app/lite_policy.c
     src/app/packet_parser.c
     src/app/stats_collector.c
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND APP_SOURCES src/app/packet_socket.c)
+    list(APPEND APP_SOURCES src/app/packet_socket.c src/app/lite_dataplane.c)
 endif()
 if(USE_DPDK)
     list(APPEND APP_SOURCES src/dpdk_adapter.c src/app/dataplane.c)
@@ -155,6 +156,10 @@ if(BUILD_TESTING)
     configure_project_target(test_frame_pipeline)
     target_link_libraries(test_frame_pipeline PRIVATE app_lib)
     add_test(NAME frame_pipeline COMMAND test_frame_pipeline)
+    add_executable(test_lite_policy tests/test_lite_policy.c)
+    configure_project_target(test_lite_policy)
+    target_link_libraries(test_lite_policy PRIVATE app_lib)
+    add_test(NAME lite_policy_pipeline COMMAND test_lite_policy)
     find_package(Threads REQUIRED)
     add_executable(test_tcp_session tests/test_tcp_session.c)
     configure_project_target(test_tcp_session)

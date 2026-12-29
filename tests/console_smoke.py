@@ -228,6 +228,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         conn.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password("test-only-secret"),))
     with app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler) as http:
         app.PORT = http.server_port
+        app.ALLOWED_HOSTS = frozenset(f"{host}:{app.PORT}" for host in ("127.0.0.1","localhost"))
         threading.Thread(target=http.serve_forever, daemon=True).start()
         try:
             with pw.chromium.launch(executable_path=shutil.which("google-chrome")) as browser:

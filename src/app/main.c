@@ -25,6 +25,9 @@
     #define DPDK_MODE 0
     /* Non-DPDK mode - use libpcap for packet capture */
     #include <pcap.h>
+    #ifdef __linux__
+        #include "app/lite_dataplane.h"
+    #endif
 #endif
 
 #include "packet_parser.h"
@@ -172,6 +175,13 @@ static void print_usage(const char *prog_name)
     printf("  -i INTERFACE     Network interface to capture from\n");
     printf("  --headless       Disable interactive terminal display\n");
     printf("  --no-promisc     Capture without requesting promiscuous mode\n");
+#ifdef __linux__
+    printf("  --af-packet      Select experimental Linux AF_PACKET backend (explicit -i required)\n");
+    printf("  --mode mirror|inline    Default mirror; inline requires two isolated Ethernet ports\n");
+    printf("  --peer INTERFACE Second interface for bidirectional inline forwarding\n");
+    printf("  --defense-policy PATH   Shared protected-object policy file\n");
+    printf("  --defense-mode monitor|enforce   Default monitor; enforce requires inline + policy\n");
+#endif
 #endif
     printf("  --help          Show this help message\n");
     printf("\nExamples:\n");
@@ -228,10 +238,35 @@ int main(int argc, char *argv[])
     /* Parse non-DPDK arguments */
     const char *interface = "eth0";
     int promiscuous = 1;
+#ifdef __linux__
+    struct tg_lite_options lite={0};
+    bool af_packet=false, interface_set=false, lite_args=false;
+#endif
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-i") == 0 && i + 1 < argc) {
             interface = argv[++i];
+#ifdef __linux__
+            interface_set=true;
+        } else if (!strcmp(argv[i],"--af-packet")) {
+            af_packet=true;
+        } else if (!strcmp(argv[i],"--mode") && i+1<argc) {
+            lite_args=true;
+            const char *mode=argv[++i];
+            if (!strcmp(mode,"inline")) lite.inline_mode=true;
+            else if (!strcmp(mode,"mirror")) lite.inline_mode=false;
+            else return EXIT_FAILURE;
+        } else if (!strcmp(argv[i],"--peer") && i+1<argc) {
+            lite_args=true; lite.peer=argv[++i];
+        } else if (!strcmp(argv[i],"--defense-policy") && i+1<argc) {
+            lite_args=true; lite.defense_policy=argv[++i];
+        } else if (!strcmp(argv[i],"--defense-mode") && i+1<argc) {
+            lite_args=true;
+            const char *mode=argv[++i];
+            if (!strcmp(mode,"enforce")) lite.enforce=true;
+            else if (!strcmp(mode,"monitor")) lite.enforce=false;
+            else return EXIT_FAILURE;
+#endif
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = 1;
         } else if (strcmp(argv[i], "--no-promisc") == 0) {
@@ -242,6 +277,16 @@ int main(int argc, char *argv[])
         } else { print_usage(argv[0]); return EXIT_FAILURE; }
     }
 
+#ifdef __linux__
+    lite.interface=interface;
+    lite.promiscuous=promiscuous;
+    if ((!af_packet && lite_args) || (af_packet && (!interface_set ||
+        (lite.inline_mode ? (!lite.peer || !promiscuous || !strcmp(interface,lite.peer)) : lite.peer!=NULL) ||
+        (lite.enforce && (!lite.inline_mode || !lite.defense_policy))))) {
+        fprintf(stderr,"AF_PACKET requires explicit interface; inline requires distinct Ethernet ports and promiscuous membership; enforcement requires inline and policy\n");
+        return EXIT_FAILURE;
+    }
+#endif
     printf("Starting TrafficGuard on interface %s (non-DPDK mode)...\n", interface);
 #endif
 
@@ -281,6 +326,10 @@ int main(int argc, char *argv[])
     rte_eal_cleanup();
 #else
     /* Run raw socket receiver */
+#ifdef __linux__
+    if (af_packet) ret=tg_lite_run(&lite,&g_running,g_collector,g_renderer);
+    else
+#endif
     ret = raw_socket_receive(interface, g_collector, promiscuous);
 #endif
 

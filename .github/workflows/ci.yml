@@ -15,13 +15,23 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential libpcap-dev
+          sudo apt-get install -y cmake build-essential libpcap-dev iproute2 ethtool
       - name: Configure
         run: cmake -S . -B build -DUSE_DPDK=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build --parallel 2
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Verify AF_PACKET CLI and isolated bidirectional forwarding
+        run: |
+          ./build/traffic-guard --help | grep -- --af-packet
+          if ./build/traffic-guard --af-packet --mode inline -i tg-invalid0 --headless; then
+            echo "Missing peer must fail" >&2; exit 1
+          fi
+          if ./build/traffic-guard --af-packet -i tg-invalid0 --defense-mode enforce --headless; then
+            echo "Mirror enforcement must fail" >&2; exit 1
+          fi
+          sudo python3 tests/lite_netns_smoke.py ./build/traffic-guard
       - name: Verify Lite deployment entry points
         run: |
           bash -n deploy/lite/build.sh
