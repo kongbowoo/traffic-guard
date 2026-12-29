@@ -51,7 +51,7 @@ function dashPlot(canvas,rows,end,span,tracks,options={}){
       if(options.lines){
         if(prev&&r.t-prev.t<=2*(options.step||15)){ctx.beginPath();ctx.moveTo(x(prev.t),y(prev.v));ctx.lineTo(x(r.t),y(v));ctx.stroke()}
         ctx.beginPath();ctx.arc(x(r.t),y(v),1.7,0,2*Math.PI);ctx.fill();prev={t:r.t,v}
-      }else ctx.fillRect(Math.max(left,Math.min(right-bw,x(r.t)+(i-(tracks.length-1)/2)*bw-bw/2)), y(v),bw,Math.max(1,bottom-y(v)))
+      }else if(v>0)ctx.fillRect(Math.max(left,Math.min(right-bw,x(r.t)+(i-(tracks.length-1)/2)*bw-bw/2)), y(v),bw,Math.max(1,bottom-y(v)))
     }
   })
   ctx.fillStyle='#526881';const label=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})
@@ -71,6 +71,7 @@ function makeStatsView(prefix,render){
   function draw(){if(active&&view)dashPlot(e('trend'),view.series,view.end,view.span,hitTracks,{step:view.step})}
   async function refresh(){
     clearTimeout(timer);const id=++serial
+    e('status').textContent='正在刷新统计…'
     try{
       const r=await api('dashboard',{span:Number(e('span').value),mode:e('mode')?.value||'all'})
       if(!active||id!==serial)return

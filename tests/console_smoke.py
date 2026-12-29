@@ -190,9 +190,9 @@ def exercise(p, root):
         p.get_by_role("button",name=page,exact=True).click()
         p.wait_for_selector(selector)
         if prefix=="overview":
-            assert "240 包" in p.locator("#o-cards").inner_text()
+            p.locator("#o-cards b",has_text="240 包").wait_for()
         elif prefix=="hits":
-            assert "240 包" in p.locator("#h-cards").inner_text()
+            p.locator("#h-cards b",has_text="240 包").wait_for()
             p.select_option("#h-mode","enforce")
             p.locator("#h-status",has_text="暂无所选范围").wait_for()
             assert p.locator("#h-cards b").all_inner_texts()==["—"]*4
