@@ -165,6 +165,9 @@ def exercise(p, root):
         p.set_viewport_size({"width":width,"height":900})
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if width==390:
+            left=p.locator("#m-object").bounding_box();right=p.locator("#m-span").bounding_box()
+            assert left["y"]+left["height"]<=right["y"],(left,right)
         p.screenshot(path=f"console-monitor-{width}.png",full_page=True)
     with p.expect_download() as download:
         p.click("#m-export")
@@ -186,6 +189,7 @@ def exercise(p, root):
         p.set_viewport_size({"width":width,"height":900})
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.locator("#i-list").evaluate("(el) => el.scrollLeft=0")
         p.screenshot(path=f"console-incidents-{width}.png",full_page=True)
     p.get_by_role("button",name="策略发布",exact=True).click()
     p.fill("#r-form [name=lanes]","4")
@@ -196,6 +200,7 @@ def exercise(p, root):
     p.fill("#r-rollback [name=reason]","验证回滚")
     p.click("#r-rollback button[type=submit], #r-rollback button:not([type])")
     p.get_by_text("验证回滚",exact=True).wait_for()
+    p.locator("#notice").wait_for(state="hidden")
     for width in (1280,390):
         p.set_viewport_size({"width":width,"height":900})
         p.evaluate("window.scrollTo(0,0)")

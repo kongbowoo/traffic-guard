@@ -100,10 +100,10 @@ function draw(){
   const span=Number($('#span').value)
   rates.forEach((v,i)=>{
     const x=62+(w-66)*Math.max(0,Math.min(1,(list[i].t-state.end+span)/span))
-    ctx.fillStyle='#bf5b17'
-    ctx.fillRect(x,h-20-list[i].peak_bps/1e6/max*(h-30),Math.max(1,(w-66)/150-1),2)
     ctx.fillStyle='#0c7892'
     ctx.fillRect(x,h-20-v/max*(h-30),Math.max(1,(w-66)/150-1),Math.max(1,v/max*(h-30)))
+    ctx.fillStyle='#bf5b17'
+    ctx.fillRect(x,h-20-list[i].peak_bps/1e6/max*(h-30),Math.max(1,(w-66)/150-1),2)
   })
 }
 window.onresize=draw

@@ -169,3 +169,10 @@ tbody tr:hover{background:#f7fafc}
 #m-cards b,.op-grid b{color:var(--ink)}
 #r-dialog{color:var(--ink);box-shadow:0 12px 45px #112d4540}
 #r-dialog::backdrop{background:#10283f77}
+/* Native selects can have a long intrinsic minimum width on mobile. */
+.m-toolbar label{min-width:0}
+.m-toolbar select{width:100%;min-width:0}
+@media(max-width:650px){
+  #monitor .m-toolbar label{flex:1 1 100%}
+  #monitor .m-toolbar button{margin-left:auto}
+}
