@@ -4,6 +4,7 @@
 #include "app/queue_plan.h"
 #include "dpdk_adapter.h"
 #include "security/defense.h"
+#include "security/policy_pipeline.h"
 #include "security/tcp_session.h"
 #include "security/blocklist.h"
 #include "security/attack_evidence.h"
@@ -155,30 +156,19 @@ static int poll_lane(void *arg)
                 if (!now_ns || !tg_def_classify(prefix, plen, frame, &p)) {
                     ++c->unclassified;
                 } else {
-                    bool miss=false, rate=false, tcp_hit=false;
-                    int object=tg_def_match_object(l->defense->config,p.dst);
-                    enum tg_def_access access=tg_def_access_check(l->defense,&p,object);
-                    bool static_deny=access==TG_DEF_ACCESS_DENY;
-                    bool dynamic_deny=access==TG_DEF_ACCESS_NONE &&
-                        tg_block_contains(l->blocks,object,p.src,now_ns);
-                    bool denied=static_deny || dynamic_deny;
-                    bool protocol_hit=!denied && tg_def_discard_check(l->defense,&p,object);
-                    denied |= protocol_hit;
+                    struct tg_policy_decision decision = tg_policy_inspect(l->defense,
+                        l->blocks,l->sessions,&p,now_ns,l->enforce);
+                    bool miss=decision.state_miss, rate=decision.rate, tcp_hit=decision.tcp.block;
+                    int object=decision.object;
+                    bool static_deny=decision.static_deny, dynamic_deny=decision.dynamic_deny;
+                    bool protocol_hit=decision.protocol_hit, hit=decision.hit;
                     c->protocol_hits += protocol_hit;
-                    if (!denied) rate=tg_def_rate_check(l->defense,&p,object,now_ns,&miss);
-                    bool hit=denied || rate;
-                    c->acl_allow += access == TG_DEF_ACCESS_ALLOW;
+                    c->acl_allow += decision.access == TG_DEF_ACCESS_ALLOW;
                     c->acl_deny += static_deny;
-                    if (l->sessions && !denied && (!hit || !l->enforce)) {
-                        struct tg_tcp_result r = tg_tcp_process(l->sessions, &p, now_ns, l->enforce);
-                        tcp_count(c, r, l->enforce);
-                        tcp_hit=r.block;
-                        hit |= tcp_hit;
-                        miss |= !!(r.events & TG_TCP_RESOURCE);
-                    }
+                    if (decision.tcp_checked) tcp_count(c,decision.tcp,l->enforce);
                     c->state_miss += miss;
                     c->defense_hits += hit;
-                    drop = hit && l->enforce;
+                    drop = decision.drop;
                     if (l->object_metrics && object>=0) {
                         uint64_t *v=l->objects[object].value;
                         ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;

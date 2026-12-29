@@ -85,7 +85,7 @@ add_library(analyzer_lib STATIC
 configure_project_target(analyzer_lib)
 target_link_libraries(analyzer_lib PUBLIC core_lib)
 
-add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c src/security/defense.c src/security/tcp_session.c src/security/blocklist.c src/security/attack_evidence.c)
+add_library(security_lib STATIC src/security/detection.c src/security/rate_detector.c src/security/policy.c src/security/dns_window.c src/security/event.c src/security/tls_features.c src/security/defense.c src/security/policy_pipeline.c src/security/tcp_session.c src/security/blocklist.c src/security/attack_evidence.c)
 configure_project_target(security_lib)
 target_link_libraries(security_lib PUBLIC core_lib)
 
