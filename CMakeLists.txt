@@ -108,6 +108,9 @@ set(APP_SOURCES
     src/app/packet_parser.c
     src/app/stats_collector.c
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND APP_SOURCES src/app/packet_socket.c)
+endif()
 if(USE_DPDK)
     list(APPEND APP_SOURCES src/dpdk_adapter.c src/app/dataplane.c)
 endif()
