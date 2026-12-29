@@ -104,6 +104,7 @@ configure_project_target(display_lib)
 target_link_libraries(display_lib PUBLIC stats_lib analyzer_lib)
 
 set(APP_SOURCES
+    src/app/frame_pipeline.c
     src/app/packet_parser.c
     src/app/stats_collector.c
 )
@@ -147,6 +148,10 @@ install(PROGRAMS "$<TARGET_FILE:traffic_analyzer>" DESTINATION bin RENAME traffi
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+    add_executable(test_frame_pipeline tests/test_frame_pipeline.c)
+    configure_project_target(test_frame_pipeline)
+    target_link_libraries(test_frame_pipeline PRIVATE app_lib)
+    add_test(NAME frame_pipeline COMMAND test_frame_pipeline)
     find_package(Threads REQUIRED)
     add_executable(test_tcp_session tests/test_tcp_session.c)
     configure_project_target(test_tcp_session)
