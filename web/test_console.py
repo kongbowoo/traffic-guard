@@ -28,7 +28,11 @@ class Console(unittest.TestCase):
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
         http = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        old_port, old_hosts = app.PORT, app.ALLOWED_HOSTS
+        self.addCleanup(setattr, app, "PORT", old_port)
+        self.addCleanup(setattr, app, "ALLOWED_HOSTS", old_hosts)
         app.PORT = http.server_port
+        app.ALLOWED_HOSTS = frozenset(f"{host}:{app.PORT}" for host in ("127.0.0.1", "localhost"))
         threading.Thread(target=http.serve_forever, daemon=True).start()
         self.addCleanup(http.server_close)
         self.addCleanup(http.shutdown)
