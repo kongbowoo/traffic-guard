@@ -38,3 +38,20 @@ int tg_packet_socket_receive(struct tg_packet_socket *s,uint8_t *buf,size_t cap,
     *f=(struct tg_frame_view){buf,(size_t)n<cap?(size_t)n:cap,(size_t)n,s->ifindex};
     return 1;
 }
+
+int tg_packet_socket_send(struct tg_packet_socket *s,const struct tg_frame_view *f)
+{
+    if (!s || s->fd<0 || !f || !f->data || f->captured_len<ETH_HLEN ||
+        f->captured_len!=f->wire_len || f->ingress==s->ifindex) {
+        errno=EINVAL; return -1;
+    }
+    struct sockaddr_ll dst={.sll_family=AF_PACKET,.sll_ifindex=(int)s->ifindex,
+                            .sll_halen=ETH_ALEN};
+    for (unsigned i=0;i<ETH_ALEN;i++) dst.sll_addr[i]=f->data[i];
+    dst.sll_protocol=htons((uint16_t)((f->data[12]<<8)|f->data[13]));
+    ssize_t n=sendto(s->fd,f->data,f->captured_len,MSG_DONTWAIT,
+                     (struct sockaddr *)&dst,sizeof dst);
+    if (n<0) return -1;
+    if ((size_t)n!=f->captured_len) { errno=EIO; return -1; }
+    return 0;
+}
