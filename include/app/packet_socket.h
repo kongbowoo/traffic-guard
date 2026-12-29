@@ -11,4 +11,6 @@ void tg_packet_socket_close(struct tg_packet_socket *);
  * by captured_len < wire_len. Outgoing frames are ignored. */
 int tg_packet_socket_receive(struct tg_packet_socket *, uint8_t *, size_t,
                              struct tg_frame_view *);
+/* Synchronous send; caller retains buffer ownership. Reject truncated frames. */
+int tg_packet_socket_send(struct tg_packet_socket *, const struct tg_frame_view *);
 #endif
