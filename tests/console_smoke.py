@@ -19,10 +19,31 @@ def exercise(p, root):
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda dialog: dialog.accept())
+    p.set_viewport_size({"width":1280,"height":900})
     p.goto(f"http://127.0.0.1:{app.PORT}/")
     p.fill("#login [name=name]", "admin")
     p.fill("#login [name=password]", "test-only-secret")
     p.click("#login button")
+    # Assert the workbench uses genuine empty states and real protocol counts.
+    p.wait_for_selector("#console")
+    assert p.locator("nav button[aria-current=page]").inner_text() == "流量报表"
+    assert p.locator("#protocol").inner_text() == "暂无采样"
+    assert p.locator("#cards b").all_inner_texts() == ["—"]*4
+    p.screenshot(path="console-dashboard-empty-1280.png", full_page=True)
+    with app.db() as conn:
+        now = int(time.time())
+        conn.executemany("INSERT INTO samples VALUES(?,?,?,?,?,?)",
+                         [(now-i*6, 1, 100, 100000, 60, 30) for i in range(20)])
+    p.select_option("#span", "3600")
+    p.wait_for_selector("#protocol progress")
+    assert p.locator("#protocol progress").count() == 3
+    assert p.locator("#protocol progress").first.evaluate("(el) => el.value / el.max") == .6
+    assert p.locator("#cards").inner_text().find("2,000") >= 0
+    for width in (1280, 390):
+        p.set_viewport_size({"width":width,"height":900})
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-dashboard-{width}.png", full_page=True)
+    p.set_viewport_size({"width":1280,"height":900})
     p.get_by_role("button", name="防护对象", exact=True).click()
     p.fill("#d-name", "电商 Web 集群")
     p.fill("#d-cidr", "192.0.2.0/24")
@@ -231,7 +252,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         app.ALLOWED_HOSTS = frozenset(f"{host}:{app.PORT}" for host in ("127.0.0.1","localhost"))
         threading.Thread(target=http.serve_forever, daemon=True).start()
         try:
-            with pw.chromium.launch(executable_path=shutil.which("google-chrome")) as browser:
+            with pw.chromium.launch(executable_path=shutil.which("google-chrome") or shutil.which("chromium")) as browser:
                 page = browser.new_page()
                 page.set_default_timeout(8000)
                 exercise(page, app.DATA)

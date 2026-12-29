@@ -32,7 +32,12 @@ function page(i){
   if(i!==4)releaseView.close()
   if(i!==5)adaptiveView.close()
   all('section').forEach((el,j)=>el.hidden=i!==j)
-  all('nav button').forEach((el,j)=>el.classList.toggle('active',i===j))
+  all('nav button').forEach((el,j)=>{
+    el.classList.toggle('active',i===j)
+    if(i===j) el.setAttribute('aria-current','page')
+    else el.removeAttribute('aria-current')
+  })
+  window.scrollTo(0,0)
   $('main h1').textContent=all('nav button')[i].textContent
   if(!i && state) draw()
   if(i===1) defenseView.open()
@@ -52,7 +57,8 @@ function fill(form,data){
 function table(id,head,rows){
   const root=$(id)
   root.replaceChildren()
-  if(!rows.length){root.textContent='暂无记录';return}
+  if(!rows.length){root.classList.add('empty-table');root.textContent='暂无记录';return}
+  root.classList.remove('empty-table')
   const table=document.createElement('table')
   root.append(table)
   for(const row of [head,...rows]){
@@ -72,7 +78,7 @@ function table(id,head,rows){
   }
 }
 function draw(){
-  const canvas=$('canvas'), w=canvas.clientWidth, h=210
+  const canvas=$('#traffic canvas'), w=canvas.clientWidth, h=canvas.clientHeight
   if(!w || !state)return
   canvas.width=w*2
   canvas.height=h*2
@@ -82,22 +88,22 @@ function draw(){
   const max=Math.max(...list.map(r=>r.peak_bps/1e6),0.001)
   ctx.fillStyle='#526881'
   ctx.font='12px system-ui'
-  if(!list.length){ctx.fillText('暂无采样，请检查采集进程与统计套接字',10,104);return}
+  if(!list.length){ctx.textAlign='center';ctx.fillText('暂无采样，请检查采集进程与统计套接字',w/2,h/2,Math.max(1,w-16));return}
   for(let i=0;i<=4;i++){
-    const y=10+45*i
+    const y=10+(h-30)*i/4
     ctx.fillText(fmt(max*(4-i)/4),0,y+4)
     ctx.fillStyle='#e8eef3'
     ctx.fillRect(62,y,w-62,1)
     ctx.fillStyle='#526881'
   }
-  ctx.fillStyle='#0b918d'
+  ctx.fillStyle='#0c7892'
   const span=Number($('#span').value)
   rates.forEach((v,i)=>{
-    const x=62+(w-66)*(list[i].t-state.end+span)/span
+    const x=62+(w-66)*Math.max(0,Math.min(1,(list[i].t-state.end+span)/span))
     ctx.fillStyle='#bf5b17'
-    ctx.fillRect(x,190-list[i].peak_bps/1e6/max*180,Math.max(1,(w-66)/150-1),2)
-    ctx.fillStyle='#0b918d'
-    ctx.fillRect(x,190-v/max*180,Math.max(1,(w-66)/150-1),Math.max(1,v/max*180))
+    ctx.fillRect(x,h-20-list[i].peak_bps/1e6/max*(h-30),Math.max(1,(w-66)/150-1),2)
+    ctx.fillStyle='#0c7892'
+    ctx.fillRect(x,h-20-v/max*(h-30),Math.max(1,(w-66)/150-1),Math.max(1,v/max*(h-30)))
   })
 }
 window.onresize=draw
@@ -118,9 +124,10 @@ function render(initial){
     fill($('#settings'),{...settings,name:settings.title})
   }
   const x=latest[0], fresh=x && state.now-x.t<=5
-  $('#status').textContent=x?(fresh?'● 采集中 · ':'采样中断 · 最后记录 ')+stamp(x.t):'等待采集进程上报'
+  $('#status').textContent=x?(fresh?'采集中 · ':'采样中断 · 最后记录 ')+stamp(x.t):'等待采集进程上报'
+  $('#status').dataset.state=fresh?'online':x?'warning':'waiting'
   const sum=k=>series.reduce((s,r)=>s+r[k],0)
-  $('#peak').textContent=series.length?'橙色标记为采样峰值 · 最高 '+fmt(Math.max(...series.map(r=>r.peak_bps))/1e6)+' Mbps · 有效采样 '+fmt(sum('dt'))+' 秒 · 数据粒度 '+state.width+' 秒':''
+  $('#peak').textContent=series.length?'最高 '+fmt(Math.max(...series.map(r=>r.peak_bps))/1e6)+' Mbps · 有效采样 '+fmt(sum('dt'))+' 秒 · 数据粒度 '+state.width+' 秒':''
   $('#cards').replaceChildren()
   for(const [label,value] of [['当前带宽 · Mbps',fresh?8*x.bytes/x.dt/1e6:null],['当前包速率 · pps',fresh?x.packets/x.dt:null],['区间报文',series.length?sum('packets'):null],['区间流量 · MB',series.length?sum('bytes')/1e6:null]]){
     const tile=document.createElement('div'), num=document.createElement('b')
@@ -130,7 +137,26 @@ function render(initial){
     $('#cards').append(tile)
   }
   $('#time').textContent=stamp(state.end-Number($('#span').value))+' 至 '+stamp(state.end)
-  $('#protocol').textContent=series.length?'TCP　'+fmt(sum('tcp'))+'　　 UDP　'+fmt(sum('udp'))+'　　 其他　'+fmt(sum('packets')-sum('tcp')-sum('udp')):'暂无采样'
+  const protocol=$('#protocol')
+  protocol.replaceChildren()
+  if(!series.length){protocol.classList.add('protocol-empty');protocol.textContent='暂无采样'}
+  else{
+    protocol.classList.remove('protocol-empty')
+    const packets=sum('packets')
+    for(const [name,count] of [['TCP',sum('tcp')],['UDP',sum('udp')],['其他',Math.max(0,packets-sum('tcp')-sum('udp'))]]){
+      const item=document.createElement('div'), label=document.createElement('div'), value=document.createElement('span'),bar=document.createElement('progress')
+      item.className='protocol-item'
+      label.className='protocol-label'
+      label.textContent=name
+      value.textContent=fmt(count)+' · '+fmt(packets?100*count/packets:0)+'%'
+      label.append(value)
+      bar.max=Math.max(1,packets)
+      bar.value=count
+      bar.setAttribute('aria-label',name+' 报文占比')
+      item.append(label,bar)
+      protocol.append(item)
+    }
+  }
   draw()
   table('#alerts',['时间','策略','指标','实际值','阈值'],alerts.map(a=>[stamp(a.t),a.name,metrics[a.metric],fmt(a.value),fmt(a.threshold)]))
   table('#rules',['策略','指标','阈值','状态','操作'],rules.map(r=>[r.name,metrics[r.metric],fmt(r.threshold),r.enabled?'启用':'停用',admin?[['编辑',()=>fill($('#rule'),r)],['删除',async()=>{
@@ -148,7 +174,7 @@ async function refresh(){
     const initial=!state
     state=data
     render(initial)
-  }catch(e){notice(e.message);$('#status').textContent='连接失败，正在重试'}
+  }catch(e){notice(e.message);$('#status').textContent='连接失败，正在重试';$('#status').dataset.state='warning'}
   if(id===request)timer=setTimeout(refresh,(state?.settings.refresh||5)*1000)
 }
 $('#span').onchange=refresh

@@ -1,22 +1,27 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TrafficGuard · 管理控制台</title><link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/defense.css">
+<link rel="stylesheet" href="/defense.css"></head>
 <body>
-<form id="login" hidden><strong>◈ TrafficGuard</strong><h1>登录管理控制台</h1>
+<form id="login" hidden><strong class="brand"><span class="brand-mark" aria-hidden="true">TG</span>TrafficGuard</strong><h1>登录管理控制台</h1>
 <label>用户名<input name="name" autocomplete="username" required></label>
 <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
 <button>登录</button></form>
 <div id="console" hidden>
-<header><strong>◈ TrafficGuard</strong><span id="account"></span><button id="logout">退出</button></header>
+<header><strong class="brand"><span class="brand-mark" aria-hidden="true">TG</span>TrafficGuard</strong><div class="account-tools"><span id="account"></span><button id="logout">退出</button></div></header>
 <main>
-<nav><button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>自适应检测</button><button>节点告警</button><button>用户管理</button><button>系统参数</button></nav>
-<div class="row"><h1></h1><span id="node"></span></div>
-<section>
-<div class="row"><span id="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
+<nav aria-label="管理控制台导航">
+<button>流量报表</button><button>防护对象</button><button>防护监控</button><button>攻击事件中心</button><button>策略发布</button><button>自适应检测</button><button>节点告警</button><button>用户管理</button><button>系统参数</button>
+</nav>
+<div class="workspace">
+<div class="row page-heading"><h1></h1><span id="node"></span></div>
+<section id="traffic" aria-label="流量报表">
+<div class="row report-toolbar"><span id="status" role="status"></span><select id="span" aria-label="报表周期"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option><option value="86400">最近 24 小时</option><option value="604800">最近 7 天</option></select><button id="export">导出 CSV</button></div>
 <div id="cards"></div>
-<article><h2>平均带宽与峰值 · Mbps</h2><p id="peak"></p><canvas></canvas><div class="row" id="time"></div></article>
+<div class="report-panels">
+<article><div class="row"><h2>带宽趋势（Mbps）</h2><div class="chart-legend"><span class="legend-average">平均带宽</span><span class="legend-peak">采样峰值</span></div></div><p id="peak"></p><canvas aria-label="平均带宽与采样峰值图"></canvas><div class="row" id="time"></div></article>
 <article><h2>协议分布 · 报文数</h2><div id="protocol"></div></article>
+</div>
 <article><h2>阈值告警 · 最近 100 条</h2><div id="alerts"></div></article>
 </section>
 <section id="defense" hidden>
@@ -241,4 +246,4 @@
 <form id="settings"><label>节点名称<input name="name" required maxlength="32"></label>
 <label>刷新间隔（秒）<input type="number" name="refresh" min="2" max="60" required></label>
 <label>数据保留（天）<input type="number" name="days" min="1" max="30" required></label><button>保存设置</button></form></section>
-</main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script><script src="/adaptive.js"></script></body></html>
+</div></main></div><div id="notice" role="status" hidden></div><script src="/app.js"></script><script src="/defense.js"></script><script src="/monitor.js"></script><script src="/operations.js"></script><script src="/adaptive.js"></script></body></html>

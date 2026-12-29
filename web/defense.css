@@ -88,3 +88,22 @@
 .d-discard{min-width:0;display:flex;align-items:center;gap:9px;border:1px solid #dbe5ef;border-radius:8px;padding:10px;background:#f8fafc}
 .d-discard input{width:auto;flex:none}
 @media(max-width:640px){.d-discard-grid{grid-template-columns:1fr}}
+
+/* Match the shared navigation, table and control palette. */
+#defense{--line:#dce5ee;--ink:#16283b;--teal:#087b92}
+#d-work aside,#d-editor,#d-empty{box-shadow:var(--shadow);border-radius:var(--radius)}
+#defense #d-list button[aria-pressed=true]{background:#e7f3f8;border-left-color:#087b92}
+#defense .secondary{border-color:#cadbe3;color:var(--primary-dark)}
+#defense :focus-visible{outline-color:var(--focus)}
+.d-apply{background:#f2f7fa}
+#defense .d-switch [aria-pressed=true]{color:var(--primary-dark)}
+#defense .d-danger{color:#a33328}
+#defense input[type=checkbox]{min-height:0}
+@media(min-width:851px) and (max-width:1200px){
+  #d-work{grid-template-columns:minmax(0,1fr)}
+  #d-list{grid-template-columns:repeat(auto-fit,minmax(155px,1fr));max-height:150px}
+}
+@media(max-width:620px){
+  #defense h2{white-space:normal}
+  #defense button{min-height:36px}
+}
