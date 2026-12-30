@@ -276,6 +276,48 @@ def exercise(p, root):
     p.locator("#i-list").get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
     p.locator("#i-list tr",has_text="自适应流量异常（疑似）").get_by_role("button",name="查看").click()
     assert "总包速率" in p.locator("#i-adaptive-table").inner_text()
+    # Protocol tabs are independent display slices of one saved draft.
+    p.set_viewport_size({"width":1280,"height":900})
+    p.get_by_role("button",name="防护对象",exact=True).click()
+    p.click("#d-add")
+    p.fill("#d-name","协议防护验证")
+    p.fill("#d-cidr","203.0.113.8")
+    for group,selector in (("http","http_post"),("https","tls_client_hello"),
+                           ("dns","dns_tcp_reply"),("udp","udp"),("tcp","syn")):
+        p.click(f'#d-protocol-tabs [data-group="{group}"]')
+        assert "防护策略" in p.locator("#d-group-title").inner_text()
+        p.click("#d-limit")
+        row=p.locator(".d-limit-row:visible").last
+        row.locator("select").first.select_option(selector)
+        row.locator("input").fill("4000")
+        assert p.locator(".d-limit-row:visible").count()==1
+    p.check('#d-discards input[value="tcp_syn_payload"]')
+    p.check('#d-discards input[value="tcp_urgent_pointer"]')
+    p.click("#d-save")
+    p.get_by_role("button",name="协议防护验证").wait_for()
+    p.locator("#notice").wait_for(state="hidden")
+    p.click('#d-protocol-tabs [data-group="http"]')
+    assert p.locator(".d-limit-row:visible").count()==1
+    assert p.locator(".d-limit-row:visible select").first.input_value()=="http_post"
+    for group in ("tcp","http","https","dns"):
+        p.click(f'#d-protocol-tabs [data-group="{group}"]')
+        for width in (1280,390):
+            p.set_viewport_size({"width":width,"height":900})
+            p.evaluate("window.scrollTo(0,0)")
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            p.screenshot(path=f"console-policy-{group}-{width}.png",full_page=True)
+    p.click('#d-protocol-tabs [data-group="all"]')
+    assert p.locator(".d-limit-row:visible").count()==5
+    p.click("#d-copy")
+    p.fill("#d-template-name","协议组合模板")
+    assert p.locator("#d-choices input:checked").count()==7
+    p.click("#d-confirm")
+    p.wait_for_selector("#d-dialog",state="hidden")
+    with app.db() as c:
+        catalog=app.defense.read(c)
+        conf=app.defense.export(c,dict(revision=catalog["revision"],lanes=2))["config"]
+    for sel in ("http_post","tls_client_hello","dns_tcp_reply","udp","syn","tcp_syn_payload","tcp_urgent_pointer"):
+        assert sel in conf
     assert not errors, errors
     print("Object editor, ACL, template merge/replace/subset, responsive layout and export passed")
 

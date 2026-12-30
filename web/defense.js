@@ -5,22 +5,39 @@ const defenseView = (() => {
     ip:'全部 IPv4',tcp:'全部 TCP',syn:'TCP SYN',syn_ack:'TCP SYN-ACK',ack:'TCP ACK',
     fin_rst:'TCP FIN / RST',tcp_malformed:'TCP 异常报文',tcp_frag:'TCP 分片',
     udp_all:'全部 UDP',udp:'普通 UDP',udp_frag:'UDP 分片',icmp:'ICMP',other:'其他 IP 协议',
-    dns_query:'DNS 请求',dns_reply:'DNS 应答',dns_short:'DNS 长度异常',
+    dns_query:'DNS/UDP 请求',dns_reply:'DNS/UDP 应答',dns_short:'DNS/UDP 长度异常',
     http_port:'HTTP · TCP 80',tls_port:'TLS · TCP 443',quic_port:'QUIC · UDP 443',sip_port:'SIP · 5060',
-    udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',ip_frag:'IPv4 分片',dns_malformed:'DNS 问题段异常'
+    udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',ip_frag:'IPv4 分片',dns_malformed:'DNS 问题段异常',
+    tcp_syn_payload:'SYN 携带载荷',tcp_urgent_pointer:'URG 未置位且指针非零',
+    http_request:'HTTP/1 请求行特征',http_post:'HTTP/1 POST 请求行特征',
+    tls_client_hello:'TLS ClientHello 开始特征',tls_app_data:'TLS 外层 ApplicationData 特征',
+    dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征'
   }
   const discards={
     tcp_malformed:'TCP 结构/标志异常',udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',
     dns_short:'DNS 固定头/长度异常',dns_malformed:'DNS 问题段结构异常',ip_frag:'全部 IPv4 分片',
-    tcp_frag:'TCP 分片',udp_frag:'UDP 分片'
+    tcp_frag:'TCP 分片',udp_frag:'UDP 分片',
+    tcp_syn_payload:'SYN 携带载荷（可能为合法 TFO）',tcp_urgent_pointer:'URG 未置位且指针非零'
   }
+  const groups={
+    general:{title:'通用 / IP',keys:['ip','other','ip_frag'],note:'对象总量、源 IP 黑白名单及非 TCP/UDP/ICMP 协议。总量限速可能同时影响正常业务。'},
+    tcp:{title:'TCP',keys:['tcp','syn','syn_ack','ack','fin_rst','tcp_malformed','tcp_frag','tcp_syn_payload','tcp_urgent_pointer'],note:'SYN、SYN-ACK、ACK、FIN/RST、异常报文、分片及连接限制；SYN 载荷丢弃可能影响 TCP Fast Open，须谨慎启用。'},
+    udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。'},
+    http:{title:'HTTP',keys:['http_port','http_request','http_post'],note:'TCP/80 端口报文、HTTP/1 请求行和 POST 请求行特征限速。逐包观察，不重组 TCP，不等于完整 HTTP 请求速率。'},
+    https:{title:'HTTPS / TLS',keys:['tls_port','tls_client_hello','tls_app_data'],note:'TCP/443 端口报文、TLS ClientHello 开始和外层 ApplicationData 记录头特征限速；不解密，不识别加密 HTTP 请求，未实现 SNI/ALPN 挑战。'},
+    dns:{title:'DNS',keys:['dns_query','dns_reply','dns_short','dns_malformed','dns_tcp_query','dns_tcp_reply'],note:'DNS/UDP 请求、应答与长度/问题段异常防御；DNS/TCP 仅识别单个完整长度前缀消息的固定头，不做 TCP 重组。'},
+    quic:{title:'QUIC',keys:['quic_port'],note:'UDP/443 端口特征限速，并非 QUIC 会话或版本识别。'},
+    icmp:{title:'ICMP',keys:['icmp','icmp_malformed'],note:'ICMP 包速率、带宽及短报文丢弃；仅 IPv4。'},
+    sip:{title:'SIP',keys:['sip_port'],note:'TCP/UDP 5060 端口特征限速，不执行 SIP 应用层认证。'}
+  }
+  const groupBySelector=Object.fromEntries(Object.entries(groups).flatMap(([key,g])=>g.keys.map(s=>[s,key])))
   const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
   const units = {pps:'包/秒',kbps:'Kbps'}
   const quotas = {new:'新建连接/秒',concurrent:'并发连接数'}
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
-  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false
+  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all'
   const objects = () => kind==='objects'
   const type = () => objects()?'对象':'模板'
   const current = () => catalog[kind].find(x=>x.id===selected)
@@ -40,6 +57,49 @@ const defenseView = (() => {
     for(const [k,v] of Object.entries(options))node.add(new Option(v,k))
     node.value=value
     return node
+  }
+  function selector(value){
+    const node=create('select')
+    for(const [key,group] of Object.entries(groups)){
+      const optgroup=create('optgroup');optgroup.label=group.title
+      for(const k of group.keys)optgroup.append(new Option(selectors[k],k))
+      node.append(optgroup)
+    }
+    node.value=value
+    return node
+  }
+  const protocolTabs={all:'全部策略',...Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.title]))}
+  function showProtocol(key){
+    protocol=key
+    const permits=s=>key==='all'||groupBySelector[s]===key
+    el('group-title').textContent=key==='all'?'全部防护策略':groups[key].title+' 防护策略'
+    el('group-desc').textContent=key==='all'?'选择协议查看并配置对应策略。所有协议修改统一保存和发布，未配置的规则不会自动启用。':groups[key].note
+    for(const b of el('protocol-tabs').children){
+      const g=b.dataset.group
+      b.setAttribute('aria-pressed',String(g===key))
+      const count=[...el('limits').children].filter(r=>g==='all'||groupBySelector[r.readRule().selector]===g).length+
+        [...el('discards').querySelectorAll('input:checked')].filter(cb=>g==='all'||groupBySelector[cb.value]===g).length+
+        ((g==='all'||g==='general')?el('acl').childElementCount:0)+
+        ((g==='all'||g==='tcp')&&el('tcp').checked?1:0)
+      b.querySelector('small').textContent=count
+    }
+    el('acl-group').hidden=key!=='all'&&key!=='general'
+    el('session-group').hidden=key!=='all'&&key!=='tcp'
+    const applicable=Object.keys(discards).filter(permits)
+    el('discard-group').hidden=!applicable.length
+    for(const cb of el('discards').querySelectorAll('input'))cb.closest('label').hidden=!permits(cb.value)
+    const rows=[...el('limits').children]
+    for(const row of rows)row.hidden=!permits(row.readRule().selector)
+    el('limits').classList.toggle('empty',!rows.some(r=>!r.hidden))
+    el('count').textContent=rows.filter(r=>!r.hidden).length+' 条'
+    el('discard-count').textContent=applicable.filter(s=>el('discards').querySelector('[value="'+s+'"]').checked).length+' 项'
+    el('limit').textContent=key==='all'?'＋ 添加策略':'＋ 添加'+groups[key].title+'限速'
+  }
+  for(const [key,title] of Object.entries(protocolTabs)){
+    const button=create('button');button.type='button';button.dataset.group=key
+    button.append(create('span',title),create('small','0'))
+    button.onclick=()=>showProtocol(key)
+    el('protocol-tabs').append(button)
   }
   function number(max,required=false){
     const node=create('input')
@@ -94,6 +154,7 @@ const defenseView = (() => {
   function countDiscards(){
     const n=el('discards').querySelectorAll('input:checked').length
     el('discard-count').textContent=n+' 项'
+    showProtocol(protocol)
   }
   for(const [key,title] of Object.entries(discards)){
     const cb=create('input')
@@ -109,6 +170,7 @@ const defenseView = (() => {
     el('acl-count').textContent=entries.length ? denied+' 黑 / '+(entries.length-denied)+' 白' : '未配置'
     el('acl-add').disabled=entries.length>=64
     el('acl').classList.toggle('empty',!entries.length)
+    showProtocol(protocol)
   }
   function addAcl(entry){
     const row=create('div',undefined,'d-acl-row')
@@ -141,11 +203,11 @@ const defenseView = (() => {
     const n=el('limits').childElementCount
     el('count').textContent=n+' 条'
     el('limit').disabled=n>=128
-    el('limits').classList.toggle('empty',!n)
+    showProtocol(protocol)
   }
   function addLimit(rule){
     const row=create('div',undefined,'d-limit-row')
-    const category=select(selectors,rule?.selector||'ip')
+    const category=selector(rule?.selector||(protocol==='all'?'ip':groups[protocol].keys[0]))
     const scope=select(scopes,rule?.scope||'object')
     const unit=select(units,rule?.unit||'pps')
     const rate=number(18446744072,true)
@@ -161,6 +223,7 @@ const defenseView = (() => {
     row.append(control('流量类型',category),control('生效范围',scope),
                control('阈值',rate),control('单位',unit),remove)
     row.readRule=()=>({selector:category.value,scope:scope.value,unit:unit.value,rate:rate.valueAsNumber})
+    category.onchange=()=>showProtocol(protocol==='all'?'all':groupBySelector[category.value])
     el('limits').append(row)
     countLimits()
     return category
@@ -170,6 +233,7 @@ const defenseView = (() => {
     el('session').hidden=!enabled
     el('session').querySelectorAll('input,select').forEach(x=>x.disabled=!enabled)
     el('risk').hidden=el('mode').value!=='strict'
+    showProtocol(protocol)
   }
   function putPolicy(policy){
     for(const cb of el('discards').querySelectorAll('input'))cb.checked=(policy.discard||[]).includes(cb.value)
@@ -226,11 +290,12 @@ const defenseView = (() => {
     el('cidr').disabled=!objects()
     el('cidr').value=record?.cidr||''
     el('fields').disabled=!admin
+    el('policy-fields').disabled=!admin
     for(const k of ['copy','limit','acl-add','save'])el(k).hidden=!admin
     el('save').textContent='保存'+type()
     el('delete').hidden=!record||!admin
     el('create-from').hidden=objects()||!admin||!record
-    el('hint').textContent=objects()?'保存仅更新管理端。导出配置并在 DPDK 启动时加载后生效。':
+    el('hint').textContent=objects()?'保存仅更新草稿。进入策略发布创建版本，由在线数据面确认后生效；不兼容变更需重新部署。':
       '模板只保存策略组合。修改或删除模板不会影响已应用的对象。'
     el('method').value='merge'
     putPolicy(record?.policy||policy)
@@ -316,6 +381,7 @@ const defenseView = (() => {
     setDirty()
     el('name').focus()
   }
+  editor.addEventListener('invalid',e=>{if(e.target.closest('[hidden]'))showProtocol('all')},true)
   editor.onsubmit=e=>{
     e.preventDefault()
     const item={id:selected,name:el('name').value.trim(),policy:readPolicy()}

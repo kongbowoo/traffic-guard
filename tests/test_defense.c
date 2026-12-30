@@ -39,7 +39,7 @@ static void classifier(void)
     CHECK(p.src == 0xc0000201 && p.dst == 0xc6336402 && p.ip_bytes == 60);
     CHECK(p.tcp_valid && p.tcp_flags == 2 && p.src_port == 0x1234 && p.dst_port == 443);
     CHECK(p.tcp_seq == 0 && p.tcp_ack == 0 && p.tcp_payload == 20);
-    CHECK(p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_SYN)|CAT(TG_DEF_TLS_PORT)));
+    CHECK(p.categories == (CAT(TG_DEF_IP)|CAT(TG_DEF_TCP)|CAT(TG_DEF_SYN)|CAT(TG_DEF_TLS_PORT)|CAT(TG_DEF_TCP_SYN_PAYLOAD)));
     b[47] = 0x12;
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_SYN_ACK)) &&
           !(p.categories & CAT(TG_DEF_SYN)));
@@ -123,6 +123,83 @@ static void protocol_discard(void)
     CHECK(load("object a 198.51.100.2/32\ndiscard a ip\n")<0);
     CHECK(load("object a 198.51.100.2/32\ndiscard a ip_frag\ndiscard a ip_frag\n")<0);
     CHECK(!load("object a 198.51.100.2/32\ndiscard a dns_malformed\n"));
+}
+
+/* Exercise positive packet-local application hints, incomplete prefixes,
+ * options, alternate directions and strict opt-in TCP anomaly rules. */
+static size_t tcp_body(uint8_t *b,unsigned port,const uint8_t *body,size_t n)
+{
+    frame(b,6);
+    size_t size=40+n;
+    b[16]=(uint8_t)(size>>8);b[17]=(uint8_t)size;
+    b[36]=(uint8_t)(port>>8);b[37]=(uint8_t)port;b[46]=0x50;b[47]=0x18;
+    memcpy(b+54,body,n);
+    return 54+n;
+}
+static void application_policies(void)
+{
+    uint8_t b[160];
+    struct tg_def_packet p;
+    const uint8_t post[]="POST /api HTTP/1.1\r\nHost: x\r\n\r\n";
+    const uint8_t fake[]="POST /api HTTP/1.X\r\n";
+    size_t n=tcp_body(b,80,post,sizeof(post)-1);
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_HTTP_REQUEST)) &&
+          (p.categories & CAT(TG_DEF_HTTP_POST)));
+    CHECK(tg_def_classify(b,65,n,&p) && !(p.categories & CAT(TG_DEF_HTTP_REQUEST)));
+    n=tcp_body(b,81,post,sizeof(post)-1);
+    CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_HTTP_REQUEST)));
+    n=tcp_body(b,80,fake,sizeof(fake)-1);
+    CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_HTTP_REQUEST)));
+    n=tcp_body(b,80,post,sizeof(post)-1);
+    b[17]=40; /* Ethernet padding does not become HTTP payload. */
+    CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_HTTP_REQUEST)));
+    n=tcp_body(b,80,post,sizeof(post)-1);
+    memmove(b+58,b+54,n-54);memset(b+54,0,4);b[46]=0x60;b[17]+=4;n+=4;
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_HTTP_POST)));
+    b[20]=0x20;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_HTTP_POST)));
+
+    const uint8_t hello[]={22,3,3,0,60,1,0,0,56};
+    n=tcp_body(b,443,hello,sizeof(hello));
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_TLS_CLIENT_HELLO)));
+    CHECK(tg_def_classify(b,62,n,&p) && !(p.categories & CAT(TG_DEF_TLS_CLIENT_HELLO)));
+    b[59]=2;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_TLS_CLIENT_HELLO)));
+    b[59]=1;b[57]=255;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_TLS_CLIENT_HELLO)));
+    const uint8_t data[]={23,3,3,0,60,0};
+    n=tcp_body(b,443,data,sizeof(data));
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_TLS_APP_DATA)));
+    b[58]=0;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_TLS_APP_DATA)));
+
+    uint8_t dns[]={0,12,0,1,0,0,0,0,0,0,0,0,0,0};
+    n=tcp_body(b,53,dns,sizeof(dns));
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_DNS_TCP_QUERY)) &&
+          !(p.categories & CAT(TG_DEF_DNS_QUERY)));
+    b[58]=0x80;CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_DNS_TCP_REPLY)));
+    b[55]=13;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_DNS_TCP_REPLY)));
+    b[55]=12;CHECK(tg_def_classify(b,n-1,n,&p) && !(p.categories & CAT(TG_DEF_DNS_TCP_REPLY)));
+
+    CHECK(!load("object a 198.51.100.2/32\nlimit a http_request dst pps 1\n"
+                "limit a tls_client_hello src pps 1\nlimit a dns_tcp_reply object pps 1\n"
+                "discard a tcp_syn_payload\ndiscard a tcp_urgent_pointer\n"));
+    CHECK(!tg_def_worker_init(&w[0],&cfg,0,1,7,0));
+    n=tcp_body(b,80,post,sizeof(post)-1);
+    CHECK(tg_def_classify(b,n,n,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL) && w[0].stats[0].exceeded==1);
+    n=tcp_body(b,443,hello,sizeof(hello));
+    CHECK(tg_def_classify(b,n,n,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL) && w[0].stats[1].exceeded==1);
+    dns[4]=0x80;n=tcp_body(b,53,dns,sizeof(dns));
+    CHECK(tg_def_classify(b,n,n,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL) && w[0].stats[2].exceeded==1);
+    n=tcp_body(b,80,post,sizeof(post)-1);b[47]=2;
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_TCP_SYN_PAYLOAD)) &&
+          tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    b[47]=0x18;b[53]=1;
+    CHECK(tg_def_classify(b,n,n,&p) && (p.categories & CAT(TG_DEF_TCP_URGENT_POINTER)) &&
+          tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    b[47]|=32;CHECK(tg_def_classify(b,n,n,&p) && !(p.categories & CAT(TG_DEF_TCP_URGENT_POINTER)));
+    CHECK(w[0].discard_matches[0][TG_DEF_TCP_URGENT_POINTER]==1 &&
+          w[0].discard_matches[0][TG_DEF_TCP_SYN_PAYLOAD]==1);
+    CHECK(load("object a 0.0.0.0/0\ndiscard a http_post\n")<0);
 }
 
 static void policies(void)
@@ -291,6 +368,7 @@ static void hot_policy(void)
 int main(void)
 {
     classifier();
+    application_policies();
     protocol_discard();
     policies();
     access_lists();

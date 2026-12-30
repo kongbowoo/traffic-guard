@@ -69,18 +69,27 @@
           <button id="d-apply-btn" type="button" class="secondary">应用模板</button>
           <small>应用后可单独调整，模板后续修改不会自动同步。</small>
         </div>
+      </fieldset>
+      <div class="d-protocol-tabs" id="d-protocol-tabs" role="group" aria-label="防护策略协议分类"></div>
+      <div class="d-protocol-intro"><h2 id="d-group-title"></h2><p id="d-group-desc" class="d-help"></p></div>
+      <fieldset id="d-policy-fields">
+        <div id="d-acl-group">
         <div class="d-line d-block"><h2>源 IP 黑白名单 <small id="d-acl-count"></small></h2>
           <button class="secondary" id="d-acl-add" type="button">＋ 添加名单</button>
         </div>
         <p class="d-help">按最长源网段匹配。黑名单命中在观察模式下仅计数，在直路执行模式下丢弃。白名单通过名单检查后仍执行协议规则、限速与 TCP 会话检测。</p>
         <div id="d-acl"></div>
+        </div>
+        <div id="d-discard-group">
         <div class="d-line d-block"><h2>协议规则丢弃 <small id="d-discard-count"></small></h2></div>
         <p class="d-help">选择确定性拒绝类别；观察模式只记录命中。分片可能属于合法业务，默认不启用，请先核对观察结果。</p>
         <div id="d-discards" class="d-discard-grid"></div>
+        </div>
         <div class="d-line d-block"><h2>流量限速 <small id="d-count"></small></h2>
           <button class="secondary" id="d-limit" type="button">＋ 添加策略</button>
         </div>
         <div id="d-limits"></div>
+        <div id="d-session-group">
         <div class="d-line d-block">
           <h2>TCP 会话管理</h2>
           <label class="d-enable"><input id="d-tcp" type="checkbox">启用会话检测</label>
@@ -94,6 +103,7 @@
           </div>
           <p id="d-risk" hidden>严格模式下，直路执行可能丢弃无会话报文。请先确认能看到双向握手。</p>
           <div id="d-quotas"></div>
+        </div>
         </div>
       </fieldset>
       <div class="d-actions">

@@ -9,9 +9,11 @@ SELECTORS = (
     "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
     "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
     "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
+    "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
+    "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
 )
 DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dns_malformed",
-            "ip_frag", "tcp_frag", "udp_frag")
+            "ip_frag", "tcp_frag", "udp_frag", "tcp_syn_payload", "tcp_urgent_pointer")
 SCOPES = ("object", "dst", "src")
 ACL_PER_OBJECT = 64
 ACL_TOTAL = 512

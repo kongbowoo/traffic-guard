@@ -279,6 +279,33 @@ class Console(unittest.TestCase):
                   policy=dict(policy, limits=rules[:9])), revision=1)
         self.assertEqual(self.post("defense")["revision"], 1)
 
+    def test_protocol_policy_export_and_release(self):
+        import copy
+        self.post("login",name="admin",password=self.secret)
+        selectors=("http_request","http_post","tls_client_hello","tls_app_data",
+                   "dns_tcp_query","dns_tcp_reply","tcp_syn_payload","tcp_urgent_pointer")
+        policy=dict(limits=[dict(selector=x,scope="dst",unit="pps",rate=200) for x in selectors],
+                    discard=["tcp_syn_payload","tcp_urgent_pointer"],acl=[],tcp=None)
+        item=dict(id="",name="应用协议策略",cidr="192.0.2.10",policy=policy)
+        for bad in ("http_post","tls_client_hello","dns_tcp_query"):
+            rejected=copy.deepcopy(item);rejected["policy"]["discard"]=[bad]
+            self.post("defense/change",400,revision=0,kind="objects",op="save",item=rejected)
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",item=item)["objects"][0]
+        key="obj_"+obj["id"]
+        template=dict(id="",name="协议模板",policy=policy)
+        result=self.post("defense/change",revision=1,kind="templates",op="save",item=template)
+        self.assertEqual(result["templates"][0]["policy"]["limits"],policy["limits"])
+        exported=self.post("defense/export",revision=2,lanes=2)["config"]
+        for selector in selectors:
+            self.assertIn(f"limit {key} {selector} dst pps 200\n",exported)
+        self.assertIn(f"discard {key} tcp_syn_payload\n",exported)
+        self.assertIn(f"discard {key} tcp_urgent_pointer\n",exported)
+        self.post("defense/release",op="publish",revision=0,draft=2,lanes=2,reason="协议策略")
+        self.assertEqual(app.releases.publish(app.DATA),1)
+        published=(app.DATA/app.releases.FILE).read_text()
+        self.assertIn(f"limit {key} tls_client_hello dst pps 200",published)
+        self.assertIn(f"limit {key} dns_tcp_reply dst pps 200",published)
+
     def test_source_acl_upgrade_and_capacity(self):
         self.post("login", name="admin", password=self.secret)
         legacy = dict(id="0123456789abcdef", name="旧对象", cidr="192.0.2.1/32",

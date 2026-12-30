@@ -107,3 +107,13 @@
   #defense h2{white-space:normal}
   #defense button{min-height:36px}
 }
+
+/* Protocol-first editor. Tabs change the displayed slice, never the draft. */
+#d-policy-fields{border:0;min-width:0;margin:0;padding:0}
+.d-protocol-intro{padding:12px 14px;border-radius:8px;background:#eef5f8;margin-top:12px}
+.d-protocol-intro .d-help{margin:6px 0 0;overflow-wrap:anywhere}
+.d-protocol-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px}
+#defense .d-protocol-tabs button{display:flex;align-items:center;justify-content:space-between;gap:6px;white-space:normal;text-align:left;background:#f6f8fb;color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:9px 10px}
+#defense .d-protocol-tabs button[aria-pressed=true]{background:#e2f1f5;border-color:#4197aa;color:var(--primary-dark)}
+#defense .d-protocol-tabs small{background:#e3eaf0;border-radius:5px;min-width:21px;text-align:center;padding:2px 3px;font-variant-numeric:tabular-nums;font-size:12px}
+@media(max-width:620px){.d-protocol-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}#defense .d-protocol-tabs button{font-size:12px;padding:7px 6px}}

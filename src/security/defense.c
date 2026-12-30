@@ -13,7 +13,9 @@ static const char *const selectors[] = {
     "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
     "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
     "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
-    "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed"
+    "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
+    "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
+    "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply"
 };
 
 const char *tg_def_selector_name(enum tg_def_selector s)
@@ -39,7 +41,8 @@ static bool discard_supported(unsigned s)
     return s == TG_DEF_TCP_MALFORMED || s == TG_DEF_UDP_MALFORMED ||
            s == TG_DEF_ICMP_MALFORMED || s == TG_DEF_DNS_SHORT ||
            s == TG_DEF_DNS_MALFORMED || s == TG_DEF_IP_FRAG ||
-           s == TG_DEF_TCP_FRAG || s == TG_DEF_UDP_FRAG;
+           s == TG_DEF_TCP_FRAG || s == TG_DEF_UDP_FRAG ||
+           s == TG_DEF_TCP_SYN_PAYLOAD || s == TG_DEF_TCP_URGENT_POINTER;
 }
 
 /* Only positively identify a broken uncompressed single question in a
@@ -61,6 +64,43 @@ static bool dns_question_malformed(const uint8_t *dns, size_t len, size_t cap)
         pos += label;
     }
     return pos >= len; /* no terminating root label in the declared UDP payload */
+}
+
+/* Positive packet-local HTTP/1 request-line signature. No stream reassembly,
+ * no request counting: retransmissions and multiple requests in a segment
+ * are deliberately not interpreted as application-level statistics. */
+static uint32_t http_start(const uint8_t *p, size_t n)
+{
+    static const char *const methods[] = {
+        "GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "CONNECT ", "TRACE "
+    };
+    for (unsigned i=0; i<sizeof(methods)/sizeof(methods[0]); ++i) {
+        size_t k=strlen(methods[i]);
+        if (n<=k || memcmp(p,methods[i],k)) continue;
+        size_t start=k;
+        while (k<n && p[k]>32 && p[k]<127) ++k;
+        /* Space followed by HTTP/1.0 or HTTP/1.1 and terminating CRLF. */
+        if (k==start || n-k<11 || memcmp(p+k," HTTP/1.",8) ||
+            (p[k+8]!='0' && p[k+8]!='1') || p[k+9]!='\r' || p[k+10]!='\n') return 0;
+        return BIT(TG_DEF_HTTP_REQUEST) | (i==1 ? BIT(TG_DEF_HTTP_POST) : 0);
+    }
+    return 0;
+}
+
+/* Positive TLS record-start evidence only. Records or handshake messages
+ * may span TCP segments; a header is not proof of a complete TLS message.
+ * In TLS 1.3 outer ApplicationData can also carry encrypted handshake data. */
+static uint32_t tls_start(const uint8_t *p, size_t n, bool inbound_client)
+{
+    if (n<5 || p[1]!=3 || p[2]>3) return 0;
+    unsigned size=be16(p+3);
+    if (!size || size>18432) return 0;
+    if (p[0]==23 && p[2]>=1) return BIT(TG_DEF_TLS_APP_DATA);
+    if (inbound_client && p[0]==22 && size>=4 && size<=16384 && n>=9 && p[5]==1) {
+        unsigned hello=((unsigned)p[6]<<16)|((unsigned)p[7]<<8)|p[8];
+        if (hello>=41) return BIT(TG_DEF_TLS_CLIENT_HELLO);
+    }
+    return 0;
 }
 
 bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_packet *out)
@@ -114,9 +154,27 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
             out->tcp_seq = be32(l4 + 4);
             out->tcp_ack = be32(l4 + 8);
             out->tcp_payload = (uint16_t)(l4len - hlen);
+            if ((flags & 2u) && out->tcp_payload) *cat |= BIT(TG_DEF_TCP_SYN_PAYLOAD);
+            if (!(flags & 32u) && be16(l4+18)) *cat |= BIT(TG_DEF_TCP_URGENT_POINTER);
             if (has_port(src, dst, 80)) *cat |= BIT(TG_DEF_HTTP_PORT);
             if (has_port(src, dst, 443)) *cat |= BIT(TG_DEF_TLS_PORT);
             if (has_port(src, dst, 5060)) *cat |= BIT(TG_DEF_SIP_PORT);
+            /* Never inspect TCP options, padding past the IP length, or
+             * inaccessible prefix bytes as if they were payload. */
+            if (hlen < available && out->tcp_payload) {
+                size_t payload=out->tcp_payload, captured=available-hlen;
+                if (captured>payload) captured=payload;
+                const uint8_t *body=l4+hlen;
+                if (dst==80) *cat |= http_start(body,captured);
+                if (has_port(src,dst,443)) *cat |= tls_start(body,captured,dst==443);
+                /* DNS/TCP: exact single length-prefixed message in this
+                 * segment, header accessible. No partial/multi-message
+                 * classification and no unconditional late-segment drops. */
+                if (has_port(src,dst,53) && captured>=14 &&
+                    be16(body)>=12 && (size_t)be16(body)==payload-2) {
+                    *cat |= BIT((body[4]&0x80u) ? TG_DEF_DNS_TCP_REPLY : TG_DEF_DNS_TCP_QUERY);
+                }
+            }
         }
         break;
     case 17:
