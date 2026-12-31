@@ -438,6 +438,7 @@ def exercise(p, root):
             p.set_viewport_size({"width":width,"height":900})
             p.evaluate("window.scrollTo(0,0)")
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert p.locator("#d-protocol-tabs").evaluate("el => el.scrollWidth <= el.clientWidth")
             p.screenshot(path=f"console-policy-{group}-{width}.png",full_page=True)
     p.click('#d-protocol-tabs [data-group="all"]')
     assert p.locator(".d-limit-row:visible").count()==5

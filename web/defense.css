@@ -130,7 +130,7 @@
 @media(min-width:1250px){
   #d-work{grid-template-columns:minmax(205px,21%) minmax(0,1fr);gap:14px}
   #d-work aside{position:sticky;top:12px}
-  .d-protocol-tabs{display:flex;overflow-x:auto;gap:6px;padding-bottom:5px}
+  .d-protocol-tabs{display:flex;flex-wrap:wrap;overflow-x:visible;gap:6px;padding-bottom:5px}
   #defense .d-protocol-tabs button{flex:none;white-space:nowrap;padding-inline:10px}
 }
 @media(max-width:620px){
