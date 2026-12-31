@@ -114,6 +114,11 @@ def exercise(p, root):
     p.fill("#d-new-src", "20")
     p.click("#d-save")
     p.wait_for_selector("#d-list button:nth-child(2)")
+    with app.db() as c:
+        cat=app.defense.read(c)
+        saved=next(x for x in cat["objects"] if x["name"]=="API 网关")
+        assert cat["template_sources"][saved["id"]]["name"]=="Web 基础防护"
+        assert cat["template_sources"][saved["id"]]["mode"]=="replace"
     p.locator("#notice").wait_for(state="hidden")
     for width in (1280, 390):
         p.set_viewport_size({"width": width, "height": 900})
@@ -176,7 +181,17 @@ def exercise(p, root):
             rows.append([[t,obj["id"],obj["cidr"],"monitor",1,100+i*10,80000+i*10000,20,0,12,3,5,4,0,evidence]])
         app.monitor.append(conn,rows)
     go(p,"防护对象")
-    p.locator("#d-list button",has_text=obj["name"]).click()
+    p.click("#d-inventory-toggle")
+    p.locator("#d-inventory-table tr",has_text=obj["name"]).get_by_text("1",exact=True).first.wait_for()
+    p.select_option("#d-inventory-filter","event")
+    assert p.locator("#d-inventory-table tbody tr").count()==2
+    p.select_option("#d-inventory-filter","all")
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-object-inventory-{width}.png",full_page=True)
+    p.set_viewport_size({"width":1280,"height":900})
+    p.locator("#d-inventory-table tr",has_text=obj["name"]).get_by_role("button",name="配置",exact=True).click()
     p.click("#d-overview-link")
     assert p.locator("#d-overview-cards b").count()==4
     p.click('[data-context="hits"]')
@@ -332,9 +347,10 @@ def exercise(p, root):
                            ("dns","dns_tcp_reply"),("udp","udp"),("tcp","syn")):
         p.click(f'#d-protocol-tabs [data-group="{group}"]')
         assert "防护策略" in p.locator("#d-group-title").inner_text()
-        p.click("#d-limit")
+        p.click(f'#d-module-capabilities [data-selector="{selector}"]')
         row=p.locator(".d-limit-row:visible").last
-        row.locator("select").first.select_option(selector)
+        assert row.locator("select").first.input_value()==selector
+        assert row.locator("select").first.locator('option[value="ip"]').count()==0
         row.locator("input").fill("4000")
         assert p.locator(".d-limit-row:visible").count()==1
     p.check('#d-discards input[value="tcp_syn_payload"]')
@@ -345,6 +361,11 @@ def exercise(p, root):
     p.click('#d-protocol-tabs [data-group="http"]')
     assert p.locator(".d-limit-row:visible").count()==1
     assert p.locator(".d-limit-row:visible select").first.input_value()=="http_post"
+    p.click("#d-module-copy")
+    assert p.locator("#d-choices input:checked").count()==1
+    p.fill("#d-template-name","HTTP单协议模板")
+    p.click("#d-confirm")
+    p.wait_for_selector("#d-dialog",state="hidden")
     for group in ("tcp","http","https","dns"):
         p.click(f'#d-protocol-tabs [data-group="{group}"]')
         for width in (1280,390):

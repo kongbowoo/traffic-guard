@@ -67,6 +67,67 @@ def config_map(config):
     return objects, rows, order
 
 
+def object_status(c, home, now=None):
+    """Bounded object inventory, no writes and no guesses about online policy.
+    Telemetry and incident cursors are indexed by exact object ID and CIDR.
+    Two immutable revisions are parsed once (not one full report per object).
+    """
+    from incidents import GAP
+    now = int(time.time()) if now is None else now
+    catalog = defense.read(c)
+    runtime = status(home)
+    latest = c.execute("SELECT revision FROM defense_release_state WHERE id=1").fetchone()["revision"]
+    active = (runtime["active"] or None) if runtime["state"] not in ("offline", "stopped") else None
+
+    def generation(revision):
+        if not revision:
+            return None
+        row = c.execute("SELECT config FROM defense_releases WHERE revision=?", (revision,)).fetchone()
+        if not row:
+            return None
+        objects, rules, _ = config_map(row["config"])
+        by_object = {key:{} for key in objects}
+        for (key, command, match), value in rules.items():
+            by_object[key][(command, match)] = value
+        return by_object
+
+    latest_map = generation(latest)
+    active_map = latest_map if active == latest else generation(active)
+    template_ids = {t["id"] for t in catalog["templates"]}
+    result = []
+    for obj in catalog["objects"]:
+        key, net = "obj_"+obj["id"], obj["cidr"]
+        # Last day is bounded even for long Timescale retention; never show an
+        # old sample's rate as current. Future samples are not live evidence.
+        sample = c.execute("""SELECT t,dt,mode,packets,bytes,hits,drops FROM object_samples
+            WHERE object_id=? AND cidr=? AND t>? AND t<=? ORDER BY t DESC LIMIT 1""",
+            (key,net,now-86400,now)).fetchone()
+        telemetry = "missing" if sample is None else "fresh" if now-sample["t"]<=5 else "stale"
+        events = c.execute("""SELECT count(*) AS n FROM incident_cursor AS cur
+            JOIN incidents AS i ON cur.active_id=i.id
+            WHERE cur.object_id=? AND cur.cidr=? AND cur.last_seen>=? AND cur.last_seen<=?
+            AND i.ended IS NULL""",(key,net,now-GAP,now)).fetchone()["n"]
+        _, rules, _ = config_map("\n".join(defense.object_lines(obj)))
+        draft = {(command,match):value for (_,command,match),value in rules.items()}
+        def compare(mapping, revision):
+            if mapping is None:
+                return "absent" if revision==0 else "unknown"
+            if key not in mapping:
+                return "absent"
+            return "match" if mapping[key]==draft else "different"
+        source = catalog["template_sources"].get(obj["id"])
+        result.append(dict(id=obj["id"],cidr=net,telemetry=telemetry,
+            sample=dict(sample) if sample else None, active_events=events,
+            pps=sample["packets"]/sample["dt"] if telemetry=="fresh" else None,
+            bps=8*sample["bytes"]/sample["dt"] if telemetry=="fresh" else None,
+            hits_pps=sample["hits"]/sample["dt"] if telemetry=="fresh" else None,
+            drops_pps=sample["drops"]/sample["dt"] if telemetry=="fresh" else None,
+            latest_match=compare(latest_map,latest),active_match=compare(active_map,active),
+            template=dict(source,exists=source["id"] in template_ids) if source else None))
+    return dict(revision=catalog["revision"],now=now,latest=latest,active=active,
+                runtime=runtime["state"],objects=result)
+
+
 def preview(c, data, home):
     """Validate the exact draft/rollback candidate and compare immutable generations.
     No writes or switch attempts. Runtime confirmation remains authoritative.

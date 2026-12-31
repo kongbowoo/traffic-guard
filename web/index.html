@@ -47,10 +47,22 @@
       <button id="d-templates" aria-pressed="false">模板配置</button>
     </div>
     <span class="d-spacer"></span>
-    <button type="button" class="secondary" id="d-list-toggle" aria-expanded="true" aria-controls="d-library">收起列表</button><small id="d-version"></small>
+    <button type="button" class="secondary" id="d-inventory-toggle" aria-expanded="false" aria-controls="d-inventory">对象清单</button><button type="button" class="secondary" id="d-list-toggle" aria-expanded="true" aria-controls="d-library">收起列表</button><small id="d-version"></small>
     <button class="secondary" id="d-refresh">刷新</button>
     <button class="secondary" id="d-export" hidden>导出配置</button>
   </div>
+  <article id="d-inventory" hidden>
+    <div class="d-line"><h2>防护对象运行清单</h2><button type="button" class="secondary" id="d-inventory-back">返回配置</button></div>
+    <div id="d-inventory-summary" class="op-grid"></div>
+    <div class="d-inventory-controls">
+      <label>搜索对象<input id="d-inventory-search" type="search" placeholder="名称 / IPv4 / 网段"></label>
+      <label>状态筛选<select id="d-inventory-filter"><option value="all">全部对象</option><option value="event">持续异常事件</option><option value="fresh">实时采样</option><option value="missing">无实时采样</option><option value="changed">待发布或未确认</option></select></label>
+      <label>排序<select id="d-inventory-sort"><option value="event">异常优先</option><option value="name">名称</option><option value="bps">当前带宽</option><option value="pps">当前包速率</option></select></label>
+    </div>
+    <small id="d-inventory-status" role="status"></small>
+    <div id="d-inventory-table" class="op-table"></div>
+    <p class="dash-note">异常事件并非确认攻击；实时速率只来自每次刷新时最近 5 秒且地址一致的采样窗口平均值。模板来源是最近一次复用记录，不会随模板更新自动同步。版本比较仅针对本对象规则，不代表全局发布成功。</p>
+  </article>
   <div id="d-work">
     <aside id="d-library">
       <div class="d-line"><h2 id="d-heading">防护对象</h2><button id="d-add" hidden>＋ 新建对象</button></div>
@@ -80,10 +92,15 @@
           <small>应用后可单独调整，模板后续修改不会自动同步。</small>
         </div>
       </fieldset>
-      <div id="d-overview-panel" hidden><h2>当前草稿策略摘要</h2><div id="d-overview-cards" class="op-grid"></div><p>仅表示编辑器内的配置，不表示数据面已启用。保存后可进入策略发布。</p></div>
+      <div id="d-overview-panel" hidden><h2>运行状态（已保存对象）</h2><div id="d-runtime-cards" class="op-grid"></div><p id="d-runtime-detail"></p><h2>当前草稿策略摘要</h2><div id="d-overview-cards" class="op-grid"></div><p>仅表示编辑器内的配置，不表示数据面已启用。保存后可进入策略发布。</p></div>
       <div id="d-policy-work"><div class="d-protocol-tabs" id="d-protocol-tabs" role="group" aria-label="防护策略协议分类"></div>
       <div class="d-protocol-intro"><h2 id="d-group-title"></h2><p id="d-group-desc" class="d-help"></p></div>
       <fieldset id="d-policy-fields">
+        <div id="d-module-config" hidden>
+          <div class="d-line"><h2>防护能力与配置入口</h2><small id="d-module-count"></small><button type="button" class="secondary" id="d-module-copy">另存本协议模板</button></div>
+          <div id="d-module-capabilities" class="d-module-capabilities"></div>
+          <p id="d-module-boundary" class="d-help"></p>
+        </div>
         <div id="d-acl-group">
         <div class="d-line d-block"><h2>源 IP 黑白名单 <small id="d-acl-count"></small></h2>
           <button class="secondary" id="d-acl-add" type="button">＋ 添加名单</button>
@@ -99,7 +116,7 @@
         <div class="d-line d-block"><h2>流量限速 <small id="d-count"></small></h2>
           <button class="secondary" id="d-limit" type="button">＋ 添加策略</button>
         </div>
-        <div id="d-limits"></div>
+        <div id="d-limits"></div><p id="d-limit-note" class="d-help"></p>
         <div id="d-session-group">
         <div class="d-line d-block">
           <h2>TCP 会话管理</h2>

@@ -138,3 +138,36 @@
   .d-sticky{position:static}
   #d-overview-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Object inventory and protocol-scoped capabilities. */
+#d-inventory{margin-top:0}
+#d-inventory .d-line{margin-bottom:12px}
+#d-inventory-summary,#d-runtime-cards{margin:12px 0}
+#d-runtime-cards b{font-size:18px}
+.d-inventory-controls{display:grid;grid-template-columns:minmax(180px,2fr) minmax(140px,1fr) minmax(120px,1fr);gap:10px;margin:12px 0}
+#d-inventory-table{margin-top:10px;max-height:60vh;overflow:auto}
+#d-inventory-table th{position:sticky;top:0;z-index:1}
+#d-inventory-table td:first-child{min-width:170px;max-width:240px;white-space:normal;overflow-wrap:anywhere}
+#d-list .d-object-state{font-weight:650;color:#63778b}
+#d-list .d-object-state[data-state=fresh]{color:#167359}
+#d-list .d-object-state[data-state=event]{color:#a13529}
+#d-list .d-object-state[data-state=stale]{color:#a66c16}
+#d-list .d-object-rate{font-variant-numeric:tabular-nums;color:var(--ink)}
+#d-list .d-object-version{font-size:12px;overflow-wrap:anywhere}
+#d-module-config{border:1px solid var(--line);border-radius:8px;padding:12px;margin:14px 0;background:#f7fafc}
+#d-module-config .d-line{margin-bottom:10px}
+.d-module-capabilities{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+.d-capability{border:1px solid var(--line);border-radius:7px;padding:9px;background:white;display:grid;gap:6px;min-width:0;align-content:start}
+.d-capability strong{font-size:13px;overflow-wrap:anywhere}
+.d-capability button{justify-self:start;min-height:30px;padding:4px 10px;font-size:12px}
+#d-module-boundary{margin:10px 0 0}
+#d-limit-note{margin-top:8px}
+@media(max-width:620px){
+  .d-inventory-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .d-inventory-controls label:first-child{grid-column:1/-1}
+  .d-inventory-controls label{min-width:0}
+  .d-module-capabilities{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .d-capability{padding:7px}
+  #d-runtime-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #d-inventory-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

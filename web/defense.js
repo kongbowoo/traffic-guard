@@ -37,7 +37,7 @@ const defenseView = (() => {
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
-  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate
+  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate, sourceTemplate, inventory=false, telemetry, telemetryTimer, telemetrySerial=0, telemetryActive=false
   const objects = () => kind==='objects'
   const type = () => objects()?'对象':'模板'
   const current = () => catalog[kind].find(x=>x.id===selected)
@@ -58,15 +58,29 @@ const defenseView = (() => {
     node.value=value
     return node
   }
-  function selector(value){
-    const node=create('select')
-    for(const [key,group] of Object.entries(groups)){
-      const optgroup=create('optgroup');optgroup.label=group.title
-      for(const k of group.keys)optgroup.append(new Option(selectors[k],k))
+  function selectorOptions(node,value,group='all'){
+    node.replaceChildren()
+    for(const [key,module] of Object.entries(groups)){
+      if(group!=='all'&&key!==group)continue
+      const optgroup=create('optgroup');optgroup.label=module.title
+      for(const k of module.keys)optgroup.append(new Option(selectors[k],k))
       node.append(optgroup)
     }
     node.value=value
+    node.dataset.module=group
     return node
+  }
+  function selector(value){return selectorOptions(create('select'),value)}
+  const boundaries={
+    general:'对象级总量规则和源 IP 名单跨协议生效；按最长前缀匹配，重叠范围不继承。',
+    tcp:'报文特征限速、异常丢弃、连接速率及并发限制；严格模式前确认双向流量可见。',
+    udp:'普通 UDP 与全 UDP 选择器范围不同；端口特征不等于应用协议完整解析。',
+    http:'仅报文级 HTTP/1 请求行特征，不支持 HTTP/2 流、URL、Cookie、验证码或完整请求计数。',
+    https:'仅 TLS 外层记录及握手起始特征，不解密、不进行 HTTPS 请求认证。',
+    dns:'识别 DNS/UDP 固定头及问题段；DNS/TCP 固定头需完整消息，不重组、不做递归解析。',
+    quic:'仅 UDP/443 端口特征；未实现 QUIC CID、迁移或会话验证。',
+    icmp:'仅 IPv4 ICMP 包速率、带宽及短报文检查。',
+    sip:'仅 5060 端口特征，无 SIP 会话认证。'
   }
   const protocolTabs={all:'全部策略',...Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.title]))}
   function showProtocol(key){
@@ -89,7 +103,37 @@ const defenseView = (() => {
     el('discard-group').hidden=!applicable.length
     for(const cb of el('discards').querySelectorAll('input'))cb.closest('label').hidden=!permits(cb.value)
     const rows=[...el('limits').children]
-    for(const row of rows)row.hidden=!permits(row.readRule().selector)
+    for(const row of rows){
+      const category=row.querySelector('select'),value=category.value
+      row.hidden=!permits(value)
+      const wanted=key==='all'?'all':groupBySelector[value]
+      if(category.dataset.module!==wanted)selectorOptions(category,value,wanted)
+    }
+    el('module-config').hidden=key==='all'
+    if(key!=='all'){
+      const total=rows.filter(r=>!r.hidden).length+applicable.filter(s=>el('discards').querySelector('[value="'+s+'"]').checked).length+
+        (key==='general'?el('acl').childElementCount:0)+(key==='tcp'&&el('tcp').checked?1:0)
+      el('module-count').textContent=total+' 项已配置'
+      el('module-copy').hidden=!admin
+      el('module-copy').disabled=!total
+      el('module-boundary').textContent=boundaries[key]
+      const root=el('module-capabilities');root.replaceChildren()
+      for(const sel of groups[key].keys){
+        const box=create('div',undefined,'d-capability')
+        box.append(create('strong',selectors[sel]))
+        const n=rows.filter(r=>r.readRule().selector===sel).length
+        const cb=el('discards').querySelector('[value="'+sel+'"]')
+        box.append(create('small',n+' 条限速'+(cb?' · 丢弃'+(cb.checked?'已启用':'未启用'):'')))
+        if(admin){
+          const add=create('button','添加限速','secondary');add.type='button';add.dataset.selector=sel
+          add.disabled=rows.length>=128
+          add.onclick=()=>{const row=addLimit({selector:sel});setDirty();row.closest('.d-limit-row').querySelector('input').focus()}
+          box.append(add)
+        }
+        root.append(box)
+      }
+    }
+    el('limit-note').textContent=key==='all'?'所有协议策略统一保存；新增规则需要填写阈值。':'只配置 '+groups[key].title+' 的流量类型。可以分别按对象、源 IP、目的 IP 设置包速率和带宽。'
     el('limits').classList.toggle('empty',!rows.some(r=>!r.hidden))
     el('count').textContent=rows.filter(r=>!r.hidden).length+' 条'
     el('discard-count').textContent=applicable.filter(s=>el('discards').querySelector('[value="'+s+'"]').checked).length+' 项'
@@ -134,7 +178,7 @@ const defenseView = (() => {
     el('policy-work').hidden=tab==='overview'
     el('overview-link').setAttribute('aria-pressed',String(tab==='overview'))
     el('policy-link').setAttribute('aria-pressed',String(tab==='policy'))
-    if(tab==='overview')updateOverview()
+    if(tab==='overview'){updateOverview();updateRuntimeOverview()}
   }
   el('overview-link').onclick=()=>showObjectTab('overview')
   el('policy-link').onclick=()=>showObjectTab('policy')
@@ -165,6 +209,101 @@ const defenseView = (() => {
   window.addEventListener('beforeunload',e=>{
     if(dirty){e.preventDefault();e.returnValue=''}
   })
+  const matchLabels={match:'一致',different:'有变更',absent:'未包含',unknown:'未知'}
+  const modeLabels={monitor:'观察',enforce:'执行'}
+  const sampleLabels={fresh:'实时采样',stale:'采样过期',missing:'无近24小时采样'}
+  const recordStatus=x=>telemetry?.revision===catalog.revision?telemetry.objects.find(r=>r.id===x.id&&r.cidr===x.cidr):null
+  const rate=(n,unit)=>n==null?'—':fmt(n)+' '+unit
+  function versionLabel(rev,match){
+    if(rev==null||match==='unknown')return '未知'
+    if(rev===0)return '未发布'
+    return 'v'+rev+' · '+matchLabels[match]
+  }
+  function templateLabel(r,x){
+    const template=r?.template||catalog.template_sources?.[x.id]
+    if(!template)return '未记录'
+    const exists=catalog.templates.some(t=>t.id===template.id)
+    return template.name+(exists?'':'（已删除）')
+  }
+  function objectState(r){
+    return !r?'待获取':sampleLabels[r.telemetry]+(r.active_events>0?' · 异常 '+r.active_events+' 项':'')
+  }
+  function updateStatusUI(){
+    for(const b of el('list').querySelectorAll('[data-object]')){
+      const x=catalog.objects.find(o=>o.id===b.dataset.object)
+      if(!x)continue
+      const r=recordStatus(x)
+      const line=b.querySelector('.d-object-state')
+      line.textContent=objectState(r)
+      line.dataset.state=r?.active_events?'event':r?.telemetry||'missing'
+      line.title=r?.sample?'样本时间 '+stamp(r.sample.t)+'，窗口 '+r.sample.dt+' 秒':'暂无可用对象采样'
+      b.querySelector('.d-object-rate').textContent=r?.telemetry==='fresh'?rate(r.bps/1e6,'Mbps')+' · '+rate(r.pps,'pps'):'当前流量 —'
+      b.querySelector('.d-object-version').textContent='来源：'+templateLabel(r,x)+' · '+(r?'在线 '+versionLabel(telemetry.active,r.active_match):'在线未知')
+    }
+    if(inventory&&!el('inventory-table').contains(document.activeElement))renderInventory()
+    if(objectTab==='overview')updateRuntimeOverview()
+  }
+  function updateRuntimeOverview(){
+    const root=el('runtime-cards'),x=current(),r=x&&recordStatus(x)
+    root.replaceChildren()
+    for(const [label,value] of [['采样状态',objectState(r)],['当前入方向带宽',r?.bps!=null?rate(r.bps/1e6,'Mbps'):'—'],['当前包速率',rate(r?.pps,'pps')],['命中 / 丢包速率',r?.hits_pps!=null?rate(r.hits_pps,'pps')+' / '+rate(r.drops_pps,'pps'):'—'],['最新发布比较',r?versionLabel(telemetry.latest,r.latest_match):'未知'],['在线版本比较',r?versionLabel(telemetry.active,r.active_match):'未知']]){
+      const box=create('div',label);box.append(create('b',value));root.append(box)
+    }
+    const origin=x&&catalog.template_sources?.[x.id]
+    el('runtime-detail').textContent=x?('最近复用模板：'+templateLabel(r,x)+(origin?' · '+({merge:'合并',replace:'替换',new:'由模板新建'}[origin.mode])+' · '+stamp(origin.at):'')+(r?.sample?' · 最近样本 '+stamp(r.sample.t)+' · '+modeLabels[r.sample.mode]+'模式':'')):'请先保存对象。'
+  }
+  function renderInventory(){
+    const allRows=catalog.objects.map(x=>({x,r:recordStatus(x)}))
+    const root=el('inventory-summary');root.replaceChildren()
+    for(const [label,value] of [['已配置',allRows.length],['实时采样',telemetry?.revision===catalog.revision?allRows.filter(v=>v.r?.telemetry==='fresh').length:'—'],['持续异常对象',telemetry?.revision===catalog.revision?allRows.filter(v=>v.r?.active_events).length:'—'],['在线规则一致',telemetry?.revision===catalog.revision?allRows.filter(v=>v.r?.active_match==='match').length:'—']]){
+      const box=create('div',label);box.append(create('b',String(value)));root.append(box)
+    }
+    const q=el('inventory-search').value.trim().toLowerCase(),filter=el('inventory-filter').value,sort=el('inventory-sort').value
+    const rows=allRows.filter(({x,r})=>(x.name+' '+x.cidr).toLowerCase().includes(q)&&(
+      filter==='all'||filter==='event'&&r?.active_events>0||filter==='fresh'&&r?.telemetry==='fresh'||
+      filter==='missing'&&r&&r.telemetry!=='fresh'||filter==='changed'&&r&&r.active_match!=='match'))
+    rows.sort((a,b)=>sort==='name'?a.x.name.localeCompare(b.x.name,'zh-CN'):sort==='bps'||sort==='pps'?
+      (b.r?.[sort]??-1)-(a.r?.[sort]??-1):(b.r?.active_events||0)-(a.r?.active_events||0))
+    table('#d-inventory-table',['对象 / 地址','运行状态','实时带宽','实时包速率','异常事件','最近复用模板','最新发布','在线确认','操作'],rows.map(({x,r})=>[
+      x.name+' · '+x.cidr,objectState(r)+(r?.sample&&r.telemetry==='fresh'?' · '+modeLabels[r.sample.mode]:''),r?.bps!=null?rate(r.bps/1e6,'Mbps'):'—',rate(r?.pps,'pps'),r?String(r.active_events):'—',
+      templateLabel(r,x),r?versionLabel(telemetry.latest,r.latest_match):'未知',r?versionLabel(telemetry.active,r.active_match):'未知',
+      [['配置',()=>{setInventory(false);edit(x)}],['监控',()=>page('monitor',{id:'obj_'+x.id,cidr:x.cidr,name:x.name})]]
+    ]))
+    el('inventory-status').textContent=telemetry?.revision===catalog.revision?'采样截至 '+stamp(telemetry.now)+' · '+rows.length+' / '+allRows.length+' 个对象':'运行状态待获取，若目录已变化请刷新。'
+  }
+  function setInventory(value){
+    inventory=value&&objects()
+    el('inventory').hidden=!inventory
+    el('work').hidden=inventory
+    el('inventory-toggle').setAttribute('aria-expanded',String(inventory))
+    el('inventory-toggle').textContent=inventory?'返回配置':'对象清单'
+    el('list-toggle').hidden=inventory
+    if(inventory)renderInventory()
+  }
+  el('inventory-toggle').onclick=()=>{if(canLeave()){if(dirty)edit(current());setInventory(!inventory)}}
+  el('inventory-back').onclick=()=>setInventory(false)
+  for(const id of ['inventory-search','inventory-filter','inventory-sort'])el(id).oninput=renderInventory
+  function stopTelemetry(){
+    telemetryActive=false;telemetrySerial++;clearTimeout(telemetryTimer)
+  }
+  async function pollTelemetry(){
+    clearTimeout(telemetryTimer)
+    const serial=++telemetrySerial
+    if(!telemetryActive||!catalog||!objects())return
+    try{
+      const r=await api('defense/object-status',{})
+      if(!telemetryActive||serial!==telemetrySerial||!objects())return
+      telemetry=r.revision===catalog.revision?r:null
+    }catch(e){
+      if(serial!==telemetrySerial)return
+      telemetry=null
+    }
+    if(telemetryActive&&objects()&&serial===telemetrySerial){
+      updateStatusUI()
+      telemetryTimer=setTimeout(pollTelemetry,5000)
+    }
+  }
+  function startTelemetry(){telemetryActive=true;telemetry=null;updateStatusUI();pollTelemetry()}
   function showList(){
     const query=el('search').value.trim().toLowerCase()
     const records=catalog[kind].filter(x=>(x.name+' '+(x.cidr||'')).toLowerCase().includes(query))
@@ -176,11 +315,15 @@ const defenseView = (() => {
       const b=create('button')
       b.setAttribute('aria-pressed',String(selected===x.id))
       b.append(create('span',x.name))
-      if(objects())b.append(create('small',x.cidr))
+      if(objects()){
+        b.dataset.object=x.id
+        b.append(create('small',x.cidr),create('small','待获取','d-object-state'),create('small','当前流量 —','d-object-rate'),create('small','','d-object-version'))
+      }
       b.append(create('small',x.policy.acl.length+' 条名单 · '+x.policy.limits.length+' 条限速'+(x.policy.discard?.length?' · '+x.policy.discard.length+' 项协议规则':'')+(x.policy.tcp?' · TCP 会话':'')))
       b.onclick=()=>{if(x.id!==selected && canLeave())edit(x)}
       list.append(b)
     }
+    if(objects())updateStatusUI()
   }
   function countDiscards(){
     const n=el('discards').querySelectorAll('input:checked').length
@@ -302,9 +445,10 @@ const defenseView = (() => {
     el('apply-btn').disabled=true
     el('apply').hidden=!admin || !objects() || !catalog.templates.length
     showList()
+    if(telemetryActive&&objects())pollTelemetry()
   }
   function edit(record,policy=blank()){
-    selected=record?.id||''
+    selected=record?.id||'';sourceTemplate=null
     for(const k of ['objects','templates'])el(k).setAttribute('aria-pressed',String(kind===k))
     el('search').placeholder=objects()?'搜索名称或地址':'搜索模板'
     el('add').textContent='＋ 新建'+type()
@@ -338,6 +482,9 @@ const defenseView = (() => {
   }
   function switchTo(next,id){
     kind=next
+    setInventory(false)
+    el('inventory-toggle').hidden=!objects()
+    if(objects()){telemetryActive=true;telemetry=null}else stopTelemetry()
     el('search').value=''
     edit(catalog[kind].find(x=>x.id===id)||catalog[kind][0])
   }
@@ -363,7 +510,7 @@ const defenseView = (() => {
     })
   }
   async function change(op,target,item){
-    return api('defense/change',{op,kind:target,item,revision:catalog.revision})
+    return api('defense/change',{op,kind:target,item,revision:catalog.revision,...(op==='save'&&target==='objects'&&sourceTemplate?{source_template:sourceTemplate}:{})})
   }
   el('refresh').onclick=()=>{if(canLeave())load()}
   for(const tab of ['objects','templates'])el(tab).onclick=()=>{
@@ -417,7 +564,7 @@ const defenseView = (() => {
     const before=flatten(readPolicy()),after=flatten(incoming),rows=[]
     for(const key of new Set([...before.keys(),...after.keys()]))if(before.get(key)!==after.get(key))
       rows.push([!before.has(key)?'新增':!after.has(key)?'移除':'修改',key,before.get(key)??'—',after.get(key)??'—'])
-    pendingTemplate={policy:incoming,name:t.name}
+    pendingTemplate={policy:incoming,name:t.name,id:t.id,mode:el('method').value}
     el('apply-summary').textContent=t.name+' · '+(el('method').value==='replace'?'替换全部策略':'合并并保留已有策略')+' · '+rows.length+' 项变更。仅应用到编辑器，保存草稿后才写入。'
     table('#d-apply-diff',['变更','规则','当前','应用后'],rows)
     el('apply-dialog').showModal()
@@ -427,16 +574,20 @@ const defenseView = (() => {
   el('apply-confirm').onclick=()=>{
     if(!pendingTemplate)return
     putPolicy(pendingTemplate.policy)
+    sourceTemplate={id:pendingTemplate.id,mode:pendingTemplate.mode}
     setDirty()
     notice('已应用“'+pendingTemplate.name+'”，请核对并保存草稿')
     el('apply-dialog').close()
   }
   el('create-from').onclick=()=>{
-    const policy=current().policy
+    const template=current(),policy=template.policy
     kind='objects'
+    el('inventory-toggle').hidden=false
+    telemetryActive=true
     setNav('defense')
     el('search').value=''
     edit(null,policy)
+    sourceTemplate={id:template.id,mode:'new'}
     setDirty()
     el('name').focus()
   }
@@ -470,24 +621,26 @@ const defenseView = (() => {
     dialog.showModal()
   }
   el('dismiss').onclick=()=>dialog.close()
-  el('copy').onclick=()=>{
+  el('copy').onclick=()=>copyPolicy('all')
+  el('module-copy').onclick=()=>copyPolicy(protocol)
+  function copyPolicy(group){
     const {acl,limits,tcp,discard}=readPolicy()
     if(!acl.length&&!limits.length&&!tcp&&!discard.length)return notice('请先配置策略')
     const choices=el('choices')
     choices.replaceChildren()
-    function choice(index,summary){
+    function choice(index,summary,selected){
       const cb=create('input')
       cb.type='checkbox'
-      cb.checked=true
+      cb.checked=selected
       cb.value=index
       const label=create('label')
       label.append(cb,create('span',summary))
       choices.append(label)
     }
-    acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr))
-    limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · ')))
-    discard.forEach(key=>choice('discard-'+key,'丢弃 · '+discards[key]))
-    if(tcp)choice('tcp','TCP 会话管理及连接限制')
+    acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr,group==='all'||group==='general'))
+    limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · '),group==='all'||groupBySelector[r.selector]===group))
+    discard.forEach(key=>choice('discard-'+key,'丢弃 · '+discards[key],group==='all'||groupBySelector[key]===group))
+    if(tcp)choice('tcp','TCP 会话管理及连接限制',group==='all'||group==='tcp')
     el('template-name').value=''
     openDialog(true)
     el('template-name').focus()
@@ -542,14 +695,15 @@ const defenseView = (() => {
   }
   return {open(next='objects'){
     if(busy)return false
-    if(!catalog){kind=next;load();return true}
+    if(!catalog){kind=next;telemetryActive=next==='objects';load();return true}
     if(next!==kind){
       if(!canLeave())return false
       switchTo(next)
-    }
+    }else if(objects())startTelemetry()
     return true
   },leave(){
     if(!canLeave())return false
+    stopTelemetry()
     if(dirty)edit(current())
     return true
   }}

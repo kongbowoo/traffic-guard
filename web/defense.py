@@ -3,6 +3,7 @@ import ipaddress
 import json
 import re
 import secrets
+import time
 
 SELECTORS = (
     "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
@@ -117,6 +118,10 @@ def read(c):
         for item in document[kind]:
             item["policy"].setdefault("acl", [])
             item["policy"].setdefault("discard", [])
+    # Optional provenance metadata lives outside object records, so older
+    # catalogs and older binaries can still read/export the same policies.
+    sources = document.get("template_sources", {})
+    document["template_sources"] = {o["id"]:sources[o["id"]] for o in document["objects"] if o["id"] in sources}
     return dict(revision=row["revision"], **document)
 
 
@@ -135,6 +140,15 @@ def change(c, data):
     kind, op = data["kind"], data["op"]
     require(kind in ("objects", "templates") and op in ("save", "delete"), "未知操作")
     items = catalog[kind]
+    source = data.get("source_template")
+    provenance = None
+    if source is not None:
+        require(kind=="objects" and op=="save", "仅保存对象时可记录模板来源")
+        fields(source, ("id", "mode"))
+        require(source["mode"] in ("merge", "replace", "new"), "模板应用方式无效")
+        template = next((t for t in catalog["templates"] if t["id"]==source["id"]), None)
+        require(template is not None, "来源模板不存在，请刷新配置")
+        provenance = dict(id=template["id"], name=template["name"], mode=source["mode"], at=int(time.time()))
     item = data["item"]
     require(isinstance(item, dict), "缺少配置")
     key = item["id"]
@@ -143,6 +157,8 @@ def change(c, data):
     if op == "delete":
         require(existing is not None, "记录已不存在")
         items.remove(existing)
+        if kind=="objects":
+            catalog["template_sources"].pop(key,None)
     else:
         validate_item(item, kind)
         require(not key or existing is not None, "记录已不存在")
@@ -155,6 +171,8 @@ def change(c, data):
             require(all(x["cidr"] != item["cidr"] for x in items), "该 IP 或网段已配置")
         items.append(item)
         items.sort(key=lambda x: x["name"])
+        if provenance is not None:
+            catalog["template_sources"][item["id"]] = provenance
     require(len(catalog["objects"]) <= 32, "最多可保存 32 个防护对象")
     require(len(catalog["templates"]) <= 64, "最多可保存 64 个模板")
     require(sum(len(x["policy"]["limits"]) for x in catalog["objects"]) <= 128,
@@ -172,6 +190,32 @@ def change(c, data):
     return dict(revision=revision+1, selected=item["id"], **catalog)
 
 
+def object_lines(obj, lanes=None):
+    validate_item(obj, "objects")
+    key = "obj_" + obj["id"]
+    require(re.fullmatch("obj_[a-f0-9]{16}", key), "对象标识无效")
+    lines = ["", "# " + obj["name"], f'object {key} {obj["cidr"]}']
+    policy = obj["policy"]
+    for entry in policy["acl"]:
+        lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
+    for selector in policy["discard"]:
+        lines.append(f'discard {key} {selector}')
+    for rule in policy["limits"]:
+        rate = rule["rate"]
+        if lanes is not None:
+            require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,
+                    f'{obj["name"]} 的 {rule["selector"]} 限速过低，无法分配给 {lanes} 个工作核')
+        lines.append(f'limit {key} {rule["selector"]} {rule["scope"]} {rule["unit"]} {rate}')
+    tcp = policy["tcp"]
+    if tcp is not None:
+        lines.append(f'tcp_session {key} {tcp["mode"]} {tcp["syn"]} {tcp["idle"]} {tcp["close"]}')
+        for metric in ("new", "concurrent"):
+            for scope in SCOPES:
+                if scope in tcp[metric]:
+                    lines.append(f'tcp_{metric} {key} {scope} {tcp[metric][scope]}')
+    return lines
+
+
 def export(c, data):
     catalog = read(c)
     check_revision(data, catalog["revision"])
@@ -179,25 +223,5 @@ def export(c, data):
     require(catalog["objects"], "请先保存防护对象")
     lines = [f'# TrafficGuard revision {catalog["revision"]}, RX workers {lanes}']
     for obj in catalog["objects"]:
-        validate_item(obj, "objects")
-        key = "obj_" + obj["id"]
-        require(re.fullmatch("obj_[a-f0-9]{16}", key), "对象标识无效")
-        lines += ["", "# " + obj["name"], f'object {key} {obj["cidr"]}']
-        policy = obj["policy"]
-        for entry in policy["acl"]:
-            lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
-        for selector in policy["discard"]:
-            lines.append(f'discard {key} {selector}')
-        for rule in policy["limits"]:
-            rate = rule["rate"]
-            require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,
-                    f'{obj["name"]} 的 {rule["selector"]} 限速过低，无法分配给 {lanes} 个工作核')
-            lines.append(f'limit {key} {rule["selector"]} {rule["scope"]} {rule["unit"]} {rate}')
-        tcp = policy["tcp"]
-        if tcp is not None:
-            lines.append(f'tcp_session {key} {tcp["mode"]} {tcp["syn"]} {tcp["idle"]} {tcp["close"]}')
-            for metric in ("new", "concurrent"):
-                for scope in SCOPES:
-                    if scope in tcp[metric]:
-                        lines.append(f'tcp_{metric} {key} {scope} {tcp[metric][scope]}')
+        lines.extend(object_lines(obj, lanes))
     return {"config": "\n".join(lines) + "\n", "revision": catalog["revision"]}

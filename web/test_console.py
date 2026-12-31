@@ -54,6 +54,7 @@ class Console(unittest.TestCase):
     def test_permissions(self):
         self.post("report", 401, span=900)
         self.post("defense", 401)
+        self.post("defense/object-status",401)
         self.post("dashboard",401)
         self.post("resources",401)
         self.post("login", 403, origin="https://example.org")
@@ -64,6 +65,7 @@ class Console(unittest.TestCase):
         self.post("login", name="reader", password=self.secret)
         self.assertEqual(self.post("report", span=900)["users"], [])
         self.assertEqual(self.post("defense")["objects"], [])
+        self.assertEqual(self.post("defense/object-status")["objects"],[])
         self.assertEqual(self.post("adaptive")["objects"], [])
         self.assertEqual(self.post("dashboard")["totals"]["windows"],0)
         self.assertIsNone(self.post("resources")["latest"])
@@ -317,6 +319,54 @@ class Console(unittest.TestCase):
         save(dict(obj, cidr="192.0.2.1", name="超过上限",
                   policy=dict(policy, limits=rules[:9])), revision=1)
         self.assertEqual(self.post("defense")["revision"], 1)
+
+    def test_object_inventory_live_state_and_provenance(self):
+        self.post("login",name="admin",password=self.secret)
+        policy=dict(limits=[dict(selector="syn",scope="object",unit="pps",rate=100)],acl=[],tcp=None)
+        template=self.post("defense/change",revision=0,kind="templates",op="save",
+                           item=dict(id="",name="TCP基础",policy=policy))["templates"][0]
+        item=dict(id="",name="入口",cidr="192.0.2.1",policy=policy)
+        self.post("defense/change",400,revision=1,kind="objects",op="save",item=item,source_template={"id":"missing","mode":"merge"})
+        result=self.post("defense/change",revision=1,kind="objects",op="save",item=item,
+                         source_template={"id":template["id"],"mode":"replace"})
+        obj=result["objects"][0]
+        self.assertEqual(result["template_sources"][obj["id"]]["name"],"TCP基础")
+        second=self.post("defense/change",revision=2,kind="objects",op="save",
+                         item=dict(id="",name="备用",cidr="198.51.100.1",policy=policy))
+        self.post("defense/release",op="publish",revision=0,draft=3,lanes=1,reason="初始版本")
+        now=int(time.time())
+        status=app.DATA/(app.releases.FILE+".status")
+        status.write_text(f"TG-DEFENSE-STATUS 1 {now} 1 1 1 applied")
+        key="obj_"+obj["id"]
+        other=next(x for x in second["objects"] if x["id"]!=obj["id"])
+        with app.db() as c:
+            app.monitor.append(c,[[[now,key,obj["cidr"],"monitor",2,100,2000,4,0,4,0,0,0,0]],
+               [[now-20,"obj_"+other["id"],other["cidr"],"enforce",1,200,3000,5,5,5,0,0,0,0]]])
+        r=self.post("defense/object-status")
+        by_id={x["id"]:x for x in r["objects"]}
+        self.assertEqual((r["latest"],r["active"]),(1,1))
+        self.assertEqual((by_id[obj["id"]]["pps"],by_id[obj["id"]]["bps"]),(50,8000))
+        self.assertEqual(by_id[obj["id"]]["active_events"],1)
+        self.assertEqual(by_id[obj["id"]]["active_match"],"match")
+        self.assertEqual(by_id[other["id"]]["telemetry"],"stale")
+        self.assertIsNone(by_id[other["id"]]["pps"])
+        obj["policy"]["limits"][0]["rate"]=200
+        self.post("defense/change",revision=3,kind="objects",op="save",item=obj)
+        self.post("defense/change",revision=4,kind="templates",op="delete",item={"id":template["id"]})
+        changed=next(x for x in self.post("defense/object-status")["objects"] if x["id"]==obj["id"])
+        self.assertEqual((changed["latest_match"],changed["active_match"]),("different","different"))
+        self.assertEqual(changed["template"]["name"],"TCP基础")
+        self.assertFalse(changed["template"]["exists"])
+        # An ID with a changed address must not inherit previous telemetry.
+        obj["cidr"]="203.0.113.7/32"
+        self.post("defense/change",revision=5,kind="objects",op="save",item=obj)
+        status.write_text(f"TG-DEFENSE-STATUS 1 {now-20} 1 1 1 applied")
+        changed=next(x for x in self.post("defense/object-status")["objects"] if x["id"]==obj["id"])
+        self.assertEqual(changed["telemetry"],"missing")
+        self.assertEqual(changed["active_events"],0)
+        self.assertEqual(changed["active_match"],"unknown")
+        self.assertEqual(changed["latest_match"],"different")
+        self.assertEqual(self.post("defense/releases")["revision"],1)
 
     def test_protocol_policy_export_and_release(self):
         import copy
