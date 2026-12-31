@@ -19,7 +19,7 @@ async function api(path,data){
     if(state) location.reload()
     if(path==='report') return null
   }
-  if(!r.ok && (path.startsWith('defense')||path.startsWith('monitor')||path.startsWith('incidents')||path.startsWith('adaptive')||path==='dashboard'||path==='resources')){
+  if(!r.ok && (path.startsWith('defense')||path.startsWith('monitor')||path.startsWith('incidents')||path.startsWith('adaptive')||path==='dashboard'||path==='resources'||path==='audit')){
     const data=await r.json()
     throw Error(data.error || '操作失败，请检查权限和配置参数')
   }
@@ -45,10 +45,10 @@ function page(name,context){
   const section=name==='templates'?'defense':name==='blocks'?'monitor':name
   const fromDefense=['defense','templates'].includes(activePage)
   if(section==='defense'){
-    if(!defenseView.open(name==='templates'?'templates':'objects'))return
+    if(!defenseView.open(name==='templates'?'templates':'objects',context))return
   }else if(fromDefense&&!defenseView.leave())return
   const views={monitor:monitorView,incidents:incidentView,releases:releaseView,adaptive:adaptiveView,
-               overview:overviewView,hits:hitsView,resources:resourceView}
+               overview:overviewView,hits:hitsView,resources:resourceView,effectiveness:effectView,audit:auditView}
   for(const [key,view] of Object.entries(views))if(key!==section)view.close()
   all('main > .workspace > section').forEach(el=>el.hidden=el.id!==section)
   $('#monitor').classList.toggle('blocks-only',name==='blocks')
@@ -198,7 +198,7 @@ async function refresh(){
 }
 $('#span').onchange=refresh
 $('#logout').onclick=async()=>{await api('logout',{});location.reload()}
-for(const form of all('form:not(#d-editor):not(#d-dialog-form):not(#m-block):not(#i-ack):not(#r-form):not(#r-rollback):not(#a-form)'))form.onsubmit=async e=>{
+for(const form of all('form:not(#d-editor):not(#d-dialog-form):not(#m-block):not(#i-ack):not(#r-form):not(#r-rollback):not(#a-form):not(#i-block-form)'))form.onsubmit=async e=>{
   e.preventDefault()
   const d=Object.fromEntries(new FormData(form))
   for(const k of ['enabled','threshold','refresh','days'])if(k in d)d[k]=Number(d[k])

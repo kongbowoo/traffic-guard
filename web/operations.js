@@ -5,7 +5,7 @@ function opCard(root,label,value){
 }
 const incidentView=(()=>{
   const e=id=>$('#i-'+id)
-  let active=false,timer,serial=0,offset=0,view,selected
+  let active=false,timer,serial=0,offset=0,view,selected,selectedRow,blockTarget,blocking=false
   const states={active:'持续观察',quiet:'已恢复',interrupted:'采集不连续'}
   const causes={rate_hits:'限速',acl_hits:'静态黑名单',block_hits:'临时黑名单',tcp_hits:'TCP 会话',protocol_hits:'协议规则丢弃',state_miss:'状态资源不足'}
   const featureNames={tcp_syn:'TCP SYN',tcp_syn_ack:'TCP SYN-ACK',tcp_ack_only:'TCP 无载荷 ACK',tcp_other:'其他 TCP',tcp_malformed:'TCP 畸形',tcp_frag:'TCP 分片',dns_query:'DNS Query 特征',dns_reply:'DNS Reply 特征',dns_short:'DNS 短报文',udp_443:'UDP/443 端口特征',udp_frag:'UDP 分片',udp_other:'其他 UDP',icmp:'ICMP',other:'其他 IP'}
@@ -24,10 +24,13 @@ const incidentView=(()=>{
     table('#i-features',['报文特征','全部命中 · 包','限速 / TCP 证据 · 包'],(a.features||[]).map(f=>[featureNames[f.kind]||f.kind,fmt(f.hits),fmt(f.diagnostic)]))
     e('coverage').textContent=a.available?'Top 10 保守覆盖率 '+percent(a.source_coverage):'暂无源证据'
     dashBars(e('source-bars'),(a.sources||[]).map(x=>[x.ip+' · 命中下界',x.hits,'bar-warn']),'暂无源地址证据')
-    table('#i-sources',['排名','源 IPv4','至少命中 · 包','至少命中 · MB','实际丢包下界','占事件命中下界'],(a.sources||[]).map((x,i)=>[i+1,x.ip,fmt(x.hits),fmt(x.bytes/1e6),fmt(x.drops),percent(x.share)]))
+    table('#i-sources',['排名','源 IPv4','至少命中 · 包','至少命中 · MB','实际丢包下界','占事件命中下界','处置'],(a.sources||[]).map((x,i)=>[i+1,x.ip,fmt(x.hits),fmt(x.bytes/1e6),fmt(x.drops),percent(x.share),
+      state.user.role==='admin'&&r.can_block?[['临时封禁',()=>showBlock(r,x)]]:'—']))
   }
   function detail(r){
-    selected=r.id;e('detail').hidden=false
+    selected=r.id;selectedRow=r;e('detail').hidden=false
+    e('actions').hidden=state.user.role!=='admin'
+    e('adjust').hidden=!r.managed
     e('title').textContent=r.name+' · '+r.cidr
     e('info').replaceChildren();e('causes').replaceChildren()
     for(const [k,v] of [['事件状态',states[r.status]],['处置模式',r.mode==='enforce'?'执行':'观察'],['首次窗口起点',stamp(r.started)],['最后异常窗口',stamp(r.last_hit)],['峰值带宽 Mbps',fmt(r.peak_bps/1e6)],['峰值包速率 pps',fmt(r.peak_pps)],['策略命中 · 包',fmt(r.hits)],['实际丢包 · 包',fmt(r.drops)],['异常窗口数',fmt(r.windows)],['异常窗口入方向报文',fmt(r.packets)],['异常窗口入方向 MB',fmt(r.bytes/1e6)],['最后采样',stamp(r.last_seen)]])opCard(e('info'),k,v)
@@ -75,6 +78,33 @@ const incidentView=(()=>{
     }catch(err){if(active&&id===serial)e('summary').textContent=err.message}
     if(active&&id===serial)timer=setTimeout(refresh,Math.max(15,state?.settings.refresh||5)*1000)
   }
+  function showBlock(r,x){
+    if(blocking)return
+    blockTarget={id:r.id,src:x.ip}
+    e('block-form').reset()
+    e('block-summary').textContent=r.name+' · '+r.cidr+' · 源 '+x.ip+' · 事件命中下界 '+fmt(x.hits)+' 包'
+    e('block-error').textContent=''
+    e('block-dialog').showModal()
+  }
+  e('block-cancel').onclick=()=>{if(!blocking)e('block-dialog').close()}
+  e('block-dialog').addEventListener('cancel',ev=>{if(blocking)ev.preventDefault()})
+  e('block-form').onsubmit=async ev=>{
+    ev.preventDefault()
+    if(blocking||!blockTarget)return
+    blocking=true;e('block-confirm').disabled=true;e('block-cancel').disabled=true
+    try{
+      const form=e('block-form').elements
+      const result=await api('incidents/block',{...blockTarget,minutes:Number(form.minutes.value),reason:form.reason.value})
+      e('block-dialog').close()
+      notice('已提交临时名单 · 版本 '+result.revision+'，等待数据面同步')
+      await refresh()
+    }catch(err){e('block-error').textContent=err.message}
+    finally{blocking=false;e('block-confirm').disabled=false;e('block-cancel').disabled=false}
+  }
+  e('adjust').onclick=()=>{
+    if(selectedRow?.managed)page('defense',{id:selectedRow.object_id,cidr:selectedRow.cidr,name:selectedRow.name,event:selectedRow.id})
+  }
+  e('action-history').onclick=()=>{if(selectedRow)page('audit',{event:selectedRow.id})}
   e('refresh').onclick=refresh
   for(const k of ['object','status','span'])e(k).onchange=()=>{offset=0;refresh()}
   e('prev').onclick=()=>{offset=Math.max(0,offset-50);refresh()}
@@ -112,7 +142,7 @@ const releaseView=(()=>{
     if(!input.dataset.edited && r.lanes)input.value=r.lanes
     table('#r-history',['版本','草稿版本','时间','操作者','原因','操作'],v.history.map(h=>[
       h.revision+(h.rollback_of?'（回滚 '+h.rollback_of+'）':''),h.catalog_revision,stamp(h.created),h.actor,h.reason,
-      admin?[['回滚至此版本',()=>{target=h.revision;e('target').textContent='回滚至版本 '+target;e('rollback').reset();e('dialog').showModal()}]]:'只读'
+      [['效果分析',()=>page('effectiveness',{revision:h.revision})],...(admin?[['回滚至此版本',()=>{target=h.revision;e('target').textContent='回滚至版本 '+target;e('rollback').reset();e('dialog').showModal()}]]:[])]
     ]))
   }
   async function refresh(){

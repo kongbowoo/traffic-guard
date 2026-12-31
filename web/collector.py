@@ -10,6 +10,7 @@ from contextlib import closing
 import storage
 import monitor
 import hoststats
+import audit
 from policy import Policy
 
 MAX_PENDING = 86400
@@ -35,6 +36,7 @@ def prune(c):
     storage.expire(c,now,days)
     monitor.prune(c,now,days)
     hoststats.prune(c,now)
+    audit.prune(c,now)
 
 
 def spool(data):

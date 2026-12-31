@@ -63,6 +63,8 @@ jobs:
           node --check web/monitor.js
           node --check web/operations.js
           node --check web/adaptive.js
+          node --check web/dashboard.js
+          node --check web/p1.js
       - name: Build C policy library
         run: |
           mkdir -p build

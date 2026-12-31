@@ -249,3 +249,10 @@ nav{gap:14px;min-height:calc(100vh - 64px);max-height:100vh;overflow:auto}
   .release-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:420px){header{padding:10px 12px;gap:8px}.account-tools{gap:6px}.brand{font-size:17px}.account-tools button{padding:6px 8px}#account{font-size:12px}}
+
+.audit-data{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;padding:14px;background:#f3f6f9;border:1px solid #dce5ed;border-radius:6px;font-size:12px;line-height:1.5}
+#au-cards>div,#v-cards>div{min-width:0;overflow-wrap:anywhere}
+#i-block-dialog form{display:grid;gap:12px;max-width:100%;margin:0}
+#i-block-dialog form label{min-width:0}
+#i-block-error{color:#b13d42}
+#d-event-context{overflow-wrap:anywhere}

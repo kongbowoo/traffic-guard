@@ -161,12 +161,16 @@ def report(c, data, now=None):
         clauses.append("(outcome='interrupted' OR (ended IS NULL AND last_seen<?))");args.append(cutoff)
     where=" AND ".join(clauses)
     rows=[dict(r) for r in c.execute("SELECT incidents.*,incident_evidence.document AS evidence,incident_adaptive.document AS adaptive_evidence FROM incidents LEFT JOIN incident_evidence ON incidents.id=incident_evidence.incident_id LEFT JOIN incident_adaptive ON incidents.id=incident_adaptive.incident_id WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
-    names={"obj_"+o["id"]:o["name"] for o in defense.read(c)["objects"]}
+    catalog=defense.read(c)["objects"]
+    names={"obj_"+o["id"]:o["name"] for o in catalog}
+    managed={("obj_"+o["id"],o["cidr"]) for o in catalog}
     objects=[dict(id=k,name=v) for k,v in names.items()]
     objects += [dict(id=r["object_id"],name=r["object_id"]) for r in
                 c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500") if r["object_id"] not in names]
     for r in rows:
         r["name"]=names.get(r["object_id"],r["object_id"])
+        r["managed"]=(r["object_id"],r["cidr"]) in managed
+        r["can_block"]=r["managed"] and r["ended"] is None and r["last_seen"]>=cutoff and r["last_hit"]>=cutoff
         r["status"]=r["outcome"] or ("active" if r["last_seen"]>=cutoff else "interrupted")
         doc=r.pop("evidence")
         r["analysis"]=attack_analysis.report(r,json.loads(doc) if doc else None)

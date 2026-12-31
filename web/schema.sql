@@ -60,3 +60,18 @@ CREATE TABLE IF NOT EXISTS host_samples(
  t BIGINT PRIMARY KEY,cpu_pct DOUBLE PRECISION,cpu_count INTEGER,
  mem_total BIGINT,mem_used BIGINT,disk_total BIGINT,disk_used BIGINT,
  load1 DOUBLE PRECISION,uptime BIGINT);
+
+-- Successful operator mutations, committed in the same transaction.
+CREATE TABLE IF NOT EXISTS operation_audit(
+ id TEXT PRIMARY KEY, t BIGINT NOT NULL, actor TEXT NOT NULL,
+ action TEXT NOT NULL, target TEXT NOT NULL, event_id TEXT,
+ detail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS audit_recent ON operation_audit(t DESC,id DESC);
+CREATE INDEX IF NOT EXISTS audit_event ON operation_audit(event_id,t DESC,id DESC);
+CREATE INDEX IF NOT EXISTS audit_action ON operation_audit(action,t DESC,id DESC);
+-- First observed positive all-worker confirmation, not a per-packet version tag.
+CREATE TABLE IF NOT EXISTS release_confirmation(
+ revision BIGINT PRIMARY KEY, observed BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS temporary_block_event(
+ object_id TEXT NOT NULL,src TEXT NOT NULL,event_id TEXT NOT NULL,expires BIGINT NOT NULL,
+ PRIMARY KEY(object_id,src));

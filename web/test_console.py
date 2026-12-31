@@ -23,7 +23,7 @@ class Console(unittest.TestCase):
                           (json.dumps({"templates": [], "objects": []}),))
                 c.execute("UPDATE block_state SET revision=0 WHERE id=1")
                 c.execute("UPDATE defense_release_state SET revision=0 WHERE id=1")
-                for table in ["incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts","host_samples",*(t[0] for t in app.storage.TIERS)]:
+                for table in ["temporary_block_event","operation_audit","release_confirmation","incident_adaptive","adaptive_models","adaptive_profiles","incident_evidence","incident_cursor","incidents","defense_releases","object_samples","object_m1","temporary_blocks","users","sessions","rules","samples","alerts","host_samples",*(t[0] for t in app.storage.TIERS)]:
                     c.execute("DELETE FROM "+table)
         with app.db() as c:
             c.execute("INSERT INTO users VALUES('admin',?,'admin',1)", (app.password(self.secret),))
@@ -57,6 +57,8 @@ class Console(unittest.TestCase):
         self.post("defense/object-status",401)
         self.post("dashboard",401)
         self.post("resources",401)
+        self.post("audit",401)
+        self.post("defense/effectiveness",401)
         self.post("login", 403, origin="https://example.org")
         self.post("login", name="admin", password=self.secret)
         self.post("user", 400, name="admin", role="viewer", enabled=1, password="")
@@ -69,7 +71,8 @@ class Console(unittest.TestCase):
         self.assertEqual(self.post("adaptive")["objects"], [])
         self.assertEqual(self.post("dashboard")["totals"]["windows"],0)
         self.assertIsNone(self.post("resources")["latest"])
-        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","defense/release-preview","adaptive/change"):
+        self.assertEqual(self.post("defense/effectiveness")["history"],[])
+        for action in ("audit","incidents/block","user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","defense/release-preview","adaptive/change"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
@@ -135,6 +138,89 @@ class Console(unittest.TestCase):
             hoststats.append(c,(t-hoststats.RETENTION-1,None,None,None,None,None,None,None,None))
             hoststats.prune(c,t)
             self.assertEqual(c.execute("SELECT count(*) n FROM host_samples").fetchone()["n"],2)
+
+    def test_p1_response_and_audit(self):
+        self.post("login",name="admin",password=self.secret)
+        obj=dict(id="",name="联动对象",cidr="192.0.2.0/24",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)["objects"][0]
+        key="obj_"+obj["id"]
+        t=int(time.time())-2
+        ev=dict(hit_bytes=400,features=[5]+[0]*13,signals=[5]+[0]*13,sources=[["203.0.113.7",4,320,0]])
+        with app.db() as c:
+            app.monitor.append(c,[[[t,key,obj["cidr"],"monitor",1,100,8000,5,0,5,0,0,0,0,ev]]])
+        incident=self.post("incidents")["rows"][0]
+        self.assertTrue(incident["managed"])
+        self.assertTrue(incident["can_block"])
+        req=dict(id=incident["id"],src="203.0.113.7",minutes=5,reason="测试人工处置")
+        self.post("incidents/block",400,**dict(req,src="203.0.113.99"))
+        self.post("incidents/block",400,**dict(req,minutes=0))
+        self.assertFalse(self.post("monitor")["blocks"])
+        from unittest.mock import patch
+        with patch.object(app.audit,"record",side_effect=app.sqlite3.OperationalError("test audit unavailable")):
+            self.post("incidents/block",503,**req)
+        self.assertFalse(self.post("monitor")["blocks"])
+        self.post("incidents/block",**req)
+        self.post("incidents/block",409,**req)
+        b=self.post("monitor")["blocks"][0]
+        self.assertEqual((b["object_id"],b["cidr"],b["src"]),(key,obj["cidr"],req["src"]))
+        self.post("monitor/block",op="remove",object=key,src=req["src"])
+        obj["policy"]["limits"]=[dict(selector="syn",scope="object",unit="pps",rate=100)]
+        self.post("defense/change",revision=1,kind="objects",op="save",item=obj,event=incident["id"])
+        self.post("incidents/ack",id=incident["id"],note="已研判")
+        self.post("defense/change",400,revision=2,kind="objects",op="save",item=dict(obj,cidr="198.51.100.0/24"),event=incident["id"])
+        linked=self.post("audit",event=incident["id"],span=604800)["rows"]
+        self.assertEqual({r["action"] for r in linked},{"block.add","block.remove","object.save","incident.review"})
+        self.assertEqual(len(linked),4)
+        self.assertEqual(len(self.post("audit",action="block.add")["rows"]),1)
+        self.post("user",name="audited-reader",role="viewer",enabled=1,password="secret-only-for-test")
+        user_records=self.post("audit",action="user.change")["rows"]
+        self.assertTrue(user_records[0]["detail"]["password_changed"])
+        self.assertNotIn("secret-only-for-test",json.dumps(user_records))
+        self.post("audit",400,action="invalid")
+        self.post("audit",400,offset=-1)
+        with app.db() as c:
+            c.execute("UPDATE incidents SET last_seen=?,last_hit=? WHERE id=?",(t-60,t-60,incident["id"]))
+        self.post("incidents/block",400,**req)
+        self.assertFalse(self.post("monitor")["blocks"])
+
+    def test_p1_effectiveness(self):
+        self.post("login",name="admin",password=self.secret)
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",
+            item=dict(id="",name="效果对象",cidr="192.0.2.0/24",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None)))["objects"][0]
+        key="obj_"+obj["id"];net=obj["cidr"]
+        self.post("defense/release",op="publish",revision=0,draft=1,lanes=1,reason="基准版本")
+        now=int(time.time());anchor=now-20
+        self.assertEqual(self.post("defense/effectiveness")["evaluation"]["anchor_kind"],"publication")
+        with app.db() as c:
+            c.execute("UPDATE defense_releases SET created=? WHERE revision=1",(anchor-5,))
+        path=app.DATA/(app.releases.FILE+".status")
+        path.write_text(f"TG-DEFENSE-STATUS 1 {now} 1 1 1 pending")
+        self.assertIsNone(app.effectiveness.observe(app.DATA))
+        path.write_text(f"TG-DEFENSE-STATUS 1 {now} 1 1 1 applied")
+        self.assertEqual(app.effectiveness.observe(app.DATA),1)
+        with app.db() as c:
+            c.execute("UPDATE release_confirmation SET observed=? WHERE revision=1",(anchor,))
+            def row(t,dt,hits,drops,mode="enforce"):
+                return [t,key,net,mode,dt,100,8000,hits,drops,hits,0,0,0,0]
+            app.monitor.append(c,[[row(anchor-6,1,10,8)],[row(anchor-3,1,90,90)],
+                                  [row(anchor+1,2,80,80)],[row(anchor+3,1,5,2)],
+                                  [row(anchor+4,1,3,1)],[row(anchor+5,1,3,0,"monitor")]])
+        self.post("defense/release",op="rollback",revision=1,target=1,reason="下一版本")
+        with app.db() as c:
+            c.execute("UPDATE defense_releases SET created=? WHERE revision=2",(anchor+4,))
+        r=self.post("defense/effectiveness",revision=1,mode="enforce",span=300)
+        v=r["evaluation"]
+        self.assertEqual(v["anchor_kind"],"confirmation")
+        self.assertEqual(r["rule_changes"][0]["rule"],"limit")
+        self.assertEqual(v["before"]["totals"]["hits"],10)
+        self.assertEqual(v["after"]["totals"]["hits"],8)
+        self.assertEqual(v["after"]["totals"]["drops"],3)
+        self.assertEqual(v["after"]["end"],anchor+4)
+        self.assertEqual(v["after"]["totals"]["dt"],2)
+        self.assertEqual(self.post("defense/effectiveness",revision=1,mode="monitor")["evaluation"]["after"]["totals"]["dt"],0)
+        self.post("defense/effectiveness",400,revision=1,span=7)
+        self.post("defense/effectiveness",400,revision=999)
+        self.assertEqual(len(self.post("audit",action="release.rollback")["rows"]),1)
 
     def test_release_and_incident(self):
         self.post("login",name="admin",password=self.secret)

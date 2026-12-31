@@ -14,6 +14,9 @@ import adaptive
 import dashboard
 import hoststats
 import releases
+import audit
+import response
+import effectiveness
 import policy
 import storage
 import sqlite3
@@ -157,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         files = {"/defense.js":("defense.js","text/javascript"),
                  "/defense.css":("defense.css","text/css"),"/monitor.js":("monitor.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
-                 "/dashboard.js":("dashboard.js","text/javascript"),"/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript"),"/adaptive.js":("adaptive.js","text/javascript")}
+                 "/dashboard.js":("dashboard.js","text/javascript"),"/p1.js":("p1.js","text/javascript"),"/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript"),"/adaptive.js":("adaptive.js","text/javascript")}
         if not self.valid_host() or self.path not in files:
             return self.send(404,{})
         file, mime = files[self.path]
@@ -175,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/defense/release-preview", "/defense/object-status", "/adaptive", "/dashboard", "/resources"):
+                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/defense/release-preview", "/defense/object-status", "/adaptive", "/dashboard", "/resources", "/defense/effectiveness", "/audit"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -209,34 +212,65 @@ class Handler(BaseHTTPRequestHandler):
                     result=monitor.report(c,d,DATA)
                 elif self.path == "/incidents":
                     result=incidents.report(c,d)
+                elif self.path == "/defense/effectiveness":
+                    result=effectiveness.report(c,d)
+                elif self.path == "/audit":
+                    if user["role"]!="admin":
+                        return self.send(403,{})
+                    result=audit.report(c,d)
                 elif self.path == "/adaptive":
                     result=adaptive.report(c,d)
                 elif user["role"] == "admin" and self.path == "/adaptive/change":
                     result=adaptive.change(c,d,user["name"])
+                    audit.record(c,user["name"],"adaptive.change",d["object"]+" · "+d["cidr"],
+                                 dict(config=d["config"],reset=d.get("reset",False),**result))
                 elif self.path == "/defense/object-status":
                     result=releases.object_status(c,DATA)
                 elif self.path == "/defense/releases":
                     result=releases.report(c,DATA)
                 elif user["role"] == "admin" and self.path == "/incidents/ack":
                     incidents.acknowledge(c,d,user["name"])
+                    event=c.execute("SELECT object_id,cidr FROM incidents WHERE id=?",(d["id"],)).fetchone()
+                    audit.record(c,user["name"],"incident.review",event["object_id"]+" · "+event["cidr"],
+                                 dict(note=d["note"].strip()),d["id"])
                     result={}
+                elif user["role"] == "admin" and self.path == "/incidents/block":
+                    result=response.block(c,d,user["name"])
                 elif self.path == "/defense/release-preview":
                     if user["role"] != "admin":
                         return self.send(403,{})
                     result=releases.preview(c,d,DATA)
                 elif user["role"] == "admin" and self.path == "/defense/release":
                     result=releases.change(c,d,user["name"])
+                    audit.record(c,user["name"],"release."+d["op"],"版本 "+str(result["revision"]),
+                                 dict(**result,reason=d["reason"].strip(),draft=d.get("draft"),
+                                      lanes=d.get("lanes"),target=d.get("target")))
                 elif self.path == "/defense":
                     result = defense.read(c)
                 elif user["role"] == "admin" and self.path == "/monitor/block":
+                    defense.require(isinstance(d,dict),"请求格式无效")
+                    c.execute("UPDATE block_state SET revision=revision WHERE id=1")
+                    old=c.execute("SELECT * FROM temporary_blocks WHERE object_id=? AND src=?",(d.get("object"),d.get("src"))).fetchone()
+                    link=c.execute("SELECT event_id,expires FROM temporary_block_event WHERE object_id=? AND src=?",(d.get("object"),d.get("src"))).fetchone()
                     monitor.change(c,d,user["name"])
+                    c.execute("DELETE FROM temporary_block_event WHERE object_id=? AND src=?",(d.get("object"),d.get("src")))
+                    new=c.execute("SELECT * FROM temporary_blocks WHERE object_id=? AND src=?",(d.get("object"),d.get("src"))).fetchone()
+                    rev=c.execute("SELECT revision FROM block_state WHERE id=1").fetchone()["revision"]
+                    audit.record(c,user["name"],"block."+d["op"],d["object"]+" · "+d["src"],
+                                 dict(before=dict(old) if old else None,after=dict(new) if new else None,revision=rev),
+                                 link["event_id"] if link and old and old["expires"]==link["expires"] else None)
                     result={}
                 elif user["role"] == "admin" and self.path == "/defense/change":
-                    result = defense.change(c, d)
+                    result = audit.catalog_change(c,d,user["name"])
                 elif user["role"] == "admin" and self.path == "/defense/export":
                     result = defense.export(c, d)
                 elif user["role"] == "admin":
-                    change(c,self.path[1:],d,user["name"])
+                    action=self.path[1:]
+                    change(c,action,d,user["name"])
+                    audit.record(c,user["name"],{"settings":"settings.change","rule":"rule.save","remove":"rule.remove","user":"user.change"}[action],
+                                 d["name"],{k:d[k] for k in {"settings":("refresh","days"),"rule":("metric","threshold","enabled"),
+                                     "remove":(),"user":("role","enabled")}[action]}
+                                 | ({"password_changed":bool(d["password"])} if action=="user" else {}))
                     result = {}
                 else:
                     return self.send(403,{})

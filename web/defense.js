@@ -37,7 +37,7 @@ const defenseView = (() => {
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
-  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate, sourceTemplate, inventory=false, telemetry, telemetryTimer, telemetrySerial=0, telemetryActive=false
+  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate, sourceTemplate, inventory=false, telemetry, telemetryTimer, telemetrySerial=0, telemetryActive=false, eventContext=null
   const objects = () => kind==='objects'
   const type = () => objects()?'对象':'模板'
   const current = () => catalog[kind].find(x=>x.id===selected)
@@ -448,7 +448,7 @@ const defenseView = (() => {
     if(telemetryActive&&objects())pollTelemetry()
   }
   function edit(record,policy=blank()){
-    selected=record?.id||'';sourceTemplate=null
+    selected=record?.id||'';sourceTemplate=null;eventContext=null;el('event-context').hidden=true
     for(const k of ['objects','templates'])el(k).setAttribute('aria-pressed',String(kind===k))
     el('search').placeholder=objects()?'搜索名称或地址':'搜索模板'
     el('add').textContent='＋ 新建'+type()
@@ -502,15 +502,23 @@ const defenseView = (() => {
       el('dialog-form').inert=false
     }
   }
-  function load(){
+  function load(context){
     return perform(async()=>{
       catalog=await api('defense',{})
       admin=state.user.role==='admin'
-      switchTo(kind,selected)
+      if(context){
+        const match=catalog.objects.find(x=>'obj_'+x.id===context.id&&x.cidr===context.cidr)
+        switchTo('objects',match?.id)
+        if(match){
+          eventContext=context.event
+          el('event-context').hidden=false
+          el('event-context').textContent='关联攻击事件 '+context.event+' · 调整草稿，仍需独立发布。'
+        }else {setInventory(true);notice('事件关联的防护对象已不存在或地址已变化')}
+      }else switchTo(kind,selected)
     })
   }
   async function change(op,target,item){
-    return api('defense/change',{op,kind:target,item,revision:catalog.revision,...(op==='save'&&target==='objects'&&sourceTemplate?{source_template:sourceTemplate}:{})})
+    return api('defense/change',{op,kind:target,item,revision:catalog.revision,...(op==='save'&&target==='objects'&&sourceTemplate?{source_template:sourceTemplate}:{}),...(op==='save'&&target==='objects'&&eventContext?{event:eventContext}:{})})
   }
   el('refresh').onclick=()=>{if(canLeave())load()}
   for(const tab of ['objects','templates'])el(tab).onclick=()=>{
@@ -693,8 +701,9 @@ const defenseView = (() => {
       notice('模板已保存，当前'+type()+'保持不变')
     })
   }
-  return {open(next='objects'){
+  return {open(next='objects',context){
     if(busy)return false
+    if(context?.event&&next==='objects'){if(!canLeave())return false;kind=next;telemetryActive=true;load(context);return true}
     if(!catalog){kind=next;telemetryActive=next==='objects';load();return true}
     if(next!==kind){
       if(!canLeave())return false
@@ -705,6 +714,7 @@ const defenseView = (() => {
     if(!canLeave())return false
     stopTelemetry()
     if(dirty)edit(current())
+    eventContext=null;el('event-context').hidden=true
     return true
   }}
 })()

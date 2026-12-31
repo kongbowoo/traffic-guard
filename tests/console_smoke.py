@@ -267,6 +267,43 @@ def exercise(p, root):
     assert "90.0%" in p.locator("#i-coverage").inner_text()
     assert "203.0.113.17" in p.locator("#i-sources").inner_text()
     assert p.locator("#i-source-bars progress").count()==2
+    # Keep the synthetic incident fresh at the moment of the operator action.
+    with app.db() as conn:
+        t=int(time.time())
+        app.monitor.append(conn,[[[t,obj["id"],obj["cidr"],"monitor",1,100,80000,20,0,12,3,5,4,0,
+            dict(hit_bytes=1200,features=[16]+[0]*10+[4,0,0],signals=[12]+[0]*13,
+                 sources=[["203.0.113.17",14,840,0],["198.51.100.22",4,240,0]])]]])
+    with p.expect_response(lambda response: response.url.endswith("/incidents") and response.request.method=="POST"):
+        p.click("#i-refresh")
+    p.locator("#i-list tbody tr").first.get_by_role("button",name="查看",exact=True).click()
+    p.locator("#i-sources tr",has_text="203.0.113.17").get_by_role("button",name="临时封禁").click()
+    p.wait_for_selector("#i-block-dialog[open]")
+    p.fill("#i-block-form [name=minutes]","5")
+    p.fill("#i-block-form [name=reason]","浏览器联动验收")
+    p.click("#i-block-confirm")
+    p.wait_for_selector("#i-block-dialog",state="hidden")
+    p.click("#i-action-history")
+    p.wait_for_selector("#au-list table")
+    assert "添加临时封禁" in p.locator("#au-list").inner_text()
+    p.get_by_role("button",name="查看详情",exact=True).first.click()
+    assert "浏览器联动验收" in p.locator("#au-json").inner_text()
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-audit-{width}.png",full_page=True)
+    p.set_viewport_size({"width":1280,"height":900})
+    go(p,"攻击事件中心")
+    p.wait_for_selector("#i-list table")
+    p.get_by_role("button",name="查看",exact=True).first.click()
+    p.click("#i-adjust")
+    p.wait_for_selector("#d-event-context",state="visible")
+    assert p.input_value("#d-cidr")==obj["cidr"]
+    p.fill("#d-name",obj["name"])
+    p.click("#d-save")
+    p.wait_for_selector("#d-event-context",state="hidden")
+    go(p,"攻击事件中心")
+    p.wait_for_selector("#i-list table")
+    p.get_by_role("button",name="查看",exact=True).first.click()
     p.fill("#i-ack [name=note]","测试研判")
     p.click("#i-ack button")
     p.get_by_text("已研判 · admin",exact=False).wait_for()
@@ -300,6 +337,15 @@ def exercise(p, root):
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         p.screenshot(path=f"console-releases-{width}.png",full_page=True)
+    p.get_by_role("button",name="效果分析",exact=True).first.click()
+    p.wait_for_selector("#v-comparison table")
+    assert "未记录数据面确认" in p.locator("#v-status").inner_text()
+    assert "实际策略丢包" in p.locator("#v-comparison").inner_text()
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-effectiveness-{width}.png",full_page=True)
+    p.set_viewport_size({"width":1280,"height":900})
     go(p,"自适应检测")
     p.wait_for_selector("#a-object option:nth-child(2)",state="attached")
     with app.db() as c:
