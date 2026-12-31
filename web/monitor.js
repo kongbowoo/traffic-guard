@@ -9,6 +9,7 @@ const monitorView=(()=>{
   function tile(title,value){
     const box=document.createElement('div'), n=document.createElement('b')
     box.textContent=title
+    TGIcons.metric(box,title)
     n.textContent=value==null?'—':fmt(value)
     box.append(n)
     el('cards').append(box)

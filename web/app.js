@@ -75,7 +75,7 @@ function fill(form,data){
 function table(id,head,rows){
   const root=$(id)
   root.replaceChildren()
-  if(!rows.length){root.classList.add('empty-table');root.textContent='暂无记录';return}
+  if(!rows.length){root.classList.add('empty-table');root.textContent='暂无记录';TGIcons.decorate(root,'inbox');return}
   root.classList.remove('empty-table')
   const table=document.createElement('table')
   root.append(table)
@@ -88,6 +88,7 @@ function table(id,head,rows){
         for(const [label,action] of value){
           const b=document.createElement('button')
           b.textContent=label
+          TGIcons.action(b,label)
           b.onclick=action
           td.append(b)
         }
@@ -151,6 +152,7 @@ function render(initial){
   for(const [label,value] of [['当前带宽 · Mbps',fresh?8*x.bytes/x.dt/1e6:null],['当前包速率 · pps',fresh?x.packets/x.dt:null],['区间报文',series.length?sum('packets'):null],['区间流量 · MB',series.length?sum('bytes')/1e6:null]]){
     const tile=document.createElement('div'), num=document.createElement('b')
     tile.textContent=label
+    TGIcons.metric(tile,label)
     num.textContent=value===null?'—':fmt(value)
     tile.append(num)
     $('#cards').append(tile)

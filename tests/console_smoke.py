@@ -24,17 +24,32 @@ def go(p,name):
 
 def exercise(p, root):
     errors = []
+    requests = []
+    p.on("request", lambda r: requests.append(r.url))
     p.on("pageerror", lambda e: errors.append(str(e)))
     p.on("dialog", lambda dialog: dialog.accept())
     p.set_viewport_size({"width":1280,"height":900})
-    p.goto(f"http://127.0.0.1:{app.PORT}/")
+    response=p.goto(f"http://127.0.0.1:{app.PORT}/")
+    assert response.headers['content-security-policy']=="default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    assert p.locator('#login button svg.tg-icon[aria-hidden="true"] path').count()==1
+    assert p.locator('#login button').inner_text().strip()=="登录"
     p.fill("#login [name=name]", "admin")
     p.fill("#login [name=password]", "test-only-secret")
     p.click("#login button")
     # Assert the workbench uses genuine empty states and real protocol counts.
     p.wait_for_selector("#console")
     assert p.locator("nav button[aria-current=page]").inner_text() == "安全态势总览"
+    assert p.locator("nav button").count()==16
+    assert p.locator('nav button > svg.tg-icon[aria-hidden="true"][focusable="false"] path').count()==16
+    assert p.evaluate("Array.from(document.querySelectorAll('nav svg')).every(el=>el.getBoundingClientRect().width>0)")
+    p.set_viewport_size({"width":390,"height":900})
+    p.click("#nav-toggle")
+    assert p.locator("nav").is_visible() and p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.screenshot(path="console-icons-mobile-nav-390.png",full_page=True)
+    p.click("#nav-toggle")
+    p.set_viewport_size({"width":1280,"height":900})
     p.wait_for_selector("#o-cards b")
+    assert p.locator("#o-cards .tg-icon").count()==8
     assert "暂无对象采样" in p.locator("#o-status").inner_text()
     p.screenshot(path="console-overview-empty-1280.png", full_page=True)
     go(p,"流量报表")
@@ -57,11 +72,14 @@ def exercise(p, root):
         p.screenshot(path=f"console-dashboard-{width}.png", full_page=True)
     p.set_viewport_size({"width":1280,"height":900})
     go(p,"防护对象")
+    assert p.locator("#d-protocol-tabs button").count()==10
+    assert p.locator("#d-protocol-tabs button svg.tg-icon path").count()==10
     p.fill("#d-name", "电商 Web 集群")
     p.fill("#d-cidr", "192.0.2.0/24")
     for action, cidr in [("deny", "203.0.113.0/24"), ("allow", "203.0.113.10")]:
         p.click("#d-acl-add")
         row = p.locator(".d-acl-row").last
+        assert row.locator("button svg.tg-icon").count()==1
         row.locator("select").select_option(action)
         row.locator("input").fill(cidr)
     assert p.locator("#d-acl-count").inner_text() == "1 黑 / 1 白"
@@ -81,6 +99,8 @@ def exercise(p, root):
     p.click("#d-confirm")
     p.wait_for_selector("#d-dialog", state="hidden")
     p.click("#d-add")
+    assert p.locator("#d-add svg.tg-icon").count()==1
+    assert p.locator("#d-save svg.tg-icon").count()==1
     p.fill("#d-name", "API 网关")
     p.fill("#d-cidr", "198.51.100.10")
     # The object-specific entry wins when the template uses a canonical /32.
@@ -432,6 +452,9 @@ def exercise(p, root):
     for sel in ("http_post","tls_client_hello","dns_tcp_reply","udp","syn","tcp_syn_payload","tcp_urgent_pointer"):
         assert sel in conf
     assert not errors, errors
+    assert all(url.startswith(f"http://127.0.0.1:{app.PORT}/") for url in requests), requests
+    assert p.locator('svg.tg-icon:not([aria-hidden="true"])').count()==0
+    assert p.locator('button:has(>svg.tg-icon):has(>svg.tg-icon:nth-of-type(2))').count()==0
     print("Object editor, ACL, template merge/replace/subset, responsive layout and export passed")
 
 

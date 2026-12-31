@@ -256,3 +256,18 @@ nav{gap:14px;min-height:calc(100vh - 64px);max-height:100vh;overflow:auto}
 #i-block-dialog form label{min-width:0}
 #i-block-error{color:#b13d42}
 #d-event-context{overflow-wrap:anywhere}
+
+/* Local Font Awesome Solid: icons inherit the foreground and never replace labels. */
+.tg-icon{display:inline-block;width:1em;height:1em;fill:currentColor;vertical-align:-.125em;flex:none;margin-inline-end:.45em;pointer-events:none}
+button .tg-icon{width:14px;height:14px}
+.nav-group button .tg-icon{width:17px;height:17px;margin-inline-end:8px;color:#a8bfd1}
+.nav-group button.active .tg-icon,.nav-group button:hover .tg-icon{color:currentColor}
+.tg-icon-metric>.tg-icon{width:15px;height:15px;color:var(--primary-dark);margin-inline-end:6px}
+.empty-table>.tg-icon{color:var(--muted)}
+#defense .d-protocol-tabs button .tg-icon{width:14px;height:14px;margin-inline-end:5px}
+#defense .d-protocol-tabs button span{min-width:0;overflow-wrap:anywhere}
+.d-protocol-tabs button small{flex:none}
+@media(max-width:620px){
+  #defense .d-protocol-tabs button .tg-icon{width:12px;height:12px;margin-inline-end:3px}
+  #defense .d-protocol-tabs button{gap:3px}
+}

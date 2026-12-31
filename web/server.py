@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         files = {"/defense.js":("defense.js","text/javascript"),
                  "/defense.css":("defense.css","text/css"),"/monitor.js":("monitor.js","text/javascript"),"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
-                 "/dashboard.js":("dashboard.js","text/javascript"),"/p1.js":("p1.js","text/javascript"),"/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript"),"/adaptive.js":("adaptive.js","text/javascript")}
+                 "/dashboard.js":("dashboard.js","text/javascript"),"/p1.js":("p1.js","text/javascript"),"/icons.js":("icons.js","text/javascript"),"/style.css":("style.css","text/css"),"/operations.js":("operations.js","text/javascript"),"/adaptive.js":("adaptive.js","text/javascript")}
         if not self.valid_host() or self.path not in files:
             return self.send(404,{})
         file, mime = files[self.path]

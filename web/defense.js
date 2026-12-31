@@ -125,7 +125,7 @@ const defenseView = (() => {
         const cb=el('discards').querySelector('[value="'+sel+'"]')
         box.append(create('small',n+' 条限速'+(cb?' · 丢弃'+(cb.checked?'已启用':'未启用'):'')))
         if(admin){
-          const add=create('button','添加限速','secondary');add.type='button';add.dataset.selector=sel
+          const add=create('button','添加限速','secondary');add.type='button';add.dataset.selector=sel;TGIcons.decorate(add,'plus')
           add.disabled=rows.length>=128
           add.onclick=()=>{const row=addLimit({selector:sel});setDirty();row.closest('.d-limit-row').querySelector('input').focus()}
           box.append(add)
@@ -137,11 +137,13 @@ const defenseView = (() => {
     el('limits').classList.toggle('empty',!rows.some(r=>!r.hidden))
     el('count').textContent=rows.filter(r=>!r.hidden).length+' 条'
     el('discard-count').textContent=applicable.filter(s=>el('discards').querySelector('[value="'+s+'"]').checked).length+' 项'
-    el('limit').textContent=key==='all'?'＋ 添加策略':'＋ 添加'+groups[key].title+'限速'
+    TGIcons.setLabel(el('limit'),key==='all'?'添加策略':'添加'+groups[key].title+'限速')
   }
   for(const [key,title] of Object.entries(protocolTabs)){
     const button=create('button');button.type='button';button.dataset.group=key
-    button.append(create('span',title),create('small','0'))
+    const label=create('span',title)
+    TGIcons.decorate(label,({all:'layer-group',general:'shield-halved',tcp:'arrow-right-arrow-left',udp:'paper-plane',http:'globe',https:'lock',dns:'network-wired',quic:'bolt',icmp:'satellite-dish',sip:'phone'})[key])
+    button.append(label,create('small','0'))
     button.onclick=()=>showProtocol(key)
     el('protocol-tabs').append(button)
   }
@@ -169,7 +171,7 @@ const defenseView = (() => {
     const p=readPolicy(), root=el('overview-cards')
     root.replaceChildren()
     for(const [label,value] of [['源 IP 名单',p.acl.length+' 条'],['流量限速',p.limits.length+' 条'],['协议丢弃',p.discard.length+' 项'],['TCP 会话检测',p.tcp?'已配置':'未配置']]){
-      const box=create('div',label);box.append(create('b',value));root.append(box)
+      const box=create('div',label);TGIcons.metric(box,label);box.append(create('b',value));root.append(box)
     }
   }
   function showObjectTab(tab){
@@ -186,7 +188,7 @@ const defenseView = (() => {
     const collapsed=el('work').classList.toggle('collapsed')
     el('library').hidden=collapsed
     el('list-toggle').setAttribute('aria-expanded',String(!collapsed))
-    el('list-toggle').textContent=collapsed?'展开列表':'收起列表'
+    TGIcons.setLabel(el('list-toggle'),collapsed?'展开列表':'收起列表')
   }
   for(const b of all('[data-context]'))b.onclick=()=>{
     const obj=current()
@@ -247,7 +249,7 @@ const defenseView = (() => {
     const root=el('runtime-cards'),x=current(),r=x&&recordStatus(x)
     root.replaceChildren()
     for(const [label,value] of [['采样状态',objectState(r)],['当前入方向带宽',r?.bps!=null?rate(r.bps/1e6,'Mbps'):'—'],['当前包速率',rate(r?.pps,'pps')],['命中 / 丢包速率',r?.hits_pps!=null?rate(r.hits_pps,'pps')+' / '+rate(r.drops_pps,'pps'):'—'],['最新发布比较',r?versionLabel(telemetry.latest,r.latest_match):'未知'],['在线版本比较',r?versionLabel(telemetry.active,r.active_match):'未知']]){
-      const box=create('div',label);box.append(create('b',value));root.append(box)
+      const box=create('div',label);TGIcons.metric(box,label);box.append(create('b',value));root.append(box)
     }
     const origin=x&&catalog.template_sources?.[x.id]
     el('runtime-detail').textContent=x?('最近复用模板：'+templateLabel(r,x)+(origin?' · '+({merge:'合并',replace:'替换',new:'由模板新建'}[origin.mode])+' · '+stamp(origin.at):'')+(r?.sample?' · 最近样本 '+stamp(r.sample.t)+' · '+modeLabels[r.sample.mode]+'模式':'')):'请先保存对象。'
@@ -276,7 +278,7 @@ const defenseView = (() => {
     el('inventory').hidden=!inventory
     el('work').hidden=inventory
     el('inventory-toggle').setAttribute('aria-expanded',String(inventory))
-    el('inventory-toggle').textContent=inventory?'返回配置':'对象清单'
+    TGIcons.setLabel(el('inventory-toggle'),inventory?'返回配置':'对象清单',inventory?'arrow-left':'list')
     el('list-toggle').hidden=inventory
     if(inventory)renderInventory()
   }
@@ -355,7 +357,7 @@ const defenseView = (() => {
     cidr.spellcheck=false
     cidr.placeholder='例如 198.51.100.0/24'
     cidr.value=entry?.cidr||''
-    const remove=create('button','移除','danger')
+    const remove=create('button','移除','danger');TGIcons.decorate(remove,'trash')
     remove.type='button'
     remove.hidden=!admin
     remove.onclick=()=>{row.remove();countAcl();setDirty()}
@@ -390,7 +392,7 @@ const defenseView = (() => {
     function unitChanged(){rate.max=unit.value==='pps'?18446744072:147573952}
     unit.onchange=unitChanged
     unitChanged()
-    const remove=create('button','移除','danger')
+    const remove=create('button','移除','danger');TGIcons.decorate(remove,'trash')
     remove.type='button'
     remove.hidden=!admin
     remove.onclick=()=>{row.remove();countLimits();setDirty()}
@@ -451,7 +453,7 @@ const defenseView = (() => {
     selected=record?.id||'';sourceTemplate=null;eventContext=null;el('event-context').hidden=true
     for(const k of ['objects','templates'])el(k).setAttribute('aria-pressed',String(kind===k))
     el('search').placeholder=objects()?'搜索名称或地址':'搜索模板'
-    el('add').textContent='＋ 新建'+type()
+    TGIcons.setLabel(el('add'),'新建'+type())
     el('add').hidden=!admin
     el('export').hidden=!admin
     editor.hidden=!record&&!admin
@@ -470,7 +472,7 @@ const defenseView = (() => {
     el('fields').disabled=!admin
     el('policy-fields').disabled=!admin
     for(const k of ['copy','limit','acl-add','save'])el(k).hidden=!admin
-    el('save').textContent=objects()?'保存草稿':'保存模板'
+    TGIcons.setLabel(el('save'),objects()?'保存草稿':'保存模板')
     el('delete').hidden=!record||!admin
     el('create-from').hidden=objects()||!admin||!record
     el('hint').textContent=objects()?'保存仅更新草稿。进入策略发布创建版本，由在线数据面确认后生效；不兼容变更需重新部署。':
@@ -625,7 +627,7 @@ const defenseView = (() => {
     el('template-name').disabled=!copy
     el('error').textContent=''
     el('dialog-title').textContent=copy?'另存为策略模板':'导出 DPDK 配置'
-    el('confirm').textContent=copy?'保存模板':'下载 .conf'
+    TGIcons.setLabel(el('confirm'),copy?'保存模板':'下载 .conf',copy?'floppy-disk':'download')
     dialog.showModal()
   }
   el('dismiss').onclick=()=>dialog.close()

@@ -17,7 +17,7 @@ function dashCards(root,items){
 }
 function dashBars(root,items,empty='暂无统计'){
   root.replaceChildren()
-  if(!items.length){const p=document.createElement('p');p.className='empty-table';p.textContent=empty;root.append(p);return}
+  if(!items.length){const p=document.createElement('p');p.className='empty-table';p.textContent=empty;TGIcons.decorate(p,'inbox');root.append(p);return}
   const max=Math.max(1,...items.map(x=>x[1]||0))
   for(const [name,count,color] of items){
     const row=document.createElement('div'),label=document.createElement('div'),value=document.createElement('span'),progress=document.createElement('progress')
@@ -151,7 +151,7 @@ const resourceView=(()=>{
       ['磁盘使用率',ratio(r?.disk_used,r?.disk_total),gib(r?.disk_used)+' / '+gib(r?.disk_total)]]
     for(const [name,value,detail] of entries){
       const tile=document.createElement('div'),num=document.createElement('b'),sub=document.createElement('small'),label=document.createElement('span')
-      label.textContent=name;num.textContent=dashPct(value);sub.textContent=detail;tile.append(label,num)
+      label.textContent=name;TGIcons.metric(label,name);num.textContent=dashPct(value);sub.textContent=detail;tile.append(label,num)
       if(value!=null){const meter=document.createElement('progress');meter.max=100;meter.value=value;meter.setAttribute('aria-label',name);tile.append(meter)}
       tile.append(sub);e('cards').append(tile)
     }

@@ -1,7 +1,7 @@
 'use strict'
 function opCard(root,label,value){
   const box=document.createElement('div'),b=document.createElement('b')
-  box.textContent=label;b.textContent=value??'—';box.append(b);root.append(box)
+  box.textContent=label;TGIcons.metric(box,label);b.textContent=value??'—';box.append(b);root.append(box)
 }
 const incidentView=(()=>{
   const e=id=>$('#i-'+id)
@@ -134,7 +134,7 @@ const releaseView=(()=>{
       ['4 数据面确认',connected?(r.active?'在线 '+r.active:labels[r.state]):'未知',connected&&r.state==='applied'&&r.active===v.revision?'done':connected&&['invalid','restart_required','invalid_rate','stale','persist_failed'].includes(r.state)?'warning':'waiting']
     ]){
       const step=document.createElement('div'),label=document.createElement('strong'),val=document.createElement('small')
-      step.dataset.state=style;label.textContent=title;val.textContent=desc;step.append(label,val);e('steps').append(step)
+      step.dataset.state=style;label.textContent=title;TGIcons.decorate(label,style==='done'?'circle-check':style==='warning'?'triangle-exclamation':'clock');val.textContent=desc;step.append(label,val);e('steps').append(step)
     }
     e('runtime').textContent=labels[r.state]+' · 请求版本 '+(r.requested??'—')+' · 实际 RX 工作核 '+(r.lanes??'—')+(r.t?' · '+stamp(r.t):'')
     e('form').hidden=!admin
@@ -178,7 +178,7 @@ const releaseView=(()=>{
       ]))
       e('preview-error').textContent=''
       if(e('dialog').open)e('dialog').close()
-      e('preview-confirm').textContent=request.op==='rollback'?'确认创建回滚版本':'确认创建发布版本'
+      TGIcons.setLabel(e('preview-confirm'),request.op==='rollback'?'确认创建回滚版本':'确认创建发布版本',request.op==='rollback'?'clock-rotate-left':'rocket')
       e('preview-dialog').showModal()
     }catch(err){notice(err.message)}
     finally{busy=false}
