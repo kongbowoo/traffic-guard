@@ -11,7 +11,7 @@ COUNTERS=incidents.COUNTERS
 MODES=("monitor","enforce")
 
 
-def summarize(c, span, mode="all", now=None):
+def summarize(c, span, mode="all", now=None, object_id="", cidr=""):
     now=int(time.time()) if now is None else now
     spans=(900,3600,86400) if storage.DSN else (900,3600)
     defense.require(type(span) is int and span in spans and mode in ("all",*MODES),"统计范围无效")
@@ -23,6 +23,9 @@ def summarize(c, span, mode="all", now=None):
     if mode!="all":
         where+=" AND mode=?"
         params.append(mode)
+    if object_id:
+        where+=" AND object_id=? AND cidr=?"
+        params.extend((object_id,cidr))
     fields=",".join("sum("+k+") "+k for k in COUNTERS)
     # Aggregate mode separately; no sum of causes is interpreted as unique hits.
     buckets=[dict(r) for r in c.execute(f"""SELECT (t-1)/? bucket,mode,max(t) t,
@@ -64,13 +67,24 @@ def report(c, data, home):
     mode=data.get("mode","all")
     defense.require(isinstance(mode,str),"模式无效")
     now=int(time.time())
-    stats=summarize(c,span,mode,now)
+    object_id,cidr=data.get("object",""),data.get("cidr","")
+    defense.require(isinstance(object_id,str) and isinstance(cidr,str) and
+                    (not object_id and not cidr or bool(monitor.OBJECT_ID.fullmatch(object_id)) and bool(cidr)),"对象筛选无效")
+    if object_id:
+        cidr=defense.canonical_cidr(cidr)
+    stats=summarize(c,span,mode,now,object_id,cidr)
     catalog=monitor.catalog(c)
     event_mode="" if mode=="all" else " AND mode=?"
     event_params=[] if mode=="all" else [mode]
+    if object_id:
+        event_mode+=" AND object_id=? AND cidr=?"
+        event_params.extend((object_id,cidr))
     stats["events"]=incidents.summarize(c,"last_hit>=? AND last_hit<=?"+event_mode,
                                          [now-span,now,*event_params],now,span)
-    stats["configured_objects"]=len(catalog)
+    stats["objects"]=catalog
+    if object_id and not any(o["id"]==object_id and o["cidr"]==cidr for o in catalog):
+        stats["objects"].append(dict(id=object_id,cidr=cidr,name=object_id))
+    stats["configured_objects"]=len(monitor.catalog(c))
     stats["node_latest"]=dict(row) if (row:=c.execute("SELECT * FROM samples ORDER BY t DESC LIMIT 1").fetchone()) else None
     stats["object_latest"]=c.execute("SELECT max(t) AS t FROM object_samples").fetchone()["t"]
     stats["host_latest"]=hoststats.latest(c)

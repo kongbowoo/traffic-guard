@@ -111,5 +111,5 @@ const monitorView=(()=>{
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
     a.download='traffic-guard-object.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
   }
-  return {open(){active=true;refresh()},close(){active=false;serial++;clearTimeout(timer)}}
+  return {open(context){if(context){view=null;el('block').hidden=true;el('events').replaceChildren();el('blocks').replaceChildren();el('cards').replaceChildren();el("object").append(new Option(label(context),pair(context)));el("object").value=pair(context)}active=true;refresh()},close(){active=false;serial++;clearTimeout(timer)}}
 })()

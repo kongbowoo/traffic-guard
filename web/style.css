@@ -218,3 +218,34 @@ tbody tr:hover{background:#f7fafc}
   #incidents .m-toolbar label,#hits .m-toolbar label{flex:1 1 100%}
   .dash-filter{flex:1 1 140px}
 }
+
+/* Grouped console navigation and explicit publication states. */
+#nav-toggle{display:none}
+nav{gap:14px;min-height:calc(100vh - 64px);max-height:100vh;overflow:auto}
+.nav-group{display:grid;gap:3px;min-width:0}
+.nav-group h2{font-size:12px;font-weight:600;color:#a8bfd1;letter-spacing:.04em;padding:2px 13px;margin:0}
+.nav-group button,nav button[data-page="rules-page"],nav button[data-page="users-page"]{min-height:38px;margin:0;border-top-color:transparent}
+#monitor.blocks-only > :not(.m-toolbar):not(#m-status):not(#m-block-panel){display:none}
+#monitor.blocks-only #m-export,#monitor.blocks-only label:has(#m-span){display:none}
+.review-dialog{width:min(960px,94vw);max-height:88vh;overflow:auto;background:white;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 12px 48px #13283c40}
+.review-dialog::backdrop{background:#112c4566}
+.review-diff{max-height:38vh;overflow:auto}
+.review-diff table{white-space:normal;min-width:540px}
+.review-diff td{overflow-wrap:anywhere;max-width:240px}
+.review-actions{display:flex;justify-content:flex-end;gap:10px;padding-top:16px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:12px}
+.review-warnings{padding:12px 12px 12px 32px;color:#86551b;background:#fff6e4;border-radius:8px}
+.review-warnings li+li{margin-top:5px}
+#r-preview-error{color:#ac3939}
+.release-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.release-steps>div{border:1px solid var(--line);border-top:3px solid #9babbc;border-radius:7px;padding:10px;display:grid;gap:5px}
+.release-steps>div[data-state=done]{border-top-color:#178367;background:#f1faf7}
+.release-steps>div[data-state=warning]{border-top-color:#c47b27;background:#fff6e4}
+#notice{left:auto;right:16px;bottom:16px;transform:none}
+@media(max-width:850px){
+  #nav-toggle{display:inline-block}
+  nav{display:none;padding:12px 16px;max-height:none;min-height:0}
+  nav.expanded{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .nav-group button,nav button[data-page="rules-page"],nav button[data-page="users-page"]{text-align:left;padding:8px 12px}
+  .release-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:420px){header{padding:10px 12px;gap:8px}.account-tools{gap:6px}.brand{font-size:17px}.account-tools button{padding:6px 8px}#account{font-size:12px}}

@@ -15,6 +15,13 @@ if os.getenv("TG_DATABASE_URL"):
 import server as app
 
 
+def go(p,name):
+    button=p.locator("nav").get_by_role("button",name=name,exact=True)
+    if not button.is_visible():
+        p.click("#nav-toggle")
+    button.click()
+
+
 def exercise(p, root):
     errors = []
     p.on("pageerror", lambda e: errors.append(str(e)))
@@ -30,7 +37,7 @@ def exercise(p, root):
     p.wait_for_selector("#o-cards b")
     assert "暂无对象采样" in p.locator("#o-status").inner_text()
     p.screenshot(path="console-overview-empty-1280.png", full_page=True)
-    p.get_by_role("button",name="流量报表",exact=True).click()
+    go(p,"流量报表")
     p.wait_for_selector("#cards b")
     assert p.locator("#protocol").inner_text() == "暂无采样"
     assert p.locator("#cards b").all_inner_texts() == ["—"]*4
@@ -49,7 +56,7 @@ def exercise(p, root):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         p.screenshot(path=f"console-dashboard-{width}.png", full_page=True)
     p.set_viewport_size({"width":1280,"height":900})
-    p.get_by_role("button", name="防护对象", exact=True).click()
+    go(p,"防护对象")
     p.fill("#d-name", "电商 Web 集群")
     p.fill("#d-cidr", "192.0.2.0/24")
     for action, cidr in [("deny", "203.0.113.0/24"), ("allow", "203.0.113.10")]:
@@ -81,17 +88,27 @@ def exercise(p, root):
     p.locator(".d-acl-row input").fill("203.0.113.10")
     p.select_option("#d-source", label="Web 基础防护")
     p.click("#d-apply-btn")
+    p.wait_for_selector("#d-apply-dialog[open]")
+    assert p.locator("#d-apply-diff tbody tr").count()>1
+    p.click("#d-apply-cancel")
+    assert p.locator(".d-acl-row").count()==1
+    p.click("#d-apply-btn")
+    p.click("#d-apply-confirm")
     assert p.input_value("#d-new-src") == "30"
     assert p.is_checked('#d-discards input[value="tcp_malformed"]')
     assert p.locator(".d-acl-row").count() == 2
     assert p.locator(".d-acl-row select").first.input_value() == "deny"
     p.fill("#d-new-src", "20")
     p.click("#d-apply-btn")
+    p.wait_for_selector("#d-apply-dialog[open]")
+    p.click("#d-apply-confirm")
     assert p.input_value("#d-new-src") == "20"
     assert p.locator(".d-limit-row").count() == 2
     assert p.locator(".d-acl-row").count() == 2
     p.select_option("#d-method", "replace")
     p.click("#d-apply-btn")
+    p.wait_for_selector("#d-apply-dialog[open]")
+    p.click("#d-apply-confirm")
     assert p.locator(".d-acl-row select").last.input_value() == "allow"
     assert p.input_value("#d-new-src") == "30"
     p.fill("#d-new-src", "20")
@@ -127,7 +144,7 @@ def exercise(p, root):
     p.click("#d-objects")
     assert p.input_value("#d-new-src") == "20"
     p.reload()
-    p.get_by_role("button", name="防护对象", exact=True).click()
+    go(p,"防护对象")
     p.get_by_role("button", name="电商 Web 集群").click()
     assert p.input_value("#d-new-src") == "30"
     p.click("#d-copy")
@@ -158,13 +175,34 @@ def exercise(p, root):
                           sources=[["203.0.113.17",14,840,0],["198.51.100.22",4,240,0]])
             rows.append([[t,obj["id"],obj["cidr"],"monitor",1,100+i*10,80000+i*10000,20,0,12,3,5,4,0,evidence]])
         app.monitor.append(conn,rows)
-    p.get_by_role("button",name="防护监控",exact=True).click()
+    go(p,"防护对象")
+    p.locator("#d-list button",has_text=obj["name"]).click()
+    p.click("#d-overview-link")
+    assert p.locator("#d-overview-cards b").count()==4
+    p.click('[data-context="hits"]')
+    p.wait_for_selector("#h-ranking table")
+    assert obj["id"] in p.input_value("#h-object")
+    assert "240 包" in p.locator("#h-cards").inner_text()
+    p.select_option("#h-object","")
+    go(p,"防护对象")
+    p.locator("#d-list button",has_text=obj["name"]).click()
+    p.click('[data-context="incidents"]')
+    p.wait_for_selector("#i-list table")
+    assert p.input_value("#i-object")==obj["id"]
+    p.select_option("#i-object","")
+    go(p,"防护对象")
+    p.locator("#d-list button",has_text=obj["name"]).click()
+    p.click('[data-context="monitor"]')
     p.wait_for_selector("#m-events table")
+    assert obj["id"] in p.input_value("#m-object")
     assert "限速" in p.locator("#m-events").inner_text()
+    go(p,"临时黑名单")
+    assert not p.locator("#m-traffic").is_visible()
     p.fill("#m-block [name=src]","203.0.113.99")
     p.fill("#m-block [name=reason]","人工研判")
     p.click("#m-block button")
     p.get_by_text("203.0.113.99",exact=True).wait_for()
+    go(p,"防护监控")
     p.locator("#notice").wait_for(state="hidden")
     for width in (1280,390):
         p.set_viewport_size({"width":width,"height":900})
@@ -187,7 +225,7 @@ def exercise(p, root):
     for page,prefix,selector in (("安全态势总览","overview","#o-cards b"),
                                   ("策略命中统计","hits","#h-ranking table"),
                                   ("系统资源监控","resources","#s-cards progress")):
-        p.get_by_role("button",name=page,exact=True).click()
+        go(p,page)
         p.wait_for_selector(selector)
         if prefix=="overview":
             p.locator("#o-cards b",has_text="240 包").wait_for()
@@ -205,7 +243,7 @@ def exercise(p, root):
             p.evaluate("window.scrollTo(0,0)")
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
             p.screenshot(path=f"console-{prefix}-{width}.png",full_page=True)
-    p.get_by_role("button",name="攻击事件中心",exact=True).click()
+    go(p,"攻击事件中心")
     p.wait_for_selector("#i-list table")
     p.wait_for_selector("#i-types progress")
     assert p.locator("#i-overview b").first.inner_text()=="1"
@@ -224,14 +262,22 @@ def exercise(p, root):
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         p.locator("#i-list").evaluate("(el) => el.scrollLeft=0")
         p.screenshot(path=f"console-incidents-{width}.png",full_page=True)
-    p.get_by_role("button",name="策略发布",exact=True).click()
+    go(p,"策略发布")
     p.fill("#r-form [name=lanes]","4")
     p.fill("#r-form [name=reason]","初始发布")
     p.click("#r-form button")
+    p.wait_for_selector("#r-preview-dialog[open]")
+    assert "无历史版本" in p.locator("#r-preview-baseline").inner_text()
+    with app.db() as c:
+        assert app.releases.report(c,app.DATA)["revision"]==0
+    p.click("#r-preview-cancel")
+    p.click("#r-form button")
+    p.click("#r-preview-confirm")
     p.get_by_text("初始发布",exact=True).wait_for()
     p.get_by_role("button",name="回滚至此版本",exact=True).click()
     p.fill("#r-rollback [name=reason]","验证回滚")
     p.click("#r-rollback button[type=submit], #r-rollback button:not([type])")
+    p.click("#r-preview-confirm")
     p.get_by_text("验证回滚",exact=True).wait_for()
     p.locator("#notice").wait_for(state="hidden")
     for width in (1280,390):
@@ -239,7 +285,7 @@ def exercise(p, root):
         p.evaluate("window.scrollTo(0,0)")
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
         p.screenshot(path=f"console-releases-{width}.png",full_page=True)
-    p.get_by_role("button",name="自适应检测",exact=True).click()
+    go(p,"自适应检测")
     p.wait_for_selector("#a-object option:nth-child(2)",state="attached")
     with app.db() as c:
         target=app.monitor.catalog(c)[1]
@@ -272,13 +318,13 @@ def exercise(p, root):
             left=p.locator("#a-object").bounding_box();right=p.locator("#a-mode").bounding_box()
             assert left["y"]+left["height"]<=right["y"],(left,right)
         p.screenshot(path=f"console-adaptive-{width}.png",full_page=True)
-    p.get_by_role("button",name="攻击事件中心",exact=True).click()
+    go(p,"攻击事件中心")
     p.locator("#i-list").get_by_text("自适应流量异常（疑似）",exact=True).wait_for()
     p.locator("#i-list tr",has_text="自适应流量异常（疑似）").get_by_role("button",name="查看").click()
     assert "总包速率" in p.locator("#i-adaptive-table").inner_text()
     # Protocol tabs are independent display slices of one saved draft.
     p.set_viewport_size({"width":1280,"height":900})
-    p.get_by_role("button",name="防护对象",exact=True).click()
+    go(p,"防护对象")
     p.click("#d-add")
     p.fill("#d-name","协议防护验证")
     p.fill("#d-cidr","203.0.113.8")

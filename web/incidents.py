@@ -162,8 +162,9 @@ def report(c, data, now=None):
     where=" AND ".join(clauses)
     rows=[dict(r) for r in c.execute("SELECT incidents.*,incident_evidence.document AS evidence,incident_adaptive.document AS adaptive_evidence FROM incidents LEFT JOIN incident_evidence ON incidents.id=incident_evidence.incident_id LEFT JOIN incident_adaptive ON incidents.id=incident_adaptive.incident_id WHERE "+where+" ORDER BY last_hit DESC,id LIMIT 51 OFFSET ?",(*args,offset))]
     names={"obj_"+o["id"]:o["name"] for o in defense.read(c)["objects"]}
-    objects=[dict(id=r["object_id"],name=names.get(r["object_id"],r["object_id"])) for r in
-             c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500")]
+    objects=[dict(id=k,name=v) for k,v in names.items()]
+    objects += [dict(id=r["object_id"],name=r["object_id"]) for r in
+                c.execute("SELECT DISTINCT object_id FROM incidents ORDER BY object_id LIMIT 500") if r["object_id"] not in names]
     for r in rows:
         r["name"]=names.get(r["object_id"],r["object_id"])
         r["status"]=r["outcome"] or ("active" if r["last_seen"]>=cutoff else "interrupted")

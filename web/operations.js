@@ -85,16 +85,27 @@ const incidentView=(()=>{
     try{await api('incidents/ack',{id:selected,note:e('ack').elements.note.value});e('ack').reset();await refresh();notice('研判已记录')}
     catch(err){notice(err.message)}
   }
-  return {open(){active=true;refresh()},close(){active=false;clearTimeout(timer);serial++}}
+  return {open(context){if(context){e("object").append(new Option(context.name,context.id));e("object").value=context.id;offset=0;selected=null;e("detail").hidden=true;e("list").replaceChildren()}active=true;refresh()},close(){active=false;clearTimeout(timer);serial++}}
 })()
 const releaseView=(()=>{
   const e=id=>$('#r-'+id)
-  let active=false,timer,serial=0,view,target
+  let active=false,timer,serial=0,view,target,review,busy=false
   const labels={offline:'未连接或状态过期',idle:'已启动，尚无在线版本',pending:'工作核切换中',applied:'全部工作核已确认',restart_required:'配置不兼容，须重新部署',invalid_rate:'限速不适合实际工作核数',invalid:'配置解析失败',persist_failed:'可靠持久化失败，未切换',stale:'旧版本被拒绝',stopped:'进程已停止'}
   function render(){
     e('cards').replaceChildren()
     const v=view,r=v.runtime,admin=state.user.role==='admin'
     for(const [k,val] of [['草稿版本',v.draft],['最新发布版本',v.revision||'未发布'],['控制面文件版本',v.published??'未发布'],['数据面确认版本',r.state==='offline'||r.state==='stopped'?'未知':r.active||'启动配置']])opCard(e('cards'),k,val)
+    e('steps').replaceChildren()
+    const connected=!['offline','stopped'].includes(r.state)
+    for(const [title,desc,style] of [
+      ['1 保存草稿','修订 '+v.draft,'done'],
+      ['2 生成发布版本',v.revision?'版本 '+v.revision:'未发布',v.revision?'done':'waiting'],
+      ['3 控制面同步',v.published?'文件 '+v.published:'待发布',v.revision&&v.published===v.revision?'done':'waiting'],
+      ['4 数据面确认',connected?(r.active?'在线 '+r.active:labels[r.state]):'未知',connected&&r.state==='applied'&&r.active===v.revision?'done':connected&&['invalid','restart_required','invalid_rate','stale','persist_failed'].includes(r.state)?'warning':'waiting']
+    ]){
+      const step=document.createElement('div'),label=document.createElement('strong'),val=document.createElement('small')
+      step.dataset.state=style;label.textContent=title;val.textContent=desc;step.append(label,val);e('steps').append(step)
+    }
     e('runtime').textContent=labels[r.state]+' · 请求版本 '+(r.requested??'—')+' · 实际 RX 工作核 '+(r.lanes??'—')+(r.t?' · '+stamp(r.t):'')
     e('form').hidden=!admin
     const input=e('form').elements.lanes
@@ -112,17 +123,60 @@ const releaseView=(()=>{
   }
   e('refresh').onclick=refresh
   e('form').elements.lanes.oninput=ev=>ev.target.dataset.edited='1'
-  e('form').onsubmit=async ev=>{
+  const rules={object:'对象与地址',acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话配置',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',order:'对象排序'}
+  const matchLabels={object:'整个对象',src:'每个源 IP',dst:'每个目的 IP',pps:'包/秒',kbps:'Kbps'}
+  const matchText=s=>s?s.split(' ').map(k=>matchLabels[k]||k).join(' · '):'—'
+  const values=v=>v==null?'—':v.map(x=>({allow:'允许',deny:'拒绝',enabled:'启用',loose:'宽松',strict:'严格'}[x]??x)).join(' / ')
+  async function showPreview(request){
+    if(busy)return
+    busy=true
+    try{
+      const p=await api('defense/release-preview',request)
+      review=request
+      const baseline=p.baseline_kind==='active'?'已确认在线版本 '+p.baseline:p.baseline_kind==='history'?'历史发布版本 '+p.baseline+'（在线未知）':'无历史版本（在线未知）'
+      e('preview-title').textContent=request.op==='rollback'?'回滚变更预览':'发布变更预览'
+      e('preview-baseline').textContent='比较基准：'+baseline+' → '+(request.op==='rollback'?'回滚至 '+request.target:'草稿 '+p.draft)+' · RX 工作核 '+p.lanes
+      e('preview-counts').replaceChildren()
+      for(const [k,v] of [['受影响对象',p.affected],['新增',p.summary.add],['修改',p.summary.modify],['移除',p.summary.remove]])opCard(e('preview-counts'),k,v)
+      e('preview-warnings').replaceChildren()
+      for(const msg of [(p.compatibility==='candidate_hot'?'候选热更新兼容，最终以数据面校验为准。':p.compatibility==='restart_required'?'存在需重新部署的变更。':'在线兼容性未知。'),...p.warnings]){
+        const li=document.createElement('li');li.textContent=msg;e('preview-warnings').append(li)
+      }
+      e('preview-reason').textContent='原因：'+request.reason+' · 确认后创建新版本，数据面通过校验才会生效。'
+      table('#r-preview-diff',['变更','对象 / 地址','规则','匹配范围','变更前','变更后'],p.changes.map(r=>[
+        {add:'新增',remove:'移除',modify:'修改'}[r.operation],r.object+(r.cidr?' · '+r.cidr:''),rules[r.rule]||r.rule,matchText(r.match),values(r.before),values(r.after)
+      ]))
+      e('preview-error').textContent=''
+      if(e('dialog').open)e('dialog').close()
+      e('preview-confirm').textContent=request.op==='rollback'?'确认创建回滚版本':'确认创建发布版本'
+      e('preview-dialog').showModal()
+    }catch(err){notice(err.message)}
+    finally{busy=false}
+  }
+  e('form').onsubmit=ev=>{
     ev.preventDefault()
-    if(!view||!confirm('发布草稿版本 '+view.draft+'？数据面校验通过后会影响实际流量。'))return
-    try{await api('defense/release',{op:'publish',revision:view.revision,draft:view.draft,lanes:Number(e('form').elements.lanes.value),reason:e('form').elements.reason.value});e('form').elements.reason.value='';await refresh();notice('已创建发布版本，等待数据面确认')}
-    catch(err){notice(err.message)}
+    if(view)showPreview({op:'publish',revision:view.revision,draft:view.draft,lanes:Number(e('form').elements.lanes.value),reason:e('form').elements.reason.value})
   }
   e('cancel').onclick=()=>e('dialog').close()
-  e('rollback').onsubmit=async ev=>{
+  e('rollback').onsubmit=ev=>{
     ev.preventDefault()
-    try{await api('defense/release',{op:'rollback',revision:view.revision,target,reason:e('rollback').elements.reason.value});e('dialog').close();await refresh();notice('已提交回滚，等待数据面确认')}
-    catch(err){notice(err.message)}
+    if(view)showPreview({op:'rollback',revision:view.revision,target,reason:e('rollback').elements.reason.value})
+  }
+  e('preview-cancel').onclick=()=>{if(!busy)e('preview-dialog').close()}
+  e('preview-dialog').addEventListener('cancel',ev=>{if(busy)ev.preventDefault()})
+  e('preview-dialog').onclose=()=>{review=null}
+  e('preview-confirm').onclick=async()=>{
+    if(busy||!review)return
+    busy=true;e('preview-confirm').disabled=true;e('preview-cancel').disabled=true
+    try{
+      const op=review.op
+      await api('defense/release',review)
+      if(op==='publish')e('form').elements.reason.value=''
+      e('preview-dialog').close()
+      await refresh()
+      notice('已创建'+(op==='rollback'?'回滚':'发布')+'版本，等待数据面确认')
+    }catch(err){e('preview-error').textContent=err.message+'。请取消并重新预览。'}
+    finally{busy=false;e('preview-confirm').disabled=false;e('preview-cancel').disabled=false}
   }
   return {open(){active=true;refresh()},close(){active=false;clearTimeout(timer);serial++}}
 })()

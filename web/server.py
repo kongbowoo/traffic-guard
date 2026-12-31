@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/adaptive", "/dashboard", "/resources"):
+                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/defense/release-preview", "/adaptive", "/dashboard", "/resources"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -218,6 +218,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif user["role"] == "admin" and self.path == "/incidents/ack":
                     incidents.acknowledge(c,d,user["name"])
                     result={}
+                elif self.path == "/defense/release-preview":
+                    if user["role"] != "admin":
+                        return self.send(403,{})
+                    result=releases.preview(c,d,DATA)
                 elif user["role"] == "admin" and self.path == "/defense/release":
                     result=releases.change(c,d,user["name"])
                 elif self.path == "/defense":

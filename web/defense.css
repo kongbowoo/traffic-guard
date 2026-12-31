@@ -117,3 +117,24 @@
 #defense .d-protocol-tabs button[aria-pressed=true]{background:#e2f1f5;border-color:#4197aa;color:var(--primary-dark)}
 #defense .d-protocol-tabs small{background:#e3eaf0;border-radius:5px;min-width:21px;text-align:center;padding:2px 3px;font-variant-numeric:tabular-nums;font-size:12px}
 @media(max-width:620px){.d-protocol-tabs{grid-template-columns:repeat(3,minmax(0,1fr))}#defense .d-protocol-tabs button{font-size:12px;padding:7px 6px}}
+
+/* Objects: space-efficient library and persistent draft actions. */
+#d-work.collapsed{grid-template-columns:minmax(0,1fr)}
+#d-editor{overflow:visible;min-width:0}
+#defense #d-title{white-space:normal;overflow-wrap:anywhere}
+.d-context{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:15px;border-bottom:1px solid var(--line);padding-bottom:10px}
+#defense .d-context [aria-pressed=true]{color:var(--primary-dark);background:#e2f1f5;border-color:#4197aa}
+.d-sticky{position:sticky;bottom:0;background:#fff;z-index:3;padding:12px 0;margin-bottom:0;box-shadow:0 -7px 9px #ffffffeb}
+#d-overview-panel{padding:12px 0}
+#d-overview-panel h2{margin-bottom:12px}
+@media(min-width:1250px){
+  #d-work{grid-template-columns:minmax(205px,21%) minmax(0,1fr);gap:14px}
+  #d-work aside{position:sticky;top:12px}
+  .d-protocol-tabs{display:flex;overflow-x:auto;gap:6px;padding-bottom:5px}
+  #defense .d-protocol-tabs button{flex:none;white-space:nowrap;padding-inline:10px}
+}
+@media(max-width:620px){
+  .d-context .d-spacer{display:none}
+  .d-sticky{position:static}
+  #d-overview-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

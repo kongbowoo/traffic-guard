@@ -8,10 +8,14 @@
 <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
 <button>登录</button></form>
 <div id="console" hidden>
-<header><strong class="brand"><span class="brand-mark" aria-hidden="true">TG</span>TrafficGuard</strong><div class="account-tools"><span id="account"></span><button id="logout">退出</button></div></header>
+<header><strong class="brand"><span class="brand-mark" aria-hidden="true">TG</span>TrafficGuard</strong><div class="account-tools"><button id="nav-toggle" type="button" aria-controls="navigation" aria-expanded="false">菜单 ☰</button><span id="account"></span><button id="logout">退出</button></div></header>
 <main>
-<nav aria-label="管理控制台导航">
-<button data-page="overview">安全态势总览</button><button data-page="traffic">流量报表</button><button data-page="defense">防护对象</button><button data-page="monitor">防护监控</button><button data-page="incidents">攻击事件中心</button><button data-page="hits">策略命中统计</button><button data-page="releases">策略发布</button><button data-page="adaptive">自适应检测</button><button data-page="rules-page">节点告警</button><button data-page="resources">系统资源监控</button><button data-page="users-page" data-admin>用户管理</button><button data-page="settings-page" data-admin>系统参数</button>
+<nav id="navigation" aria-label="管理控制台导航">
+<div class="nav-group"><h2>态势与监测</h2><button data-page="overview">安全态势总览</button><button data-page="traffic">流量报表</button><button data-page="monitor">防护监控</button></div>
+<div class="nav-group"><h2>防护配置</h2><button data-page="defense">防护对象</button><button data-page="templates">策略模板</button><button data-page="releases">策略发布</button></div>
+<div class="nav-group"><h2>事件与处置</h2><button data-page="incidents">攻击事件中心</button><button data-page="blocks">临时黑名单</button><button data-page="hits">策略命中统计</button></div>
+<div class="nav-group"><h2>检测与运行</h2><button data-page="adaptive">自适应检测</button><button data-page="rules-page">节点告警</button><button data-page="resources">系统资源监控</button></div>
+<div class="nav-group" id="nav-admin"><h2>系统管理</h2><button data-page="users-page" data-admin>用户管理</button><button data-page="settings-page" data-admin>系统参数</button></div>
 </nav>
 <div class="workspace">
 <div class="row page-heading"><h1></h1><span id="node"></span></div>
@@ -40,23 +44,29 @@
   <div class="d-tools">
     <div class="d-switch" role="group" aria-label="配置视图">
       <button id="d-objects" aria-pressed="true">对象配置</button>
-      <button id="d-templates" aria-pressed="false">策略模板</button>
+      <button id="d-templates" aria-pressed="false">模板配置</button>
     </div>
     <span class="d-spacer"></span>
-    <small id="d-version"></small>
+    <button type="button" class="secondary" id="d-list-toggle" aria-expanded="true" aria-controls="d-library">收起列表</button><small id="d-version"></small>
     <button class="secondary" id="d-refresh">刷新</button>
     <button class="secondary" id="d-export" hidden>导出配置</button>
   </div>
   <div id="d-work">
-    <aside>
+    <aside id="d-library">
       <div class="d-line"><h2 id="d-heading">防护对象</h2><button id="d-add" hidden>＋ 新建对象</button></div>
       <input id="d-search" type="search" aria-label="筛选列表" placeholder="搜索名称或地址">
       <div id="d-list"></div>
     </aside>
     <div id="d-empty" hidden>暂无配置</div>
     <form id="d-editor" hidden>
-      <div class="d-line"><h2 id="d-title"></h2><span id="d-dirty" hidden>未保存</span>
+      <div class="d-line"><h2 id="d-title"></h2><span id="d-dirty" hidden>草稿未保存</span>
         <button class="danger" id="d-delete" type="button">删除</button>
+      </div>
+      <div id="d-object-links" class="d-context">
+        <button type="button" class="secondary" id="d-overview-link" aria-pressed="false">对象概览</button>
+        <button type="button" class="secondary" id="d-policy-link" aria-pressed="true">防护策略</button>
+        <span class="d-spacer"></span>
+        <button type="button" class="plain" data-context="monitor">流量监控</button><button type="button" class="plain" data-context="incidents">攻击事件</button><button type="button" class="plain" data-context="hits">命中统计</button>
       </div>
       <fieldset id="d-fields">
         <div class="d-grid">
@@ -66,11 +76,12 @@
         <div class="d-apply" id="d-apply">
           <label>复用策略模板<select id="d-source" aria-label="选择模板"></select></label>
           <label>应用方式<select id="d-method"><option value="merge">合并，保留已有策略</option><option value="replace">替换全部策略</option></select></label>
-          <button id="d-apply-btn" type="button" class="secondary">应用模板</button>
+          <button id="d-apply-btn" type="button" class="secondary">预览模板变更</button>
           <small>应用后可单独调整，模板后续修改不会自动同步。</small>
         </div>
       </fieldset>
-      <div class="d-protocol-tabs" id="d-protocol-tabs" role="group" aria-label="防护策略协议分类"></div>
+      <div id="d-overview-panel" hidden><h2>当前草稿策略摘要</h2><div id="d-overview-cards" class="op-grid"></div><p>仅表示编辑器内的配置，不表示数据面已启用。保存后可进入策略发布。</p></div>
+      <div id="d-policy-work"><div class="d-protocol-tabs" id="d-protocol-tabs" role="group" aria-label="防护策略协议分类"></div>
       <div class="d-protocol-intro"><h2 id="d-group-title"></h2><p id="d-group-desc" class="d-help"></p></div>
       <fieldset id="d-policy-fields">
         <div id="d-acl-group">
@@ -105,17 +116,21 @@
           <div id="d-quotas"></div>
         </div>
         </div>
-      </fieldset>
-      <div class="d-actions">
+      </fieldset></div>
+      <div class="d-actions d-sticky">
         <button type="button" id="d-copy" class="secondary">另存为模板</button>
         <button type="button" id="d-create-from" class="secondary">用此模板新建对象</button>
         <span class="d-spacer"></span>
         <button type="button" id="d-reset" class="plain">取消修改</button>
-        <button id="d-save">保存对象</button>
+        <button id="d-save">保存草稿</button><button type="button" class="secondary" id="d-go-release">前往发布</button>
       </div>
       <small id="d-hint"></small>
     </form>
   </div>
+  <dialog id="d-apply-dialog" class="review-dialog" aria-labelledby="d-apply-title">
+    <h2 id="d-apply-title">模板应用预览</h2><p id="d-apply-summary"></p><div id="d-apply-diff" class="op-table review-diff"></div>
+    <div class="review-actions"><button type="button" class="secondary" id="d-apply-cancel">取消</button><button type="button" id="d-apply-confirm">应用到草稿</button></div>
+  </dialog>
   <dialog id="d-dialog" aria-labelledby="d-dialog-title">
     <form id="d-dialog-form">
       <div class="d-line"><h2 id="d-dialog-title"></h2><button class="plain" id="d-dismiss" type="button" aria-label="关闭">✕</button></div>
@@ -150,7 +165,7 @@
   <p>按采样窗口记录策略命中及状态资源异常，供管理员研判。观察模式下不会执行策略丢包。</p>
   <div id="m-events"></div>
 </article>
-<article>
+<article id="m-block-panel">
   <div class="row"><h2>临时黑名单</h2><small id="m-version"></small></div>
   <p>仅管理员可添加或解除单个源 IPv4 地址的临时封禁。到期自动失效，静态白名单仍优先于临时封禁。</p>
   <form id="m-block" hidden>
@@ -206,6 +221,7 @@
 </section>
 <section id="hits" hidden>
 <div class="m-toolbar">
+<label>防护对象<select id="h-object"><option value="">全部对象</option></select></label>
 <label>时间范围<select id="h-span"><option value="900">最近 15 分钟</option><option value="3600">最近 1 小时</option></select></label>
 <label>处置模式<select id="h-mode"><option value="all">全部模式</option><option value="monitor">观察模式</option><option value="enforce">直路执行</option></select></label>
 <button id="h-refresh">刷新</button>
@@ -217,18 +233,18 @@
 <article><h2>防护类别计数</h2><div id="h-causes" class="dash-bars"></div><p class="dash-note">类别可能重叠，不能相加为总命中；资源不足单独统计。</p></article>
 </div>
 <article><h2>对象与处置模式统计</h2><div id="h-modes" class="op-table"></div><div id="h-ranking" class="op-table"></div><p class="dash-note">对象 / 地址 / 模式独立统计，最多展示命中排名前 100 项。当前数据面仅提供类别计数，不能区分同类规则的独立命中数。</p></article>
-<article><h2>节点阈值告警次数</h2><p id="h-alert-note"></p><div id="h-alerts" class="op-table"></div><p class="dash-note">告警为采样窗口触发次数，不是命中报文数，不受处置模式筛选。</p></article>
+<article><h2>节点阈值告警次数</h2><p id="h-alert-note"></p><div id="h-alerts" class="op-table"></div><p class="dash-note">告警为采样窗口触发次数，不是命中报文数，不受对象或处置模式筛选。</p></article>
 </section>
 <section id="releases" hidden>
 <div class="op-grid" id="r-cards"></div>
 <article>
   <h2>发布防护策略</h2>
-  <p id="r-runtime" role="status"></p>
+  <div id="r-steps" class="release-steps" aria-label="发布进度"></div><p id="r-runtime" role="status"></p>
   <p>保存对象或模板仅修改草稿；发布才会生成独立版本。在线更新支持限速和源 IP 黑白名单；变更对象集合、地址、顺序或 TCP 会话设置须重新部署。数据面拒绝不兼容版本并保留已接受策略。</p>
   <form id="r-form" hidden>
     <label>RX 工作核总数<input name="lanes" type="number" min="1" max="65535" value="1" required></label>
     <label>发布原因<input name="reason" required maxlength="120" placeholder="例如 调整 API 网关限速阈值"></label>
-    <button>发布已保存的草稿</button>
+    <button>预览并发布</button>
   </form>
   <button class="secondary" id="r-refresh">刷新发布状态</button>
 </article>
@@ -239,8 +255,16 @@
 </article>
 <dialog id="r-dialog"><form id="r-rollback">
   <h2 id="r-target"></h2><label>回滚原因<input name="reason" required maxlength="120"></label>
-  <div class="row"><button type="button" class="secondary" id="r-cancel">取消</button><button>确认回滚</button></div>
+  <div class="row"><button type="button" class="secondary" id="r-cancel">取消</button><button>预览回滚</button></div>
 </form></dialog>
+<dialog id="r-preview-dialog" class="review-dialog" aria-labelledby="r-preview-title">
+  <h2 id="r-preview-title">发布变更预览</h2><p id="r-preview-baseline"></p>
+  <div id="r-preview-counts" class="op-grid"></div>
+  <ul id="r-preview-warnings" class="review-warnings"></ul><p id="r-preview-reason"></p>
+  <div id="r-preview-diff" class="op-table review-diff"></div>
+  <p id="r-preview-error" role="alert"></p>
+  <div class="review-actions"><button type="button" class="secondary" id="r-preview-cancel">取消</button><button type="button" id="r-preview-confirm">确认创建发布版本</button></div>
+</dialog>
 </section>
 <section id="adaptive" hidden>
 <div class="m-toolbar">

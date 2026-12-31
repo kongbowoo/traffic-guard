@@ -67,7 +67,7 @@ class Console(unittest.TestCase):
         self.assertEqual(self.post("adaptive")["objects"], [])
         self.assertEqual(self.post("dashboard")["totals"]["windows"],0)
         self.assertIsNone(self.post("resources")["latest"])
-        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","adaptive/change"):
+        for action in ("user","settings","rule","remove","defense/change","defense/export","incidents/ack","defense/release","defense/release-preview","adaptive/change"):
             self.post(action, 403)
         reader, self.cookie = self.cookie, admin
         self.post("user", name="reader", role="viewer", enabled=0, password="")
@@ -106,6 +106,12 @@ class Console(unittest.TestCase):
         self.assertEqual(all_stats["events"]["total"],2)
         self.assertEqual(self.post("dashboard",mode="enforce")["totals"]["hits"],4)
         self.assertEqual(self.post("dashboard",mode="monitor")["totals"]["drops"],0)
+        filtered=self.post("dashboard",object="obj1",cidr="192.0.2.0/24")
+        self.assertEqual(filtered["totals"]["hits"],6)
+        self.assertEqual(filtered["alert_count"],1)
+        self.assertEqual(len(filtered["ranking"]),1)
+        self.assertEqual(self.post("dashboard",object="obj1",cidr="198.51.100.0/24")["totals"]["windows"],0)
+        self.post("dashboard",400,object="obj1",cidr="invalid")
         if app.storage.DSN:
             # A finished minute rollup can lag the current partial minute.
             self.assertGreaterEqual(self.post("dashboard",span=86400)["totals"]["hits"],9)
@@ -132,13 +138,31 @@ class Console(unittest.TestCase):
         self.post("login",name="admin",password=self.secret)
         obj=dict(id="",name="站点",cidr="192.0.2.7",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
         obj=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)["objects"][0]
+        self.assertEqual(self.post("incidents")["objects"][0]["id"],"obj_"+obj["id"])
+        preview=self.post("defense/release-preview",op="publish",revision=0,draft=1,lanes=2,reason="初始版本")
+        self.assertEqual(preview["baseline_kind"],"none")
+        self.assertEqual(preview["summary"],dict(add=2,modify=0,remove=0))
+        self.assertEqual(self.post("defense/releases")["revision"],0)
+        self.post("defense/release-preview",409,op="publish",revision=0,draft=0,lanes=2)
         self.post("defense/release",op="publish",revision=0,draft=1,lanes=2,reason="初始版本")
         self.post("defense/release",409,op="publish",revision=0,draft=1,lanes=2,reason="冲突")
         self.assertEqual(app.releases.publish(app.DATA),1)
         self.assertIn("generation 1", (app.DATA/app.releases.FILE).read_text())
         obj["policy"]["limits"][0]["rate"]=200
         self.post("defense/change",revision=1,kind="objects",op="save",item=obj)
-        self.post("defense/release",op="publish",revision=1,draft=2,lanes=2,reason="更新")
+        candidate=dict(op="publish",revision=1,draft=2,lanes=2,reason="更新")
+        preview=self.post("defense/release-preview",**candidate)
+        self.assertEqual(preview["baseline_kind"],"history")
+        self.assertEqual(preview["changes"][0]["before"],["100"])
+        status=app.DATA/(app.releases.FILE+".status")
+        status.write_text(f"TG-DEFENSE-STATUS 1 {int(time.time())} 1 1 2 applied")
+        preview=self.post("defense/release-preview",**candidate)
+        self.assertEqual(preview["compatibility"],"candidate_hot")
+        self.assertEqual(preview["changes"][0]["after"],["200"])
+        self.post("defense/release",**candidate)
+        # The latest DB version is not the same as the live one.
+        self.assertEqual(self.post("defense/release-preview",op="rollback",revision=2,target=1)["changes"],[])
+        status.unlink()
         self.post("defense/release",op="rollback",revision=2,target=1,reason="回退")
         app.releases.publish(app.DATA)
         text=(app.DATA/app.releases.FILE).read_text()
@@ -155,6 +179,21 @@ class Console(unittest.TestCase):
         self.post("incidents/ack",id=r["id"],note="已确认")
         self.post("incidents/ack",409,id=r["id"],note="重复")
         self.assertEqual(self.post("incidents")["rows"][0]["ack_by"],"admin")
+
+    def test_release_preview_structural_changes(self):
+        self.post("login",name="admin",password=self.secret)
+        obj=dict(id="",name="站点",cidr="192.0.2.0/24",policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None))
+        obj=self.post("defense/change",revision=0,kind="objects",op="save",item=obj)["objects"][0]
+        self.post("defense/release",op="publish",revision=0,draft=1,lanes=2,reason="初始版本")
+        (app.DATA/(app.releases.FILE+".status")).write_text(f"TG-DEFENSE-STATUS 1 {int(time.time())} 1 1 2 applied")
+        obj["cidr"]="198.51.100.0/24"
+        self.post("defense/change",revision=1,kind="objects",op="save",item=obj)
+        p=self.post("defense/release-preview",op="publish",revision=1,draft=2,lanes=1)
+        self.assertEqual(p["compatibility"],"restart_required")
+        self.assertEqual(p["summary"],dict(add=0,modify=1,remove=0))
+        self.assertEqual(p["changes"][0]["after"],["站点","198.51.100.0/24"])
+        self.assertTrue(any("工作核" in w for w in p["warnings"]))
+        self.assertEqual(self.post("defense/releases")["revision"],1)
 
     def test_protocol_discard_configuration(self):
         self.post("login",name="admin",password=self.secret)

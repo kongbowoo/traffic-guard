@@ -37,7 +37,7 @@ const defenseView = (() => {
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
-  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all'
+  let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate
   const objects = () => kind==='objects'
   const type = () => objects()?'对象':'模板'
   const current = () => catalog[kind].find(x=>x.id===selected)
@@ -121,12 +121,43 @@ const defenseView = (() => {
     }
     el('quotas').append(row)
   }
+  function updateOverview(){
+    const p=readPolicy(), root=el('overview-cards')
+    root.replaceChildren()
+    for(const [label,value] of [['源 IP 名单',p.acl.length+' 条'],['流量限速',p.limits.length+' 条'],['协议丢弃',p.discard.length+' 项'],['TCP 会话检测',p.tcp?'已配置':'未配置']]){
+      const box=create('div',label);box.append(create('b',value));root.append(box)
+    }
+  }
+  function showObjectTab(tab){
+    objectTab=tab
+    el('overview-panel').hidden=tab!=='overview'
+    el('policy-work').hidden=tab==='overview'
+    el('overview-link').setAttribute('aria-pressed',String(tab==='overview'))
+    el('policy-link').setAttribute('aria-pressed',String(tab==='policy'))
+    if(tab==='overview')updateOverview()
+  }
+  el('overview-link').onclick=()=>showObjectTab('overview')
+  el('policy-link').onclick=()=>showObjectTab('policy')
+  el('list-toggle').onclick=()=>{
+    const collapsed=el('work').classList.toggle('collapsed')
+    el('library').hidden=collapsed
+    el('list-toggle').setAttribute('aria-expanded',String(!collapsed))
+    el('list-toggle').textContent=collapsed?'展开列表':'收起列表'
+  }
+  for(const b of all('[data-context]'))b.onclick=()=>{
+    const obj=current()
+    if(obj&&!dirty)page(b.dataset.context,{id:'obj_'+obj.id,cidr:obj.cidr,name:obj.name})
+  }
+  el('go-release').onclick=()=>page('releases')
   function setDirty(value=true){
     dirty=value
     el('dirty').hidden=!value
     el('reset').hidden=!value
     el('create-from').disabled=value
     el('export').disabled=value || !catalog.objects.length
+    el('go-release').disabled=value || !catalog.objects.length
+    for(const b of all('[data-context]'))b.disabled=value||!selected
+    if(objectTab==='overview')updateOverview()
   }
   function canLeave(){
     return !busy && (!dirty || confirm('放弃当前未保存的修改？'))
@@ -282,7 +313,10 @@ const defenseView = (() => {
     editor.hidden=!record&&!admin
     el('empty').hidden=!editor.hidden
     el('empty').textContent='暂无'+type()
-    el('title').textContent=(record?(admin?'编辑':'查看'):'新建')+type()
+    el('title').textContent=record?record.name:'新建'+type()
+    el('object-links').hidden=!objects()
+    el('go-release').hidden=!admin||!objects()
+    showObjectTab('policy')
     el('name-label').textContent=type()+'名称'
     el('name').placeholder=objects()?'例如 线上 Web 服务':'例如 Web 基础防护'
     el('name').value=record?.name||''
@@ -292,7 +326,7 @@ const defenseView = (() => {
     el('fields').disabled=!admin
     el('policy-fields').disabled=!admin
     for(const k of ['copy','limit','acl-add','save'])el(k).hidden=!admin
-    el('save').textContent='保存'+type()
+    el('save').textContent=objects()?'保存草稿':'保存模板'
     el('delete').hidden=!record||!admin
     el('create-from').hidden=objects()||!admin||!record
     el('hint').textContent=objects()?'保存仅更新草稿。进入策略发布创建版本，由在线数据面确认后生效；不兼容变更需重新部署。':
@@ -333,7 +367,7 @@ const defenseView = (() => {
   }
   el('refresh').onclick=()=>{if(canLeave())load()}
   for(const tab of ['objects','templates'])el(tab).onclick=()=>{
-    if(catalog&&tab!==kind&&canLeave())switchTo(tab)
+    page(tab==='objects'?'defense':'templates')
   }
   el('add').onclick=()=>{
     if(catalog&&canLeave()){el('search').value='';edit();el('name').focus()}
@@ -353,7 +387,7 @@ const defenseView = (() => {
     if(!t)return
     let incoming=structuredClone(t.policy)
     if(el('method').value==='replace'){
-      if(!confirm('使用“'+t.name+'”替换当前全部策略？保存对象后才会写入配置。'))return
+      // Candidate replacement is reviewed below before changing the editor.
     }else{
       const local=readPolicy()
       local.discard=[...new Set([...local.discard,...(incoming.discard||[])])]
@@ -369,19 +403,44 @@ const defenseView = (() => {
       }else local.tcp??=incoming.tcp
       incoming=local
     }
-    putPolicy(incoming)
+    const flatten=p=>{
+      const rows=new Map()
+      for(const r of p.acl)rows.set('源 IP · '+aclKey(r),actions[r.action])
+      for(const r of p.limits)rows.set([selectors[r.selector],scopes[r.scope],units[r.unit]].join(' · '),String(r.rate))
+      for(const key of p.discard||[])rows.set('丢弃 · '+discards[key],'启用')
+      if(p.tcp){
+        rows.set('TCP 会话检测',[p.tcp.mode==='strict'?'严格':'宽松','半开 '+p.tcp.syn+'s','空闲 '+p.tcp.idle+'s','关闭 '+p.tcp.close+'s'].join(' / '))
+        for(const k in quotas)for(const scope in p.tcp[k])rows.set(quotas[k]+' · '+scopes[scope],String(p.tcp[k][scope]))
+      }
+      return rows
+    }
+    const before=flatten(readPolicy()),after=flatten(incoming),rows=[]
+    for(const key of new Set([...before.keys(),...after.keys()]))if(before.get(key)!==after.get(key))
+      rows.push([!before.has(key)?'新增':!after.has(key)?'移除':'修改',key,before.get(key)??'—',after.get(key)??'—'])
+    pendingTemplate={policy:incoming,name:t.name}
+    el('apply-summary').textContent=t.name+' · '+(el('method').value==='replace'?'替换全部策略':'合并并保留已有策略')+' · '+rows.length+' 项变更。仅应用到编辑器，保存草稿后才写入。'
+    table('#d-apply-diff',['变更','规则','当前','应用后'],rows)
+    el('apply-dialog').showModal()
+  }
+  el('apply-cancel').onclick=()=>el('apply-dialog').close()
+  el('apply-dialog').onclose=()=>{pendingTemplate=null}
+  el('apply-confirm').onclick=()=>{
+    if(!pendingTemplate)return
+    putPolicy(pendingTemplate.policy)
     setDirty()
-    notice('已应用“'+t.name+'”，请核对并保存对象')
+    notice('已应用“'+pendingTemplate.name+'”，请核对并保存草稿')
+    el('apply-dialog').close()
   }
   el('create-from').onclick=()=>{
     const policy=current().policy
     kind='objects'
+    setNav('defense')
     el('search').value=''
     edit(null,policy)
     setDirty()
     el('name').focus()
   }
-  editor.addEventListener('invalid',e=>{if(e.target.closest('[hidden]'))showProtocol('all')},true)
+  editor.addEventListener('invalid',e=>{if(e.target.closest('[hidden]')){showObjectTab('policy');showProtocol('all')}},true)
   editor.onsubmit=e=>{
     e.preventDefault()
     const item={id:selected,name:el('name').value.trim(),policy:readPolicy()}
@@ -389,7 +448,7 @@ const defenseView = (() => {
     perform(async()=>{
       catalog=await change('save',kind,item)
       switchTo(kind,catalog.selected)
-      notice(type()+'已保存')
+      notice(objects()?'草稿已保存，尚未发布':'模板已保存')
     })
   }
   el('delete').onclick=()=>{
@@ -481,5 +540,17 @@ const defenseView = (() => {
       notice('模板已保存，当前'+type()+'保持不变')
     })
   }
-  return {open(){if(!catalog)load()}}
+  return {open(next='objects'){
+    if(busy)return false
+    if(!catalog){kind=next;load();return true}
+    if(next!==kind){
+      if(!canLeave())return false
+      switchTo(next)
+    }
+    return true
+  },leave(){
+    if(!canLeave())return false
+    if(dirty)edit(current())
+    return true
+  }}
 })()

@@ -1,5 +1,6 @@
 """Explicit immutable object-policy releases. Rollback creates a new generation."""
 import os
+import ipaddress
 import time
 import defense
 import storage
@@ -33,6 +34,115 @@ def report(c,home):
     except (OSError,ValueError):
         published=None
     return dict(revision=current,draft=draft,published=published,runtime=status(home),history=rows)
+
+
+def config_map(config):
+    """Read only our immutable exported grammar; comments carry display names."""
+    objects, rows, order = {}, {}, []
+    name = None
+    for line in config.splitlines():
+        if line.startswith("# "):
+            name = line[2:]
+            continue
+        parts = line.split()
+        if not parts:
+            continue
+        command, key, *args = parts
+        if command == "object":
+            objects[key] = dict(name=name or key, cidr=args[0])
+            order.append(key)
+            rows[(key, "object", "")] = (objects[key]["name"], args[0])
+        elif command == "acl":
+            rows[(key, command, args[1])] = (args[0],)
+        elif command == "limit":
+            rows[(key, command, " ".join(args[:3]))] = (args[3],)
+        elif command == "discard":
+            rows[(key, command, args[0])] = ("enabled",)
+        elif command == "tcp_session":
+            rows[(key, command, "")] = tuple(args)
+        elif command in ("tcp_new", "tcp_concurrent"):
+            rows[(key, command, args[0])] = (args[1],)
+        else:
+            raise defense.Invalid("历史发布配置包含未知字段，不能安全比较")
+    return objects, rows, order
+
+
+def preview(c, data, home):
+    """Validate the exact draft/rollback candidate and compare immutable generations.
+    No writes or switch attempts. Runtime confirmation remains authoritative.
+    """
+    current = c.execute("SELECT revision FROM defense_release_state WHERE id=1").fetchone()["revision"]
+    defense.check_revision(data, current)
+    op = data.get("op")
+    if op == "publish":
+        result = defense.export(c, dict(revision=data.get("draft"), lanes=data.get("lanes")))
+        config, draft, lanes = result["config"], result["revision"], data["lanes"]
+        target = None
+    elif op == "rollback":
+        target = defense.integer(data.get("target"), 1, current, "回滚版本")
+        row = c.execute("SELECT * FROM defense_releases WHERE revision=?", (target,)).fetchone()
+        defense.require(row is not None, "历史版本不存在")
+        config, draft, lanes = row["config"], row["catalog_revision"], row["lanes"]
+    else:
+        raise defense.Invalid("未知发布操作")
+    runtime = status(home)
+    baseline_kind = "none"
+    baseline = None
+    if runtime["state"] not in ("offline", "stopped") and runtime["active"]:
+        baseline = c.execute("SELECT * FROM defense_releases WHERE revision=?", (runtime["active"],)).fetchone()
+        if baseline:
+            baseline_kind = "active"
+    if not baseline and current:
+        baseline = c.execute("SELECT * FROM defense_releases WHERE revision=?", (current,)).fetchone()
+        if baseline:
+            baseline_kind = "history"
+    old, before, old_order = config_map(baseline["config"] if baseline else "")
+    new, after, new_order = config_map(config)
+    changes = []
+    affected = set()
+    for key in sorted(before.keys() | after.keys()):
+        a, b = before.get(key), after.get(key)
+        if a == b:
+            continue
+        obj, rule, match = key
+        info = new.get(obj) or old[obj]
+        changes.append(dict(object_id=obj, object=info["name"], cidr=info["cidr"],
+                            rule=rule, match=match, before=a, after=b,
+                            operation="add" if a is None else "remove" if b is None else "modify"))
+        affected.add(obj)
+    if old_order != new_order and set(old_order) == set(new_order):
+        changes.append(dict(object_id="", object="全部对象", cidr="", rule="order", match="",
+                            before=[old[k]["name"] for k in old_order], after=[new[k]["name"] for k in new_order],
+                            operation="modify"))
+        affected.update(new_order)
+    old_shape = [(k, old[k]["cidr"]) for k in old_order]
+    new_shape = [(k, new[k]["cidr"]) for k in new_order]
+    old_tcp = {k:v for k,v in before.items() if k[1].startswith("tcp_")}
+    new_tcp = {k:v for k,v in after.items() if k[1].startswith("tcp_")}
+    incompatible = old_shape != new_shape or old_tcp != new_tcp
+    compatibility = ("restart_required" if incompatible else "candidate_hot") if baseline_kind == "active" else "unknown"
+    warnings = []
+    if baseline_kind != "active":
+        warnings.append("无法确认当前在线策略；差异仅供参考，不能判定热更新兼容性。")
+    if compatibility == "restart_required":
+        warnings.append("对象集合、地址、顺序或 TCP 会话配置发生变化，在线数据面可能拒绝；须安排重新部署。")
+    if runtime["state"] not in ("offline","stopped") and runtime["lanes"] != lanes:
+        warnings.append(f"配置工作核数 {lanes} 与在线 RX 工作核数 {runtime['lanes']} 不同。请核对实际部署；数据面仍将独立校验。")
+    if runtime["state"] not in ("offline","stopped") and runtime["lanes"]:
+        if any(k[1]=="limit" and int(v[0])*(125 if k[2].endswith(" kbps") else 1)<runtime["lanes"] for k,v in after.items()):
+            warnings.append("至少一项限速低于实际工作核数，在线数据面会拒绝该限速配置。")
+    nets=[(key,ipaddress.IPv4Network(o["cidr"])) for key,o in new.items()]
+    overlaps=[(new[a]["name"],new[b]["name"]) for i,(a,x) in enumerate(nets) for b,y in nets[i+1:] if x.overlaps(y)]
+    if overlaps:
+        warnings.append("存在重叠防护网段，最长前缀优先且不叠加策略："+"；".join(f"{a} / {b}" for a,b in overlaps))
+    if any(k[1]=="tcp_session" and v[0]=="strict" for k,v in after.items()):
+        warnings.append("候选策略启用严格 TCP 会话检测；直路执行前须确认双向握手可见。")
+    if any(k[1]=="discard" and k[2] in ("ip_frag","tcp_frag","udp_frag","tcp_syn_payload","tcp_urgent_pointer") for k in after):
+        warnings.append("候选策略含可能影响合法业务的分片、SYN 载荷或 Urgent Pointer 丢弃规则，请核对观察结果。")
+    return dict(revision=current,draft=draft,lanes=lanes,target=target,baseline=baseline["revision"] if baseline else None,
+                baseline_kind=baseline_kind,compatibility=compatibility, runtime=runtime,
+                warnings=warnings, changes=changes, affected=len(affected), objects=len(new),
+                summary={k:sum(r["operation"]==k for r in changes) for k in ("add","modify","remove")})
 
 
 def change(c,data,actor):

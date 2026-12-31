@@ -73,18 +73,31 @@ function makeStatsView(prefix,render){
     clearTimeout(timer);const id=++serial
     e('status').textContent='正在刷新统计…'
     try{
-      const r=await api('dashboard',{span:Number(e('span').value),mode:e('mode')?.value||'all'})
+      const [object,cidr]=JSON.parse(e('object')?.value||'["",""]')
+      const r=await api('dashboard',{span:Number(e('span').value),mode:e('mode')?.value||'all',object,cidr})
       if(!active||id!==serial)return
       view=r
       if(r.timescale&&!e('span').querySelector('[value="86400"]'))e('span').append(new Option('最近 24 小时','86400'))
+      if(e('object')){
+        const key=e('object').value
+        e('object').replaceChildren(new Option('全部对象',''),...r.objects.map(o=>new Option(o.name+' · '+o.cidr,JSON.stringify([o.id,o.cidr]))))
+        e('object').value=key
+      }
       render(r,e);draw()
     }catch(err){if(active&&id===serial)e('status').textContent='统计刷新失败 · '+err.message}
     if(active&&id===serial)timer=setTimeout(refresh,20000)
   }
   e('span').onchange=refresh;e('refresh').onclick=refresh
   if(e('mode'))e('mode').onchange=refresh
+  if(e('object'))e('object').onchange=refresh
   window.addEventListener('resize',draw)
-  return {open(){active=true;refresh()},close(){active=false;serial++;clearTimeout(timer)}}
+  return {open(context){
+    if(context&&e('object')){
+      const value=JSON.stringify([context.id,context.cidr])
+      e('object').append(new Option(context.name+' · '+context.cidr,value));e('object').value=value
+    }
+    active=true;refresh()
+  },close(){active=false;serial++;clearTimeout(timer)}}
 }
 const overviewView=makeStatsView('o',(v,e)=>{
   const live=current(v.node_latest,v.now,5),sampled=v.totals.windows>0,host=current(v.host_latest,v.now,45)?v.host_latest:null

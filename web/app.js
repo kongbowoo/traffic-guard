@@ -26,24 +26,42 @@ async function api(path,data){
   if(!r.ok) throw Error(path==='login'?'用户名或密码错误':'操作失败，请检查权限、名称、密码和参数范围')
   return r.json()
 }
-function page(name){
+let activePage
+function setNav(name){
   const button=all('nav button').find(b=>b.dataset.page===name&&!b.hidden)
   if(!button)return
-  const views={monitor:monitorView,incidents:incidentView,releases:releaseView,adaptive:adaptiveView,
-               overview:overviewView,hits:hitsView,resources:resourceView}
-  for(const [key,view] of Object.entries(views))if(key!==name)view.close()
-  all('main section').forEach(el=>el.hidden=el.id!==name)
+  activePage=name
   all('nav button').forEach(el=>{
     const active=el===button
     el.classList.toggle('active',active)
     if(active)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
   })
-  window.scrollTo(0,0)
   $('main h1').textContent=button.textContent
+}
+function page(name,context){
+  const button=all('nav button').find(b=>b.dataset.page===name&&!b.hidden)
+  if(!button)return
+  const section=name==='templates'?'defense':name==='blocks'?'monitor':name
+  const fromDefense=['defense','templates'].includes(activePage)
+  if(section==='defense'){
+    if(!defenseView.open(name==='templates'?'templates':'objects'))return
+  }else if(fromDefense&&!defenseView.leave())return
+  const views={monitor:monitorView,incidents:incidentView,releases:releaseView,adaptive:adaptiveView,
+               overview:overviewView,hits:hitsView,resources:resourceView}
+  for(const [key,view] of Object.entries(views))if(key!==section)view.close()
+  all('main > .workspace > section').forEach(el=>el.hidden=el.id!==section)
+  $('#monitor').classList.toggle('blocks-only',name==='blocks')
+  setNav(name)
+  $('#navigation').classList.remove('expanded')
+  $('#nav-toggle').setAttribute('aria-expanded','false')
+  window.scrollTo(0,0)
   if(name==='traffic'&&state)draw()
-  if(name==='defense')defenseView.open()
-  if(views[name])views[name].open()
+  if(views[section])views[section].open(context)
+}
+$('#nav-toggle').onclick=()=>{
+  const expanded=$('#navigation').classList.toggle('expanded')
+  $('#nav-toggle').setAttribute('aria-expanded',String(expanded))
 }
 all('nav button').forEach(el=>el.onclick=()=>page(el.dataset.page))
 all('[data-jump]').forEach(el=>el.onclick=()=>page(el.dataset.jump))
@@ -115,6 +133,7 @@ function render(initial){
   $('#account').textContent=user.name+' · '+(admin?'管理员':'只读')
   $('#node').textContent=settings.title
   all('nav button[data-admin]').forEach(b=>b.hidden=!admin)
+  $('#nav-admin').hidden=!admin
   $('#rule').hidden=!admin
   $('#revision').textContent='已保存版本 '+state.revision+' · 最近加载版本 '+(state.applied||'暂无')+' · 最多启用 16 条规则'
   $('#retention').textContent=state.timescale?'保留天数仅适用于告警。时序数据按各级保留策略自动清理。':'缩短保留时间将清理过期流量和告警记录。'
