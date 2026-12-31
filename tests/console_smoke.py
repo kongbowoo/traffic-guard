@@ -464,7 +464,7 @@ def exercise(p, root):
     p.click("#d-limit")
     p.locator("#d-limits input[type=number]").last.fill("100")
     p.click("#d-save")
-    p.wait_for_function("document.getElementById('d-title').textContent==='端口专项验证'")
+    p.locator("#d-title",has_text="端口专项验证").wait_for()
     assert p.input_value("#d-priority")=="200"
     assert p.input_value("#d-port-first")=="443"
     assert p.is_disabled("#d-transport")
