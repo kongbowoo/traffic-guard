@@ -275,7 +275,7 @@ def exercise(p, root):
                  sources=[["203.0.113.17",14,840,0],["198.51.100.22",4,240,0]])]]])
     with p.expect_response(lambda response: response.url.endswith("/incidents") and response.request.method=="POST"):
         p.click("#i-refresh")
-    p.locator("#i-list tbody tr").first.get_by_role("button",name="查看",exact=True).click()
+    p.locator("#i-list").get_by_role("button",name="查看",exact=True).first.click()
     p.locator("#i-sources tr",has_text="203.0.113.17").get_by_role("button",name="临时封禁").click()
     p.wait_for_selector("#i-block-dialog[open]")
     p.fill("#i-block-form [name=minutes]","5")
