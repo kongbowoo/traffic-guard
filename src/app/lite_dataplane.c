@@ -11,10 +11,87 @@
 #include <string.h>
 #include <sys/random.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 #define NS UINT64_C(1000000000)
 #define RX_BUDGET 32
 #define FRAME_CAP (65536u+64u)
+
+struct lite_live {
+    struct tg_def_config bank[2];
+    unsigned active;
+    uint64_t applied, requested;
+    const char *path, *state;
+    char accepted[4096], status[4096];
+};
+
+/* A single AF_PACKET owner switches only between RX bursts. TCP/session
+ * object indices stay stable; structural changes explicitly require restart. */
+static void refresh_live(struct lite_live *l,struct tg_def_worker *worker,uint64_t now)
+{
+    if (!l->path) return;
+    unsigned next=1-l->active;
+    uint64_t revision=0;
+    char error[192];
+    if (access(l->path,F_OK) && errno==ENOENT) {
+        l->state=l->applied?"applied":"idle";
+        return;
+    }
+    if (tg_def_load_generation(l->path,&l->bank[next],&revision,error,sizeof(error))) {
+        l->requested=revision; l->state="invalid"; return;
+    }
+    l->requested=revision;
+    if (revision<=l->applied) { l->state=revision==l->applied?"applied":"stale"; return; }
+    if (!tg_def_hot_compatible(&l->bank[l->active],&l->bank[next])) {
+        l->state="restart_required"; return;
+    }
+    if (tg_def_validate_lanes(&l->bank[next],1)) { l->state="invalid_rate"; return; }
+    if (tg_def_save_generation(l->accepted,&l->bank[next],revision)) {
+        l->state="persist_failed"; return;
+    }
+    tg_def_worker_apply(worker,&l->bank[next],0,1,now);
+    l->active=next; l->applied=revision; l->state="applied";
+}
+
+/* Same bounded interval grammar as DPDK, without claiming attack-source
+ * evidence. Non-blocking export: discard missed windows, never stall RX. */
+static void publish_objects(struct tg_lite_policy *p,const char *path,time_t *start)
+{
+    if (!path || !*path || !p->worker) return;
+    time_t end=time(NULL);
+    if (end<=*start) return;
+    char buffer[16384];
+    struct sockaddr_un to={.sun_family=AF_UNIX};
+    if (strlen(path)>=sizeof(to.sun_path)) return;
+    strcpy(to.sun_path,path);
+    int n=snprintf(buffer,sizeof(buffer),"TG5 %jd %jd %s\n",(intmax_t)end,
+        (intmax_t)*start,p->enforce?"enforce":"monitor");
+    if (n<0 || (size_t)n>=sizeof(buffer)) return;
+    size_t used=(size_t)n;
+    const struct tg_def_config *cfg=p->worker->config;
+    for (unsigned i=0;i<cfg->objects;++i) {
+        const struct tg_def_object *o=&cfg->object[i]; uint32_t ip=o->network;
+        n=snprintf(buffer+used,sizeof(buffer)-used,"%s %u.%u.%u.%u/%u",o->name,
+            ip>>24,(ip>>16)&255,(ip>>8)&255,ip&255,o->prefix);
+        if (n<0 || (size_t)n>=sizeof(buffer)-used) return;
+        used+=(size_t)n;
+        for (unsigned j=0;j<L_COUNT;++j) {
+            n=snprintf(buffer+used,sizeof(buffer)-used," %" PRIu64,p->objects[i][j]);
+            if (n<0 || (size_t)n>=sizeof(buffer)-used) return;
+            used+=(size_t)n;
+        }
+        if (used==sizeof(buffer)) return;
+        buffer[used++]='\n';
+    }
+    int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+    if (fd>=0) {
+        (void)sendto(fd,buffer,used,MSG_DONTWAIT,(struct sockaddr*)&to,sizeof(to));
+        close(fd);
+    }
+    memset(p->objects,0,sizeof(p->objects)); *start=end;
+}
 
 struct lite_context {
     struct tg_packet_socket port[2];
@@ -74,7 +151,10 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
         (o->enforce && (!o->inline_mode || !o->defense_policy))) return EXIT_FAILURE;
     struct lite_context c = {.port={{.fd=-1},{.fd=-1}}, .collector=collector};
     struct tg_def_config cfg;
-    struct tg_blocklist blocks;
+    struct lite_live live={.state="idle"};
+    struct tg_blocklist blocks={0}, candidate;
+    const char *block_path=NULL, *object_path=NULL;
+    time_t sample_start=time(NULL);
     struct tg_frame_pipeline pipeline = {.inline_mode=o->inline_mode, .enforce=o->enforce,
         .inspect=inspect, .send=forward, .context=&c};
     int rc = EXIT_FAILURE;
@@ -90,9 +170,27 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
             fprintf(stderr,"Defense policy rejected: %s\n",error);
             goto done;
         }
+        live.bank[0]=cfg;
+        live.path=getenv("TG_DEFENSE_LIVE_FILE");
+        if (live.path && !*live.path) live.path=NULL;
+        if (live.path) {
+            int a=snprintf(live.accepted,sizeof(live.accepted),"%s.accepted",live.path);
+            int b=snprintf(live.status,sizeof(live.status),"%s.status",live.path);
+            if (a<0 || b<0 || (size_t)a>=sizeof(live.accepted) || (size_t)b>=sizeof(live.status)) {
+                live.path=NULL; goto done;
+            }
+            if (!access(live.accepted,F_OK)) {
+                if (tg_def_load_generation(live.accepted,&live.bank[1],&live.applied,error,sizeof(error)) ||
+                    !tg_def_hot_compatible(&cfg,&live.bank[1]) || tg_def_validate_lanes(&live.bank[1],1)) {
+                    fprintf(stderr,"Accepted policy incompatible; review before restart\n");
+                    live.path=NULL; goto done;
+                }
+                live.active=1; live.requested=live.applied; live.state="applied";
+            } else if (errno!=ENOENT) { live.path=NULL; goto done; }
+        }
         if (getrandom(&seed,sizeof(seed),0) != sizeof(seed)) goto done;
         c.policy.worker = calloc(1,sizeof(*c.policy.worker));
-        if (!c.policy.worker || tg_def_worker_init(c.policy.worker,&cfg,0,1,seed,c.now)) {
+        if (!c.policy.worker || tg_def_worker_init(c.policy.worker,&live.bank[live.active],0,1,seed,c.now)) {
             fprintf(stderr,"Defense worker initialization rejected\n");
             goto done;
         }
@@ -105,22 +203,14 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
                 }
                 break;
             }
-        const char *block_path=getenv("TG_BLOCKLIST_FILE");
+        block_path=getenv("TG_BLOCKLIST_FILE");
         if (block_path && *block_path) {
-            if (tg_block_load(block_path,&cfg,(uint64_t)time(NULL),c.now,&blocks)) {
-                fprintf(stderr,"Timed blocklist rejected\n");
-                goto done;
-            }
+            if (tg_block_load(block_path,&cfg,(uint64_t)time(NULL),c.now,&blocks))
+                fprintf(stderr,"Timed blocklist unavailable; static defense remains active\n");
             c.policy.blocks=&blocks;
         }
-        /* Do not silently claim that the management-plane live generation
-         * protocol is supported by this initial backend. */
-        const char *live=getenv("TG_DEFENSE_LIVE_FILE");
-        const char *objects=getenv("TG_OBJECT_SOCKET");
-        if ((live && *live) || (objects && *objects)) {
-            fprintf(stderr,"Lite AF_PACKET does not yet support live policy or object telemetry transport\n");
-            goto done;
-        }
+        object_path=getenv("TG_OBJECT_SOCKET");
+        if (live.path) refresh_live(&live,c.policy.worker,c.now);
     }
     const char *names[2]={o->interface,o->peer};
     struct pollfd fds[2]={0};
@@ -137,6 +227,8 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
     printf("AF_PACKET ready mode=%s defense=%s budget_lanes=1\n",
         o->inline_mode?"inline":"mirror",o->enforce?"enforce":"monitor");
     fflush(stdout);
+    if (live.path) (void)tg_def_write_status(live.status,live.applied,live.requested,1,live.state);
+    sample_start=time(NULL);
     uint64_t next = c.now + NS;
     while (*running) {
         int ready=poll(fds,count,100);
@@ -161,6 +253,14 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
             }
         }
         if (c.now>=next) {
+            publish_objects(&c.policy,object_path,&sample_start);
+            if (live.path) {
+                refresh_live(&live,c.policy.worker,c.now);
+                (void)tg_def_write_status(live.status,live.applied,live.requested,1,live.state);
+            }
+            if (block_path && *block_path &&
+                !tg_block_load(block_path,&cfg,(uint64_t)time(NULL),c.now,&candidate) &&
+                candidate.revision>blocks.revision) blocks=candidate;
             if (c.policy.sessions) tg_tcp_sweep(c.policy.sessions,c.now);
             stats_collector_snapshot(collector);
             const struct stats_snapshot *s=stats_collector_get_snapshot(collector);
@@ -175,6 +275,7 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
     }
     rc=EXIT_SUCCESS;
 done:
+    if (live.path) (void)tg_def_write_status(live.status,live.applied,live.requested,1,"stopped");
     report(&c,&pipeline);
     for (unsigned i=0; i<2; ++i) tg_packet_socket_close(&c.port[i]);
     free(c.policy.sessions);

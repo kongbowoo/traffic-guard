@@ -406,6 +406,43 @@ class Console(unittest.TestCase):
                   policy=dict(policy, limits=rules[:9])), revision=1)
         self.assertEqual(self.post("defense")["revision"], 1)
 
+    def test_service_objects_and_release_confirmation(self):
+        self.post("login",name="admin",password=self.secret)
+        policy=dict(limits=[dict(selector="ip",scope="object",unit="pps",rate=100)],acl=[],tcp=None)
+        base=dict(id="",name="ip fallback",cidr="192.0.2.10",policy=policy)
+        self.post("defense/change",revision=0,kind="objects",op="save",item=base)
+        def svc(name,proto,first,last,priority):
+            return dict(base,name=name,service=dict(protocol=proto,first=first,last=last,priority=priority))
+        broad=svc("broad TCP","tcp",400,500,100)
+        result=self.post("defense/change",revision=1,kind="objects",op="save",item=broad)
+        broad=next(o for o in result["objects"] if o["name"]=="broad TCP")
+        self.post("defense/change",400,revision=2,kind="objects",op="save",item=svc("ambiguous","tcp",443,443,100))
+        result=self.post("defense/change",revision=2,kind="objects",op="save",item=svc("HTTPS","tcp",443,443,200))
+        https=next(o for o in result["objects"] if o["name"]=="HTTPS")
+        self.post("defense/change",400,revision=3,kind="objects",op="save",item=svc("duplicate","tcp",443,443,201))
+        self.post("defense/change",400,revision=3,kind="objects",op="save",item=svc("bad range","udp",100,50,100))
+        self.post("defense/change",400,revision=3,kind="objects",op="save",
+                  item=dict(https,service=dict(https["service"],first=442)))
+        r=self.post("defense/release-preview",op="publish",revision=0,draft=3,lanes=2)
+        self.assertTrue(any(x["rule"]=="service" for x in r["changes"]))
+        self.post("defense/release",op="publish",revision=0,draft=3,lanes=2,reason="service")
+        self.assertEqual(app.releases.publish(app.DATA),1)
+        self.assertIn(" tcp 443 443 200",(app.DATA/app.releases.FILE).read_text())
+        status=app.DATA/(app.releases.FILE+".status")
+        status.write_text(f"TG-DEFENSE-STATUS 1 {int(time.time())} 1 1 2 applied")
+        self.assertEqual(app.effectiveness.observe(app.DATA),1)
+        row=self.post("defense/releases")["history"][0]
+        self.assertEqual(row["deployment"],"active")
+        self.assertIsNotNone(row["confirmed_at"])
+        self.post("defense/change",revision=3,kind="objects",op="save",item=dict(https,service=dict(https["service"],priority=300)))
+        r=self.post("defense/release-preview",op="publish",revision=1,draft=4,lanes=2)
+        self.assertEqual(r["compatibility"],"restart_required")
+        self.assertEqual(r["changes"][0]["rule"],"service")
+        self.post("defense/release",op="rollback",revision=1,target=1,reason="rollback")
+        status.write_text(f"TG-DEFENSE-STATUS 1 {int(time.time())} 1 2 2 restart_required")
+        rows=self.post("defense/releases")["history"]
+        self.assertEqual([v["deployment"] for v in rows],["rejected","active"])
+
     def test_object_inventory_live_state_and_provenance(self):
         self.post("login",name="admin",password=self.secret)
         policy=dict(limits=[dict(selector="syn",scope="object",unit="pps",rate=100)],acl=[],tcp=None)

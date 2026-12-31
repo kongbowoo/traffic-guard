@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inttypes.h>
+#include <unistd.h>
+#include <time.h>
 
 #define BIT(x) (UINT32_C(1) << (x))
 _Static_assert(TG_DEF_SELECTORS <= 32, "category mask");
@@ -119,7 +122,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
     if ((ip[0] >> 4) != 4 || ihl < 20 || ihl > cap - off ||
         len < ihl || len > frame - off) return false;
     *out = (struct tg_def_packet){.src = be32(ip + 12), .dst = be32(ip + 16),
-                                 .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP)};
+                                 .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP), .transport=ip[9]};
     unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
     uint32_t *cat = &out->categories;
     if (frag) *cat |= BIT(TG_DEF_IP_FRAG);
@@ -148,6 +151,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
                 *cat |= BIT(TG_DEF_ACK);
             uint16_t src = be16(l4), dst = be16(l4 + 2);
             out->tcp_valid = true;
+            out->ports_valid = true;
             out->tcp_flags = (uint8_t)flags;
             out->src_port = src;
             out->dst_port = dst;
@@ -189,6 +193,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
                 if (has_port(src,dst,53)) *cat |= BIT(TG_DEF_DNS_SHORT);
                 break;
             }
+            out->ports_valid=true; out->src_port=src; out->dst_port=dst;
             if (has_port(src, dst, 53)) {
                 /* Only check complete UDP length + DNS fixed header.
                  * QR classifies query vs reply; full DNS grammar is separate. */
@@ -270,15 +275,31 @@ static int scope_id(const char *s)
     return -1;
 }
 
-int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip)
+static int match_endpoint(const struct tg_def_config *cfg,uint32_t ip,unsigned transport,
+                          unsigned port,bool ports_valid)
 {
-    int best = -1;
-    for (unsigned i = 0; i < cfg->objects; ++i) {
-        const struct tg_def_object *o = &cfg->object[i];
-        if ((ip & o->mask) == o->network &&
-            (best < 0 || o->prefix > cfg->object[best].prefix)) best = (int)i;
+    int best=-1;
+    for (unsigned i=0;i<cfg->objects;++i) {
+        const struct tg_def_object *o=&cfg->object[i];
+        if ((ip&o->mask)!=o->network) continue;
+        if (o->transport && (!ports_valid || o->transport!=transport ||
+            port<o->port_first || port>o->port_last)) continue;
+        const struct tg_def_object *b=best<0?NULL:&cfg->object[best];
+        if (!b || o->prefix>b->prefix || (o->prefix==b->prefix &&
+            ((o->transport && !b->transport) ||
+             (!!o->transport==!!b->transport && o->priority>b->priority))))
+            best=(int)i;
     }
     return best;
+}
+int tg_def_match_object(const struct tg_def_config *cfg,uint32_t ip)
+{
+    return match_endpoint(cfg,ip,0,0,false);
+}
+int tg_def_match_endpoint(const struct tg_def_config *cfg,const struct tg_def_packet *p,bool source)
+{
+    return match_endpoint(cfg,source?p->src:p->dst,p->tcp_valid?6:p->transport,
+                          source?p->src_port:p->dst_port,p->ports_valid||p->tcp_valid);
 }
 
 static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision, char *err, size_t errlen)
@@ -323,16 +344,33 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
                 footer = true; continue;
             }
         }
-        if (!strcmp(v[0], "object") && n == 3) {
+        if (!strcmp(v[0], "object") && (n == 3 || n == 7)) {
             if (cfg->objects == TG_DEF_OBJECTS || !name_ok(v[1]) || lookup(cfg, v[1]) >= 0) {
                 why = "invalid/duplicate object name or capacity"; goto bad;
             }
             struct tg_def_object *o = &cfg->object[cfg->objects];
             if (!cidr(v[2], &o->network, &o->mask, &o->prefix)) { why = "expected canonical IPv4 CIDR"; goto bad; }
-            for (unsigned i = 0; i < cfg->objects; ++i)
-                if (o->network == cfg->object[i].network && o->mask == cfg->object[i].mask) {
-                    why = "duplicate CIDR"; goto bad;
+            o->priority=100;
+            if (n==7) {
+                uint64_t first,last,priority;
+                int proto=!strcmp(v[3],"any")?0:!strcmp(v[3],"tcp")?6:!strcmp(v[3],"udp")?17:-1;
+                if (proto<0 || !parse_uint(v[4],&first) || !parse_uint(v[5],&last) ||
+                    !parse_uint(v[6],&priority) || priority>65535 || last>65535 || first>last ||
+                    (proto ? !first : (first||last))) {
+                    why="invalid service scope or priority"; goto bad;
                 }
+                o->transport=(uint8_t)proto; o->port_first=(uint16_t)first;
+                o->port_last=(uint16_t)last; o->priority=(uint16_t)priority;
+            }
+            for (unsigned i=0;i<cfg->objects;++i) {
+                const struct tg_def_object *b=&cfg->object[i];
+                if (o->network!=b->network || o->mask!=b->mask || o->transport!=b->transport) continue;
+                bool identical=o->port_first==b->port_first && o->port_last==b->port_last;
+                bool overlap=o->port_first<=b->port_last && b->port_first<=o->port_last;
+                if (identical || (overlap && o->priority==b->priority)) {
+                    why="duplicate or ambiguous object service scope"; goto bad;
+                }
+            }
             strcpy(o->name, v[1]);
             ++cfg->objects;
         } else if (!strcmp(v[0], "acl") && n == 4) {
@@ -437,6 +475,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
     if (ferror(f) || !cfg->objects || (revision && !footer)) { why = "read error or empty policy"; goto bad; }
     for (unsigned i = 0; i < cfg->objects; ++i) {
         const struct tg_def_object *o = &cfg->object[i];
+        if (o->transport==17 && o->tcp.enabled) { why="UDP object cannot use TCP sessions"; goto bad; }
         if (!o->count && !o->tcp.enabled && !o->acl_count && !o->discard_mask) { why = "object has no rules"; goto bad; }
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
             if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j])) {
@@ -470,6 +509,8 @@ bool tg_def_hot_compatible(const struct tg_def_config *a,const struct tg_def_con
         const struct tg_def_object *x=&a->object[i], *y=&b->object[i];
         const struct tg_tcp_policy *p=&x->tcp,*q=&y->tcp;
         if (strcmp(x->name,y->name) || x->network!=y->network || x->mask!=y->mask ||
+            x->transport!=y->transport || x->port_first!=y->port_first ||
+            x->port_last!=y->port_last || x->priority!=y->priority ||
             p->enabled!=q->enabled || p->strict!=q->strict || p->syn_seconds!=q->syn_seconds ||
             p->idle_seconds!=q->idle_seconds || p->close_seconds!=q->close_seconds)
             return false;
@@ -653,8 +694,93 @@ bool tg_def_evaluate(struct tg_def_worker *w, const struct tg_def_packet *p,
     if (state_miss) *state_miss=false;
     if (access) *access=TG_DEF_ACCESS_NONE;
     if (!w || !p || !w->config) return false;
-    int object=tg_def_match_object(w->config,p->dst);
+    int object=tg_def_match_endpoint(w->config,p,false);
     enum tg_def_access result=tg_def_access_check(w,p,object);
     if (access) *access=result;
     return result==TG_DEF_ACCESS_DENY || tg_def_discard_check(w,p,object) || tg_def_rate_check(w,p,object,now,state_miss);
+}
+
+int tg_def_write_status(const char *path,uint64_t active,uint64_t requested,unsigned count,const char *state)
+{
+    if (!path) return -1;
+    char tmp[4096];
+    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",path);
+    if (n<0 || (size_t)n>=sizeof(tmp)) return -1;
+    int fd=mkstemp(tmp);
+    if (fd<0) return -1;
+    FILE *f=fdopen(fd,"w");
+    if (!f) { close(fd);unlink(tmp);return -1; }
+    int ok=fprintf(f,"TG-DEFENSE-STATUS 1 %jd %" PRIu64 " %" PRIu64 " %u %s\n",
+                   (intmax_t)time(NULL),active,requested,count,state);
+    if (fclose(f) || ok<0 || rename(tmp,path)) { unlink(tmp); return -1; }
+    return 0;
+}
+
+
+int tg_def_save_generation(const char *path,const struct tg_def_config *c,uint64_t rev)
+{
+    char tmp[4096];
+    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",path);
+    if (n<0 || (size_t)n>=sizeof(tmp)) return -1;
+    int fd=mkstemp(tmp);
+    if (fd<0) return -1;
+    FILE *f=fdopen(fd,"w");
+    if (!f) { close(fd);unlink(tmp);return -1; }
+    fprintf(f,"generation %" PRIu64 "\n",rev);
+    const char *scopes[]={"object","dst","src"};
+    for (unsigned i=0;i<c->objects;++i) {
+        const struct tg_def_object *o=&c->object[i];
+        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(o->network)};
+        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
+        fprintf(f,"object %s %s/%u",o->name,addr,o->prefix);
+        if (o->transport || o->priority!=100)
+            fprintf(f," %s %u %u %u",o->transport==6?"tcp":o->transport==17?"udp":"any",
+                    o->port_first,o->port_last,o->priority);
+        fputc('\n',f);
+        for (unsigned j=0;j<TG_DEF_SELECTORS;++j)
+            if (o->discard_mask & BIT(j))
+                fprintf(f,"discard %s %s\n",o->name,tg_def_selector_name(j));
+    }
+    for (unsigned i=0;i<c->acl_rules;++i) {
+        const struct tg_def_acl *a=&c->acl[i];
+        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(a->network)};
+        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
+        fprintf(f,"acl %s %s %s/%u\n",c->object[a->object].name,
+                a->action==TG_DEF_ACCESS_ALLOW?"allow":"deny",addr,a->prefix);
+    }
+    for (unsigned i=0;i<c->rules;++i) {
+        const struct tg_def_rule *r=&c->rule[i];
+        fprintf(f,"limit %s %s %s %s %" PRIu64 "\n",c->object[r->object].name,
+                tg_def_selector_name(r->selector),scopes[r->scope],
+                r->unit==TG_DEF_PPS?"pps":"kbps",r->rate);
+    }
+    for (unsigned i=0;i<c->objects;++i) {
+        const struct tg_def_object *o=&c->object[i];
+        const struct tg_tcp_policy *t=&o->tcp;
+        if (!t->enabled) continue;
+        fprintf(f,"tcp_session %s %s %u %u %u\n",o->name,t->strict?"strict":"loose",
+                t->syn_seconds,t->idle_seconds,t->close_seconds);
+        for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
+            if (t->new_rate[j]) fprintf(f,"tcp_new %s %s %" PRIu64 "\n",o->name,scopes[j],t->new_rate[j]);
+            if (t->concurrent[j]) fprintf(f,"tcp_concurrent %s %s %u\n",o->name,scopes[j],t->concurrent[j]);
+        }
+    }
+    fprintf(f,"end %" PRIu64 "\n",rev);
+    int err=ferror(f) || fflush(f) || fsync(fd);
+    if (fclose(f)) err=1;
+    if (err || rename(tmp,path)) { unlink(tmp);return -1; }
+    return 0;
+}
+
+
+/* Management preflight uses exactly the same loader and lane validation. */
+int tg_def_validate_file(const char *path,unsigned lanes,char *err,size_t len)
+{
+    struct tg_def_config cfg;
+    if (tg_def_load(path,&cfg,err,len)) return -1;
+    if (tg_def_validate_lanes(&cfg,lanes)) {
+        if (err && len) snprintf(err,len,"invalid rate for configured RX lanes");
+        return -1;
+    }
+    return 0;
 }

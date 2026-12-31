@@ -25,15 +25,31 @@ def status(home):
 def report(c,home):
     current=c.execute("SELECT revision FROM defense_release_state WHERE id=1").fetchone()["revision"]
     draft=c.execute("SELECT revision FROM defense_catalog WHERE id=1").fetchone()["revision"]
-    rows=[dict(r) for r in c.execute("""SELECT revision,catalog_revision,lanes,created,actor,reason,rollback_of
-              FROM defense_releases ORDER BY revision DESC LIMIT 100""")]
+    runtime=status(home)
+    rows=[dict(r) for r in c.execute("""SELECT r.revision,r.catalog_revision,r.lanes,r.created,r.actor,
+              r.reason,r.rollback_of,x.observed AS confirmed_at
+              FROM defense_releases r LEFT JOIN release_confirmation x ON r.revision=x.revision
+              ORDER BY r.revision DESC LIMIT 100""")]
+    connected=runtime["state"] not in ("offline","stopped")
+    for row in rows:
+        rev=row["revision"]
+        if connected and runtime["active"]==rev:
+            row["deployment"]="active"
+        elif connected and runtime["requested"]==rev and runtime["state"] in ("invalid","invalid_rate","restart_required","persist_failed","stale"):
+            row["deployment"]="rejected"
+        elif row["confirmed_at"] is not None:
+            row["deployment"]="confirmed"
+        elif rev==current:
+            row["deployment"]="pending" if connected else "unknown"
+        else:
+            row["deployment"]="unconfirmed"
     try:
         with (home/FILE).open() as f:
             header,value=f.readline().split()
         published=int(value) if header=="generation" else None
     except (OSError,ValueError):
         published=None
-    return dict(revision=current,draft=draft,published=published,runtime=status(home),history=rows)
+    return dict(revision=current,draft=draft,published=published,runtime=runtime,history=rows)
 
 
 def config_map(config):
@@ -49,9 +65,16 @@ def config_map(config):
             continue
         command, key, *args = parts
         if command == "object":
-            objects[key] = dict(name=name or key, cidr=args[0])
+            if len(args) not in (1,5):
+                raise defense.Invalid("历史发布对象范围格式无效")
+            service=(dict(protocol=args[1],first=int(args[2]),last=int(args[3]),priority=int(args[4]))
+                     if len(args)==5 else dict(defense.SERVICE_DEFAULT))
+            defense.validate_service(service)
+            objects[key] = dict(name=name or key, cidr=args[0],service=service)
             order.append(key)
             rows[(key, "object", "")] = (objects[key]["name"], args[0])
+            if service!=defense.SERVICE_DEFAULT:
+                rows[(key,"service","")]=tuple(str(service[k]) for k in ("protocol","first","last","priority"))
         elif command == "acl":
             rows[(key, command, args[1])] = (args[0],)
         elif command == "limit":
@@ -144,6 +167,7 @@ def preview(c, data, home):
         row = c.execute("SELECT * FROM defense_releases WHERE revision=?", (target,)).fetchone()
         defense.require(row is not None, "历史版本不存在")
         config, draft, lanes = row["config"], row["catalog_revision"], row["lanes"]
+        defense.native_validate(config,lanes)
     else:
         raise defense.Invalid("未知发布操作")
     runtime = status(home)
@@ -176,8 +200,8 @@ def preview(c, data, home):
                             before=[old[k]["name"] for k in old_order], after=[new[k]["name"] for k in new_order],
                             operation="modify"))
         affected.update(new_order)
-    old_shape = [(k, old[k]["cidr"]) for k in old_order]
-    new_shape = [(k, new[k]["cidr"]) for k in new_order]
+    old_shape = [(k, old[k]["cidr"], old[k]["service"]) for k in old_order]
+    new_shape = [(k, new[k]["cidr"], new[k]["service"]) for k in new_order]
     old_tcp = {k:v for k,v in before.items() if k[1].startswith("tcp_")}
     new_tcp = {k:v for k,v in after.items() if k[1].startswith("tcp_")}
     incompatible = old_shape != new_shape or old_tcp != new_tcp
@@ -186,7 +210,7 @@ def preview(c, data, home):
     if baseline_kind != "active":
         warnings.append("无法确认当前在线策略；差异仅供参考，不能判定热更新兼容性。")
     if compatibility == "restart_required":
-        warnings.append("对象集合、地址、顺序或 TCP 会话配置发生变化，在线数据面可能拒绝；须安排重新部署。")
+        warnings.append("对象集合、地址、协议端口、优先级、顺序或 TCP 会话配置发生变化，在线数据面可能拒绝；须安排重新部署。")
     if runtime["state"] not in ("offline","stopped") and runtime["lanes"] != lanes:
         warnings.append(f"配置工作核数 {lanes} 与在线 RX 工作核数 {runtime['lanes']} 不同。请核对实际部署；数据面仍将独立校验。")
     if runtime["state"] not in ("offline","stopped") and runtime["lanes"]:
@@ -195,7 +219,7 @@ def preview(c, data, home):
     nets=[(key,ipaddress.IPv4Network(o["cidr"])) for key,o in new.items()]
     overlaps=[(new[a]["name"],new[b]["name"]) for i,(a,x) in enumerate(nets) for b,y in nets[i+1:] if x.overlaps(y)]
     if overlaps:
-        warnings.append("存在重叠防护网段，最长前缀优先且不叠加策略："+"；".join(f"{a} / {b}" for a,b in overlaps))
+        warnings.append("存在重叠防护网段，最长前缀、协议端口专用对象、较高优先级依次优先，策略不叠加："+"；".join(f"{a} / {b}" for a,b in overlaps))
     if any(k[1]=="tcp_session" and v[0]=="strict" for k,v in after.items()):
         warnings.append("候选策略启用严格 TCP 会话检测；直路执行前须确认双向握手可见。")
     if any(k[1]=="discard" and k[2] in ("ip_frag","tcp_frag","udp_frag","tcp_syn_payload","tcp_urgent_pointer") for k in after):
@@ -223,6 +247,7 @@ def change(c,data,actor):
         row=c.execute("SELECT * FROM defense_releases WHERE revision=?",(target,)).fetchone()
         defense.require(row is not None,"历史版本不存在")
         config,rev,lanes=row["config"],row["catalog_revision"],row["lanes"]
+        defense.native_validate(config,lanes)
     else:
         raise defense.Invalid("未知发布操作")
     c.execute("INSERT INTO defense_releases VALUES(?,?,?,?,?,?,?,?)",
@@ -233,12 +258,13 @@ def change(c,data,actor):
 
 def publish(home, previous=None):
     with storage.connect(home) as c:
-        row=c.execute("SELECT revision,config FROM defense_releases ORDER BY revision DESC LIMIT 1").fetchone()
+        row=c.execute("SELECT revision,config,lanes FROM defense_releases ORDER BY revision DESC LIMIT 1").fetchone()
     if not row:
         return None
     revision=row["revision"]
     if revision==previous and (home/FILE).is_file():
         return revision
+    defense.native_validate(row["config"],row["lanes"])
     tmp=home/(FILE+".tmp")
     with tmp.open("w",encoding="utf-8") as f:
         f.write(f"generation {revision}\n"+row["config"]+f"end {revision}\n")

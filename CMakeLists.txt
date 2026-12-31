@@ -210,7 +210,7 @@ add_custom_target(info
     COMMAND ${CMAKE_COMMAND} -E echo "Build type: ${CMAKE_BUILD_TYPE}"
 )
 
-add_library(tg_policy SHARED src/security/detection.c src/security/threshold.c)
+add_library(tg_policy SHARED src/security/detection.c src/security/threshold.c src/security/defense.c src/core/token_bucket.c)
 configure_project_target(tg_policy)
 install(TARGETS tg_policy LIBRARY DESTINATION lib)
 if(BUILD_TESTING)

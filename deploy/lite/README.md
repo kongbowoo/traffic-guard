@@ -18,7 +18,7 @@ sudo bash deploy/lite/install.sh lo
 ## 验证边界
 
 - 节点级 libpcap 流量报表、用户管理、防护对象配置/模板、事件页面和策略配置接口可验证。
-- 对象级 TG5 遥测、攻击源识别仍依赖 DPDK 数据面；默认 libpcap Lite 不执行实际防护规则。显式 AF_PACKET 实验后端可复用共享防护引擎（见下文），直路生产部署另行硬件验收。
+- 默认 libpcap Lite 仅节点级采集、不执行实际防护规则；显式 AF_PACKET 已接入基础 TG5 对象遥测，攻击源细粒度证据仍依赖 DPDK 数据面。显式 AF_PACKET 实验后端可复用共享防护引擎（见下文），直路生产部署另行硬件验收。
 - 使用 systemctl is-active 与 journalctl 核对四服务；用管理账号从 SSH 隧道登录检验报表，检查实际 SQLite 采样和资源占用。
 - 独立服务升级/回滚需要备份数据库、停止本项目服务、验证构建产物和迁移兼容性。首次安装脚本不承担已有实例升级。
 
@@ -53,7 +53,11 @@ sudo python3 tests/lite_netns_smoke.py ./build/traffic-guard
 --defense-policy PATH --defense-mode monitor|enforce --headless`。
 inline 必须提供两个不同 Ethernet 接口；enforce 必须显式指定策略。
 节点级采集仍复用原统计通道；日志输出 LITE_FRAME 和 LITE_DEFENSE
-累计计数。定时 blocklist 文件当前仅启动加载，过期仍由共享引擎控制。
-对象级 TG5 遥测、Web 实时策略世代协议、运行期 blocklist 更新暂未接入，
-因此不允许设置 live policy 或 object socket 后误以为已经启用。适配具体
+累计计数。P2 接入与 DPDK 相同的策略发布协议、已接受快照、运行期临时名单及
+基础 TG5 对象遥测（包数、字节、命中、实际丢包、分类命中和状态缺失）。显式配置
+`TG_DEFENSE_LIVE_FILE`、`TG_OBJECT_SOCKET` 和可选 `TG_BLOCKLIST_FILE`，文件及
+Unix socket 必须允许相应服务账户访问。单核在 RX burst 边界校验并切换，失败保留旧版本；
+对象地址、协议端口、优先级、顺序、TCP 会话结构修改需计划重启。日志和在线状态均区分
+未生效与已确认。攻击源证据扩展未接入 Lite，不生成虚假特征数据。适配具体
 网卡、VLAN/offload、MTU、故障旁路、长稳和性能验证后才考虑生产直路。
+默认 ECS libpcap 观察部署不会自动切换成直路。

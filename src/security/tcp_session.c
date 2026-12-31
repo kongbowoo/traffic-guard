@@ -333,8 +333,8 @@ struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *t,
                                     uint64_t now, bool enforce)
 {
     if (!t || !p || !p->tcp_valid) return issue(0, false);
-    int dst = tg_def_match_object(t->cfg, p->dst);
-    int src = tg_def_match_object(t->cfg, p->src);
+    int dst = tg_def_match_endpoint(t->cfg,p,false);
+    int src = tg_def_match_endpoint(t->cfg,p,true);
     if (dst >= 0 && !t->cfg->object[dst].tcp.enabled) dst = -1;
     if (src >= 0 && !t->cfg->object[src].tcp.enabled) src = -1;
     if (dst < 0 && src < 0) return issue(0, false);

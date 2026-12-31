@@ -5,7 +5,7 @@ struct tg_policy_decision tg_policy_inspect(struct tg_def_worker *w,
 {
     struct tg_policy_decision d = {.object=-1};
     if (!w || !p) return d;
-    d.object=tg_def_match_object(w->config,p->dst);
+    d.object=tg_def_match_endpoint(w->config,p,false);
     d.access=tg_def_access_check(w,p,d.object);
     d.static_deny=d.access==TG_DEF_ACCESS_DENY;
     d.dynamic_deny=d.access==TG_DEF_ACCESS_NONE &&

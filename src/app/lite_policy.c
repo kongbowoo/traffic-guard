@@ -22,5 +22,11 @@ enum tg_frame_action tg_lite_policy_frame(struct tg_lite_policy *policy,
     policy->protocol_hits += d.protocol_hit;
     policy->rate_hits += d.rate;
     policy->tcp_hits += d.tcp.block;
+    if (d.object>=0) {
+        uint64_t *v=policy->objects[d.object];
+        ++v[L_RX]; v[L_BYTES]+=packet.ip_bytes; v[L_HITS]+=d.hit; v[L_DROPS]+=d.drop;
+        v[L_RATE]+=d.rate; v[L_ACL]+=d.static_deny; v[L_BLOCK]+=d.dynamic_deny;
+        v[L_TCP]+=d.tcp.block; v[L_MISS]+=d.state_miss; v[L_PROTOCOL]+=d.protocol_hit;
+    }
     return d.hit ? TG_FRAME_DROP : TG_FRAME_PASS;
 }

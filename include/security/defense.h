@@ -45,6 +45,8 @@ struct tg_def_packet {
     uint32_t src, dst; /* host order */
     uint32_t ip_bytes;
     uint32_t categories;
+    bool ports_valid; /* complete validated TCP/UDP header; never fragment guesses */
+    uint8_t transport; /* IPv4 protocol number */
     bool tcp_valid; /* complete, unfragmented and structurally valid TCP header */
     uint8_t tcp_flags;
     uint16_t src_port, dst_port, tcp_payload;
@@ -67,6 +69,8 @@ struct tg_def_object {
     char name[TG_DEF_NAME];
     uint32_t network, mask;
     unsigned prefix, count;
+    uint8_t transport; /* 0=any, 6=TCP, 17=UDP */
+    uint16_t port_first, port_last, priority;
     uint16_t rules[TG_DEF_RULES];
     struct tg_tcp_policy tcp;
     uint32_t discard_mask; /* opt-in, stateless category rejection */
@@ -108,9 +112,12 @@ bool tg_def_classify(const uint8_t *data, size_t prefix_len, size_t frame_len,
                      struct tg_def_packet *out);
 /* Strict config loader. Error includes line number if applicable. */
 int tg_def_load(const char *path, struct tg_def_config *cfg, char *err, size_t errlen);
+int tg_def_validate_file(const char *, unsigned, char *, size_t);
 /* A live file has a mandatory generation/end pair of matching nonzero IDs.
  * Compatibility keeps object indices/CIDRs and TCP state immutable. */
 int tg_def_load_generation(const char *, struct tg_def_config *, uint64_t *, char *, size_t);
+int tg_def_save_generation(const char *, const struct tg_def_config *, uint64_t);
+int tg_def_write_status(const char *, uint64_t active, uint64_t requested, unsigned lanes, const char *state);
 bool tg_def_hot_compatible(const struct tg_def_config *, const struct tg_def_config *);
 int tg_def_validate_lanes(const struct tg_def_config *, unsigned lanes);
 /* Called by the owning worker at a burst boundary, after validation. */
@@ -132,7 +139,11 @@ enum tg_def_access tg_def_access_check(struct tg_def_worker *, const struct tg_d
 bool tg_def_discard_check(struct tg_def_worker *, const struct tg_def_packet *, int object);
 bool tg_def_rate_check(struct tg_def_worker *, const struct tg_def_packet *, int object,
                        uint64_t now_ns, bool *state_miss);
-/* Longest prefix, without parent inheritance; -1 if unmatched. */
+/* Match protected endpoint: longest IP prefix, then service-specific before
+ * address-wide, then highest priority. Equal-priority service overlaps rejected. */
+int tg_def_match_endpoint(const struct tg_def_config *, const struct tg_def_packet *, bool source);
+/* Legacy IP-only lookup (address-wide objects only). */
+
 int tg_def_match_object(const struct tg_def_config *cfg, uint32_t ip);
 const char *tg_def_selector_name(enum tg_def_selector selector);
 

@@ -391,68 +391,7 @@ struct live_policy {
 
 static void policy_status(const struct live_policy *p,unsigned count)
 {
-    if (!p->status) return;
-    char tmp[4096];
-    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",p->status);
-    if (n<0 || (size_t)n>=sizeof(tmp)) return;
-    int fd=mkstemp(tmp);
-    if (fd<0) return;
-    FILE *f=fdopen(fd,"w");
-    if (!f) { close(fd);unlink(tmp);return; }
-    int ok=fprintf(f,"TG-DEFENSE-STATUS 1 %jd %" PRIu64 " %" PRIu64 " %u %s\n",
-                   (intmax_t)time(NULL),p->applied,p->requested,count,p->state);
-    if (fclose(f) || ok<0 || rename(tmp,p->status)) unlink(tmp);
-}
-
-/* Store the parsed/validated candidate, not a second read of the mutable
- * input file. On restart this retains the last accepted generation even if
- * the latest request was rejected. */
-static int save_accepted(const struct live_policy *p,const struct tg_def_config *c,uint64_t rev)
-{
-    char tmp[4096];
-    int n=snprintf(tmp,sizeof(tmp),"%s.XXXXXX",p->accepted);
-    if (n<0 || (size_t)n>=sizeof(tmp)) return -1;
-    int fd=mkstemp(tmp);
-    if (fd<0) return -1;
-    FILE *f=fdopen(fd,"w");
-    if (!f) { close(fd);unlink(tmp);return -1; }
-    fprintf(f,"generation %" PRIu64 "\n",rev);
-    const char *scopes[]={"object","dst","src"};
-    for (unsigned i=0;i<c->objects;++i) {
-        const struct tg_def_object *o=&c->object[i];
-        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(o->network)};
-        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
-        fprintf(f,"object %s %s/%u\n",o->name,addr,o->prefix);
-    }
-    for (unsigned i=0;i<c->acl_rules;++i) {
-        const struct tg_def_acl *a=&c->acl[i];
-        char addr[INET_ADDRSTRLEN];struct in_addr ip={.s_addr=htonl(a->network)};
-        inet_ntop(AF_INET,&ip,addr,sizeof(addr));
-        fprintf(f,"acl %s %s %s/%u\n",c->object[a->object].name,
-                a->action==TG_DEF_ACCESS_ALLOW?"allow":"deny",addr,a->prefix);
-    }
-    for (unsigned i=0;i<c->rules;++i) {
-        const struct tg_def_rule *r=&c->rule[i];
-        fprintf(f,"limit %s %s %s %s %" PRIu64 "\n",c->object[r->object].name,
-                tg_def_selector_name(r->selector),scopes[r->scope],
-                r->unit==TG_DEF_PPS?"pps":"kbps",r->rate);
-    }
-    for (unsigned i=0;i<c->objects;++i) {
-        const struct tg_def_object *o=&c->object[i];
-        const struct tg_tcp_policy *t=&o->tcp;
-        if (!t->enabled) continue;
-        fprintf(f,"tcp_session %s %s %u %u %u\n",o->name,t->strict?"strict":"loose",
-                t->syn_seconds,t->idle_seconds,t->close_seconds);
-        for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
-            if (t->new_rate[j]) fprintf(f,"tcp_new %s %s %" PRIu64 "\n",o->name,scopes[j],t->new_rate[j]);
-            if (t->concurrent[j]) fprintf(f,"tcp_concurrent %s %s %u\n",o->name,scopes[j],t->concurrent[j]);
-        }
-    }
-    fprintf(f,"end %" PRIu64 "\n",rev);
-    int err=ferror(f) || fflush(f) || fsync(fd);
-    if (fclose(f)) err=1;
-    if (err || rename(tmp,p->accepted)) { unlink(tmp);return -1; }
-    return 0;
+    if (p->status) (void)tg_def_write_status(p->status,p->applied,p->requested,count,p->state);
 }
 
 static void refresh_policy(struct live_policy *p,struct lane *lanes,unsigned count)
@@ -487,7 +426,7 @@ static void refresh_policy(struct live_policy *p,struct lane *lanes,unsigned cou
         p->state="invalid_rate";return;
     }
     if (!monotonic_ns()) { p->state="invalid";return; }
-    if (save_accepted(p,&p->bank[next],revision)) { p->state="persist_failed";return; }
+    if (tg_def_save_generation(p->accepted,&p->bank[next],revision)) { p->state="persist_failed";return; }
     p->pending=true;p->state="pending";
     for (unsigned i=0;i<count;++i) {
         lanes[i].pending_policy=&p->bank[next];
@@ -570,7 +509,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
                 live.state="restart_required";
             else if (tg_def_validate_lanes(&live.bank[next],count))
                 live.state="invalid_rate";
-            else if (save_accepted(&live,&live.bank[next],live.requested))
+            else if (tg_def_save_generation(live.accepted,&live.bank[next],live.requested))
                 live.state="persist_failed";
             else {
                 live.active=next;live.applied=live.requested;live.state="applied";

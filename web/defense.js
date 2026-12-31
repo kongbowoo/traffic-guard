@@ -40,6 +40,13 @@ const defenseView = (() => {
   let catalog, kind='objects', selected='', dirty=false, busy=false, admin=false, protocol='all', objectTab='policy', pendingTemplate, sourceTemplate, inventory=false, telemetry, telemetryTimer, telemetrySerial=0, telemetryActive=false, eventContext=null
   const objects = () => kind==='objects'
   const type = () => objects()?'对象':'模板'
+  const service=x=>x?.service||{protocol:'any',first:0,last:0,priority:100}
+  const scopeText=x=>{const s=service(x);return x.cidr+' · '+(s.protocol==='any'?'全部协议':s.protocol.toUpperCase()+' '+s.first+(s.last===s.first?'':'–'+s.last))+' · 优先级 '+s.priority}
+  function updateService(){
+    const selectedScope=el('transport').value!=='any'
+    el('ports').hidden=!selectedScope
+    for(const id of ['port-first','port-last'])el(id).disabled=!objects()||!admin||!!selected||!selectedScope
+  }
   const current = () => catalog[kind].find(x=>x.id===selected)
   const create = (tag,text,cls) => {
     const node=document.createElement(tag)
@@ -72,7 +79,7 @@ const defenseView = (() => {
   }
   function selector(value){return selectorOptions(create('select'),value)}
   const boundaries={
-    general:'对象级总量规则和源 IP 名单跨协议生效；按最长前缀匹配，重叠范围不继承。',
+    general:'对象级总量规则和源 IP 名单跨协议生效；按最长前缀、专用协议端口、较高优先级匹配；不继承。',
     tcp:'报文特征限速、异常丢弃、连接速率及并发限制；严格模式前确认双向流量可见。',
     udp:'普通 UDP 与全 UDP 选择器范围不同；端口特征不等于应用协议完整解析。',
     http:'仅报文级 HTTP/1 请求行特征，不支持 HTTP/2 流、URL、Cookie、验证码或完整请求计数。',
@@ -261,13 +268,13 @@ const defenseView = (() => {
       const box=create('div',label);box.append(create('b',String(value)));root.append(box)
     }
     const q=el('inventory-search').value.trim().toLowerCase(),filter=el('inventory-filter').value,sort=el('inventory-sort').value
-    const rows=allRows.filter(({x,r})=>(x.name+' '+x.cidr).toLowerCase().includes(q)&&(
+    const rows=allRows.filter(({x,r})=>(x.name+' '+scopeText(x)).toLowerCase().includes(q)&&(
       filter==='all'||filter==='event'&&r?.active_events>0||filter==='fresh'&&r?.telemetry==='fresh'||
       filter==='missing'&&r&&r.telemetry!=='fresh'||filter==='changed'&&r&&r.active_match!=='match'))
     rows.sort((a,b)=>sort==='name'?a.x.name.localeCompare(b.x.name,'zh-CN'):sort==='bps'||sort==='pps'?
       (b.r?.[sort]??-1)-(a.r?.[sort]??-1):(b.r?.active_events||0)-(a.r?.active_events||0))
     table('#d-inventory-table',['对象 / 地址','运行状态','实时带宽','实时包速率','异常事件','最近复用模板','最新发布','在线确认','操作'],rows.map(({x,r})=>[
-      x.name+' · '+x.cidr,objectState(r)+(r?.sample&&r.telemetry==='fresh'?' · '+modeLabels[r.sample.mode]:''),r?.bps!=null?rate(r.bps/1e6,'Mbps'):'—',rate(r?.pps,'pps'),r?String(r.active_events):'—',
+      x.name+' · '+scopeText(x),objectState(r)+(r?.sample&&r.telemetry==='fresh'?' · '+modeLabels[r.sample.mode]:''),r?.bps!=null?rate(r.bps/1e6,'Mbps'):'—',rate(r?.pps,'pps'),r?String(r.active_events):'—',
       templateLabel(r,x),r?versionLabel(telemetry.latest,r.latest_match):'未知',r?versionLabel(telemetry.active,r.active_match):'未知',
       [['配置',()=>{setInventory(false);edit(x)}],['监控',()=>page('monitor',{id:'obj_'+x.id,cidr:x.cidr,name:x.name})]]
     ]))
@@ -308,7 +315,7 @@ const defenseView = (() => {
   function startTelemetry(){telemetryActive=true;telemetry=null;updateStatusUI();pollTelemetry()}
   function showList(){
     const query=el('search').value.trim().toLowerCase()
-    const records=catalog[kind].filter(x=>(x.name+' '+(x.cidr||'')).toLowerCase().includes(query))
+    const records=catalog[kind].filter(x=>(x.name+' '+(objects()?scopeText(x):'')).toLowerCase().includes(query))
     const list=el('list')
     list.replaceChildren()
     el('heading').textContent=(objects()?'防护对象':'策略模板')+' · '+catalog[kind].length
@@ -319,7 +326,7 @@ const defenseView = (() => {
       b.append(create('span',x.name))
       if(objects()){
         b.dataset.object=x.id
-        b.append(create('small',x.cidr),create('small','待获取','d-object-state'),create('small','当前流量 —','d-object-rate'),create('small','','d-object-version'))
+        b.append(create('small',scopeText(x)),create('small','待获取','d-object-state'),create('small','当前流量 —','d-object-rate'),create('small','','d-object-version'))
       }
       b.append(create('small',x.policy.acl.length+' 条名单 · '+x.policy.limits.length+' 条限速'+(x.policy.discard?.length?' · '+x.policy.discard.length+' 项协议规则':'')+(x.policy.tcp?' · TCP 会话':'')))
       b.onclick=()=>{if(x.id!==selected && canLeave())edit(x)}
@@ -469,6 +476,15 @@ const defenseView = (() => {
     el('net').hidden=!objects()
     el('cidr').disabled=!objects()
     el('cidr').value=record?.cidr||''
+    const svc=service(record)
+    el('service').hidden=!objects()
+    el('transport').value=svc.protocol
+    el('transport').disabled=!objects()||!admin||!!record
+    el('port-first').value=svc.first||1
+    el('port-last').value=svc.last||65535
+    el('priority').value=svc.priority
+    el('priority').disabled=!objects()||!admin
+    updateService()
     el('fields').disabled=!admin
     el('policy-fields').disabled=!admin
     for(const k of ['copy','limit','acl-add','save'])el(k).hidden=!admin
@@ -532,6 +548,7 @@ const defenseView = (() => {
   el('search').oninput=()=>{if(catalog)showList()}
   el('acl-add').onclick=()=>{addAcl().focus();setDirty()}
   el('limit').onclick=()=>{addLimit().focus();setDirty()}
+  el('transport').onchange=updateService
   el('tcp').onchange=showSession
   el('mode').onchange=showSession
   editor.oninput=e=>{
@@ -605,7 +622,15 @@ const defenseView = (() => {
   editor.onsubmit=e=>{
     e.preventDefault()
     const item={id:selected,name:el('name').value.trim(),policy:readPolicy()}
-    if(objects())item.cidr=el('cidr').value.trim()
+    if(objects()){
+      item.cidr=el('cidr').value.trim()
+      const proto=el('transport').value
+      const svc={protocol:proto,first:proto==='any'?0:el('port-first').valueAsNumber,
+        last:proto==='any'?0:el('port-last').valueAsNumber,priority:el('priority').valueAsNumber}
+      if(svc.first>svc.last)return notice('起始端口不能大于结束端口')
+      if(svc.protocol==='udp'&&item.policy.tcp)return notice('UDP 对象不可启用 TCP 会话检测')
+      if(svc.protocol!=='any'||svc.priority!==100)item.service=svc
+    }
     perform(async()=>{
       catalog=await change('save',kind,item)
       switchTo(kind,catalog.selected)

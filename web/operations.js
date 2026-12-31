@@ -140,8 +140,8 @@ const releaseView=(()=>{
     e('form').hidden=!admin
     const input=e('form').elements.lanes
     if(!input.dataset.edited && r.lanes)input.value=r.lanes
-    table('#r-history',['版本','草稿版本','时间','操作者','原因','操作'],v.history.map(h=>[
-      h.revision+(h.rollback_of?'（回滚 '+h.rollback_of+'）':''),h.catalog_revision,stamp(h.created),h.actor,h.reason,
+    table('#r-history',['版本','草稿版本','发布时间','运行状态','确认时间','操作者','原因','操作'],v.history.map(h=>[
+      h.revision+(h.rollback_of?'（回滚 '+h.rollback_of+'）':''),h.catalog_revision,stamp(h.created),({active:'在线生效',rejected:'数据面拒绝',confirmed:'历史已确认',pending:'等待确认',unknown:'在线未知',unconfirmed:'未确认'})[h.deployment],h.confirmed_at?stamp(h.confirmed_at):'—',h.actor,h.reason,
       [['效果分析',()=>page('effectiveness',{revision:h.revision})],...(admin?[['回滚至此版本',()=>{target=h.revision;e('target').textContent='回滚至版本 '+target;e('rollback').reset();e('dialog').showModal()}]]:[])]
     ]))
   }
@@ -153,7 +153,7 @@ const releaseView=(()=>{
   }
   e('refresh').onclick=refresh
   e('form').elements.lanes.oninput=ev=>ev.target.dataset.edited='1'
-  const rules={object:'对象与地址',acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话配置',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',order:'对象排序'}
+  const rules={object:'对象与地址',service:'协议 / 端口 / 优先级',acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话配置',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',order:'对象排序'}
   const matchLabels={object:'整个对象',src:'每个源 IP',dst:'每个目的 IP',pps:'包/秒',kbps:'Kbps'}
   const matchText=s=>s?s.split(' ').map(k=>matchLabels[k]||k).join(' · '):'—'
   const values=v=>v==null?'—':v.map(x=>({allow:'允许',deny:'拒绝',enabled:'启用',loose:'宽松',strict:'严格'}[x]??x)).join(' / ')

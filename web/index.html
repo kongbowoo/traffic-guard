@@ -85,6 +85,17 @@
           <label><span id="d-name-label">对象名称</span><input id="d-name" required maxlength="32" placeholder="例如 线上 Web 服务"></label>
           <label id="d-net">防护地址<input id="d-cidr" required placeholder="IPv4 地址或 CIDR 网段" spellcheck="false"></label>
         </div>
+        <div id="d-service">
+          <div class="d-grid">
+            <label>传输协议<select id="d-transport"><option value="any">全部协议（仅地址）</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>
+            <label>策略优先级<input id="d-priority" type="number" min="0" max="65535" required value="100"></label>
+          </div>
+          <div id="d-ports" class="d-grid" hidden>
+            <label>起始目的端口<input id="d-port-first" type="number" min="1" max="65535" value="1" required></label>
+            <label>结束目的端口<input id="d-port-last" type="number" min="1" max="65535" value="65535" required></label>
+          </div>
+          <p class="d-help">最长前缀优先，同网段先匹配专用协议端口，再按优先级由高到低选择，不叠加。分片或无法确认端口的报文仅匹配地址对象。变更已有对象的协议端口需新建对象，以保留历史统计边界。</p>
+        </div>
         <div class="d-apply" id="d-apply">
           <label>复用策略模板<select id="d-source" aria-label="选择模板"></select></label>
           <label>应用方式<select id="d-method"><option value="merge">合并，保留已有策略</option><option value="replace">替换全部策略</option></select></label>

@@ -1,5 +1,9 @@
 """Validated, versioned DPDK configuration. Never changes a live process."""
 import ipaddress
+import ctypes
+import os
+import tempfile
+from pathlib import Path
 import json
 import re
 import secrets
@@ -98,17 +102,68 @@ def validate_policy(policy):
             integer(value, 1, maximum, "TCP 连接限制")
 
 
+SERVICE_DEFAULT = dict(protocol="any", first=0, last=0, priority=100)
+
+def service(item):
+    return item.get("service",SERVICE_DEFAULT)
+
+def validate_service(v):
+    fields(v, SERVICE_DEFAULT)
+    require(v["protocol"] in ("any","tcp","udp"),"传输协议无效")
+    integer(v["priority"],0,65535,"优先级")
+    if v["protocol"]=="any":
+        require(type(v["first"]) is int and type(v["last"]) is int and v["first"]==v["last"]==0,
+                "全部协议不能指定端口")
+    else:
+        integer(v["first"],1,65535,"起始端口")
+        integer(v["last"],v["first"],65535,"结束端口")
+
+def scope_key(obj):
+    v=service(obj)
+    return (obj["cidr"],v["protocol"],v["first"],v["last"])
+
+def validate_overlaps(items):
+    for i,a in enumerate(items):
+        x=service(a)
+        for b in items[i+1:]:
+            y=service(b)
+            if a["cidr"]!=b["cidr"] or x["protocol"]!=y["protocol"]:
+                continue
+            require(scope_key(a)!=scope_key(b),"已存在相同地址及协议端口范围")
+            require(not (x["first"]<=y["last"] and y["first"]<=x["last"] and x["priority"]==y["priority"]),
+                    "同一网段的协议端口范围重叠且优先级相同，请区分优先级")
+
+def native_validate(config, lanes):
+    # Validate with the actual shared C loader, not only Python's model.
+    path=Path(__file__).resolve().parents[1]/"build/libtg_policy.so"
+    try:
+        lib=ctypes.CDLL(os.getenv("TG_POLICY_LIB",str(path)))
+        validate=lib.tg_def_validate_file
+    except (OSError,AttributeError) as exc:
+        raise Invalid("数据面配置校验器不可用，不能发布") from exc
+    validate.argtypes=[ctypes.c_char_p,ctypes.c_uint,ctypes.c_char_p,ctypes.c_size_t]
+    validate.restype=ctypes.c_int
+    err=ctypes.create_string_buffer(192)
+    with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8") as f:
+        f.write(config); f.flush()
+        rc=validate(os.fsencode(f.name),lanes,err,len(err))
+    require(rc==0,"数据面校验拒绝："+err.value.decode("utf-8",errors="replace"))
+
 def validate_item(item, kind):
     keys = ["id", "name", "policy"]
     if kind == "objects":
         keys.append("cidr")
+        if "service" in item: keys.append("service")
     fields(item, keys)
     name = item["name"]
     require(isinstance(name, str) and re.fullmatch(r"[\w.-](?:[\w. -]{0,30}[\w.-])?", name),
             "名称须为 1 至 32 个字，可用中文、字母、数字、空格、点、横线和下划线")
     if kind == "objects":
         item["cidr"] = canonical_cidr(item["cidr"])
+        validate_service(service(item))
     validate_policy(item["policy"])
+    if kind=="objects":
+        require(service(item)["protocol"]!="udp" or item["policy"]["tcp"] is None,"UDP 防护对象不能启用 TCP 会话检测")
 
 
 def read(c):
@@ -168,7 +223,11 @@ def change(c, data):
             item["id"] = secrets.token_hex(8)
         require(all(x["name"] != item["name"] for x in items), "名称已存在")
         if kind == "objects":
-            require(all(x["cidr"] != item["cidr"] for x in items), "该 IP 或网段已配置")
+            if existing:
+                # Keep the object ID/CIDR history and temporary block scope
+                # unambiguous; a changed transport/port scope needs a new object.
+                require(scope_key(existing)[1:]==scope_key(item)[1:],"协议端口范围变更请新建对象，避免混用历史统计")
+            validate_overlaps([*items,item])
         items.append(item)
         items.sort(key=lambda x: x["name"])
         if provenance is not None:
@@ -195,6 +254,9 @@ def object_lines(obj, lanes=None):
     key = "obj_" + obj["id"]
     require(re.fullmatch("obj_[a-f0-9]{16}", key), "对象标识无效")
     lines = ["", "# " + obj["name"], f'object {key} {obj["cidr"]}']
+    v=service(obj)
+    if v!=SERVICE_DEFAULT:
+        lines[-1]+=f' {v["protocol"]} {v["first"]} {v["last"]} {v["priority"]}'
     policy = obj["policy"]
     for entry in policy["acl"]:
         lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
@@ -224,4 +286,6 @@ def export(c, data):
     lines = [f'# TrafficGuard revision {catalog["revision"]}, RX workers {lanes}']
     for obj in catalog["objects"]:
         lines.extend(object_lines(obj, lanes))
-    return {"config": "\n".join(lines) + "\n", "revision": catalog["revision"]}
+    config="\n".join(lines)+"\n"
+    native_validate(config,lanes)
+    return {"config":config,"revision":catalog["revision"]}

@@ -365,6 +365,42 @@ static void hot_policy(void)
     CHECK(!tg_def_hot_compatible(&cfg,&next));
 }
 
+static void service_objects(void)
+{
+    CHECK(!load("object base 198.51.100.2/32\nlimit base ip object pps 99\n"
+        "object broad 198.51.100.2/32 tcp 400 500 100\nlimit broad tcp object pps 20\n"
+        "object https 198.51.100.2/32 tcp 443 443 200\nlimit https tcp object pps 1\n"
+        "object dns 198.51.100.2/32 udp 53 53 100\ndiscard dns dns_short\n"
+        "object subnet 198.51.100.0/24 tcp 443 443 65535\nlimit subnet tcp object pps 5\n"));
+    uint8_t b[160]; struct tg_def_packet p;
+    frame(b,6);b[36]=1;b[37]=187;b[46]=0x50;b[47]=2;
+    CHECK(tg_def_classify(b,74,74,&p) && tg_def_match_endpoint(&cfg,&p,false)==2);
+    CHECK(!tg_def_worker_init(&w[0],&cfg,0,1,22,0));
+    CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    p.dst_port=444; CHECK(tg_def_match_endpoint(&cfg,&p,false)==1);
+    p.dst_port=80; CHECK(tg_def_match_endpoint(&cfg,&p,false)==0);
+    p.src=p.dst;p.src_port=443;
+    CHECK(tg_def_match_endpoint(&cfg,&p,true)==2);
+    frame(b,17);b[37]=53;b[39]=19;
+    CHECK(tg_def_classify(b,74,74,&p) && tg_def_match_endpoint(&cfg,&p,false)==3);
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    b[20]=0x20; CHECK(tg_def_classify(b,74,74,&p) && !p.ports_valid);
+    CHECK(tg_def_match_endpoint(&cfg,&p,false)==0);
+    char path[]="/tmp/tg-accepted-XXXXXX",err[192]; int fd=mkstemp(path);
+    CHECK(fd>=0 && !close(fd));
+    CHECK(!tg_def_save_generation(path,&cfg,9));
+    static struct tg_def_config restored; uint64_t rev=0;
+    CHECK(!tg_def_load_generation(path,&restored,&rev,err,sizeof(err)) && rev==9);
+    CHECK(tg_def_hot_compatible(&cfg,&restored));
+    CHECK(restored.object[3].discard_mask==cfg.object[3].discard_mask);
+    CHECK(restored.object[2].port_first==443 && restored.object[2].priority==200);
+    CHECK(!unlink(path));
+    CHECK(load("object a 192.0.2.1/32 tcp 1 100 10\nlimit a ip object pps 1\n"
+               "object b 192.0.2.1/32 tcp 50 150 10\nlimit b ip object pps 1\n")<0);
+    CHECK(load("object a 192.0.2.1/32 udp 53 53 10\ntcp_session a strict 5 60\n")<0);
+}
+
 int main(void)
 {
     classifier();
@@ -373,6 +409,7 @@ int main(void)
     policies();
     access_lists();
     hot_policy();
+    service_objects();
     puts("defense classification, scope, split rate, byte budget, ACL and exhaustion: PASS");
     return 0;
 }

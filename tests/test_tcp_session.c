@@ -252,6 +252,16 @@ static void exhaustion(void)
     CHECK(process(syn(CLIENT,SERVER,1000),3*NS,true).events == TG_TCP_NEW);
 }
 
+static void service_handshake(void)
+{
+    init("object web 192.0.2.2/32 tcp 443 443 100\ntcp_session web strict 5 60\n"
+         "object dns 192.0.2.2/32 udp 53 53 100\nlimit dns udp_all object pps 1\n");
+    CHECK(!process(syn(CLIENT,SERVER,1000),0,true).block);
+    CHECK(!process(reply(1000,101),NS,true).block);
+    CHECK(process(packet(CLIENT,SERVER,1000,443,ACK,101,201),NS,true).events==TG_TCP_ESTABLISHED);
+    CHECK(!process(packet(CLIENT,SERVER,1001,80,ACK,101,201),NS,true).block);
+}
+
 int main(void)
 {
     table=malloc(tg_tcp_table_size());
@@ -262,6 +272,7 @@ int main(void)
                "tcp_new web src 3\ntcp_new web src 4\n") < 0);
     CHECK(load("object web 192.0.2.2/32\ntcp_session web strict 3 30\ntcp_concurrent web src 99999\n") < 0);
     handshake_and_expiry();
+    service_handshake();
     quotas();
     wrap_and_rst();
     cross_worker();

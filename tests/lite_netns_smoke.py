@@ -5,6 +5,7 @@ Run as root on Linux with iproute2 and ethtool; never uses existing interfaces.
 import pathlib
 import os
 import selectors
+import socket
 import time
 import subprocess
 import sys
@@ -63,6 +64,23 @@ def finish(proc):
     print(out, end="", flush=True)
     return out
 
+
+def wait_status(path,active,requested,state):
+    deadline=time.monotonic()+8
+    while time.monotonic()<deadline:
+        try:
+            fields=path.read_text().split()
+            if len(fields)==7 and fields[3:]==[str(active),str(requested),"1",state]:
+                return
+        except FileNotFoundError:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"expected {active}/{requested}/{state}, got {path.read_text() if path.exists() else 'missing'}")
+
+def publish(path,revision,config):
+    candidate=path.with_suffix(".tmp")
+    candidate.write_text(f"generation {revision}\n{config}end {revision}\n")
+    candidate.replace(path)
 
 # The application-level endpoints use ordinary local TCP and UDP sockets.
 UDP_SERVER = """
@@ -152,6 +170,62 @@ try:
             assert "would_drop=1" in out, out
             assert ("dropped=1" if mode=="enforce" else "dropped=0") in out, out
             assert "tx_errors=0" in out, out
+        # Live generations on the same isolated pair; not a network stress test.
+        # Scope TCP and UDP on the same destination. Only UDP/53 sees the DNS rule.
+        base=("object dns 198.51.100.2/32 udp 53 53 100\nlimit dns ip object pps 100\n"
+              "object web 198.51.100.2/32 tcp 8082 8082 100\ntcp_session web strict 5 60\n")
+        policy.write_text(base)
+        live=pathlib.Path(tmp)/"defense.live.conf"
+        status=pathlib.Path(str(live)+".status")
+        accepted=pathlib.Path(str(live)+".accepted")
+        sockpath=str(pathlib.Path(tmp)/"object.sock")
+        with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as metrics:
+            metrics.bind(sockpath); metrics.settimeout(5)
+            publish(live,1,base)
+            dp=run(middle,"env",f"TG_DEFENSE_LIVE_FILE={live}",f"TG_OBJECT_SOCKET={sockpath}",
+                   binary,"--af-packet","-i","tg-in","--mode","inline","--peer","tg-out",
+                   "--defense-policy",str(policy),"--defense-mode","enforce","--headless")
+            ready(dp,"AF_PACKET ready")
+            wait_status(status,1,1,"applied")
+            udp=run(right,sys.executable,"-u","-c",UDP_SERVER,"2")
+            ready(udp,"UDP READY"); ns(left,sys.executable,"-c",UDP_CLIENT,"monitor")
+            assert udp.wait(timeout=5)==0
+            publish(live,2,base+"discard dns dns_short\n")
+            wait_status(status,2,2,"applied")
+            assert "discard dns dns_short" in accepted.read_text()
+            udp=run(right,sys.executable,"-u","-c",UDP_SERVER,"1")
+            ready(udp,"UDP READY"); ns(left,sys.executable,"-c",UDP_CLIENT,"enforce")
+            assert udp.wait(timeout=5)==0
+            found=False
+            until=time.monotonic()+5
+            while time.monotonic()<until and not found:
+                lines=metrics.recv(16384).decode("ascii").splitlines()
+                assert lines[0].split()[0]=="TG5"
+                for line in lines[1:]:
+                    fields=line.split()
+                    if fields[0]=="dns" and int(fields[5]) and int(fields[11]):
+                        found=True
+            assert found,"missing real Lite protocol-drop telemetry"
+            # A malformed or incompatible candidate must leave generation 2 intact.
+            publish(live,3,base.replace("udp 53 53","udp 54 54"))
+            wait_status(status,2,3,"restart_required")
+            finish(dp); assert dp.returncode==0
+            dp=run(middle,"env",f"TG_DEFENSE_LIVE_FILE={live}",binary,"--af-packet","-i","tg-in",
+                   "--mode","inline","--peer","tg-out","--defense-policy",str(policy),
+                   "--defense-mode","enforce","--headless")
+            ready(dp,"AF_PACKET ready"); wait_status(status,2,3,"restart_required")
+            assert "discard dns dns_short" in accepted.read_text()
+            # Rollback uses a newer generation; validated original content restores passage.
+            publish(live,4,base)
+            wait_status(status,4,4,"applied")
+            udp=run(right,sys.executable,"-u","-c",UDP_SERVER,"2")
+            ready(udp,"UDP READY"); ns(left,sys.executable,"-c",UDP_CLIENT,"monitor")
+            assert udp.wait(timeout=5)==0
+            tcp=run(right,sys.executable,"-u","-c",TCP_SERVER,"8082")
+            ready(tcp,"TCP READY"); ns(left,sys.executable,"-c",TCP_CLIENT,"8082")
+            assert tcp.wait(timeout=5)==0
+            finish(dp); assert dp.returncode==0
+            wait_status(status,4,4,"stopped")
 finally:
     for proc in processes:
         if proc.poll() is None:

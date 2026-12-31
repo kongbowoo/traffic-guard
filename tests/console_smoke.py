@@ -452,6 +452,26 @@ def exercise(p, root):
         conf=app.defense.export(c,dict(revision=catalog["revision"],lanes=2))["config"]
     for sel in ("http_post","tls_client_hello","dns_tcp_reply","udp","syn","tcp_syn_payload","tcp_urgent_pointer"):
         assert sel in conf
+    p.set_viewport_size({"width":1280,"height":900})
+    go(p,"防护对象")
+    p.click("#d-add")
+    p.fill("#d-name","端口专项验证")
+    p.fill("#d-cidr","203.0.113.8")
+    p.select_option("#d-transport","tcp")
+    p.fill("#d-port-first","443")
+    p.fill("#d-port-last","443")
+    p.fill("#d-priority","200")
+    p.click("#d-limit")
+    p.locator("#d-limits input[type=number]").last.fill("100")
+    p.click("#d-save")
+    p.wait_for_function("document.getElementById('d-title').textContent==='端口专项验证'")
+    assert p.input_value("#d-priority")=="200"
+    assert p.input_value("#d-port-first")=="443"
+    assert p.is_disabled("#d-transport")
+    for width in (1280,390):
+        p.set_viewport_size({"width":width,"height":900})
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        p.screenshot(path=f"console-service-scope-{width}.png",full_page=True)
     assert not errors, errors
     assert all(url.startswith(f"http://127.0.0.1:{app.PORT}/") for url in requests), requests
     assert p.locator('svg.tg-icon:not([aria-hidden="true"])').count()==0

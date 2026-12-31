@@ -69,6 +69,8 @@ static void exercise(bool enforce)
     CHECK(p.forwarded==(enforce?4:9) && sends==p.forwarded);
     CHECK(policy.classified==8 && policy.unclassified==1 && policy.hits==5);
     CHECK(policy.rate_hits==2 && policy.protocol_hits==2 && policy.tcp_hits>=1);
+    CHECK(policy.objects[0][L_RX]==7 && policy.objects[0][L_HITS]==5);
+    CHECK(policy.objects[0][L_DROPS]==(enforce?5:0));
     f.captured_len--;
     CHECK(tg_frame_process(&p,&f)==-1 && p.rejected==1 && p.forwarded==sends);
     free(policy.sessions);
