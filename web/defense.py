@@ -17,10 +17,13 @@ SELECTORS = (
     "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
     "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
     "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
+    "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only",
 )
 DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dns_malformed",
             "ip_frag", "tcp_frag", "udp_frag", "tcp_syn_payload", "tcp_urgent_pointer")
 SCOPES = ("object", "dst", "src")
+TCP_QUOTAS = {"new":10**9,"concurrent":32768,"half_open":32768}
+TCP_COMMANDS = tuple("tcp_"+k for k in TCP_QUOTAS)
 ACL_PER_OBJECT = 64
 ACL_TOTAL = 512
 MAX_RATE = (2**64 - 10**9) // 10**9  # per-lane token bucket upper bound
@@ -97,21 +100,30 @@ def validate_policy(policy):
         if command=="discard":
             require(rule["selector"] not in seen_discard, "专项丢弃与其他规则重复")
             seen_discard.add(rule["selector"])
-        else:
+        elif command=="limit":
             key=rule["selector"],rule["scope"],rule["unit"]
             require(key not in seen, "专项限速与其他规则重复")
             seen.add(key)
+    quota_keys=set()
     if tcp is None:
+        require(not any(r[1] in TCP_COMMANDS for r in compiled),"TCP 专项连接限制必须开启 TCP 会话检测")
         return
-    fields(tcp, ("mode", "syn", "idle", "close", "new", "concurrent"))
+    fields(tcp, ("mode", "syn", "idle", "close", "new", "concurrent") + (("half_open",) if isinstance(tcp,dict) and "half_open" in tcp else ()))
     require(tcp["mode"] in ("loose", "strict"), "TCP 会话模式无效")
     for key, lo, hi in (("syn", 1, 120), ("idle", 1, 86400), ("close", 5, 300)):
         integer(tcp[key], lo, hi, "TCP 超时")
-    for key, maximum in (("new", 10**9), ("concurrent", 32768)):
-        require(isinstance(tcp[key], dict), "TCP 连接限制格式无效")
-        for scope, value in tcp[key].items():
+    for key, maximum in TCP_QUOTAS.items():
+        values=tcp.get(key,{})
+        require(isinstance(values, dict), "TCP 连接限制格式无效")
+        for scope, value in values.items():
             require(scope in SCOPES, "TCP 连接限制范围无效")
             integer(value, 1, maximum, "TCP 连接限制")
+            quota_keys.add(("tcp_"+key,scope))
+    for _,command,rule,_ in compiled:
+        if command in TCP_COMMANDS:
+            key=(command,rule["scope"])
+            require(key not in quota_keys,"专项连接限制与其他 TCP 连接规则重复")
+            quota_keys.add(key)
 
 
 def specialty_rules(policy):
@@ -128,12 +140,14 @@ def specialty_rules(policy):
         keys=("attack","method","detector")+ (("scope","rate") if spec["unit"] else ())
         fields(entry,keys)
         require(entry["detector"]==spec["detector"],"检测器与防御方法不兼容")
+        command=spec.get("command","limit" if spec["unit"] else "discard")
+        maximum=TCP_QUOTAS[command[4:]] if command in TCP_COMMANDS else MAX_RATE//(125 if spec["unit"]=="kbps" else 1)
         rule=dict(selector=spec["selector"])
         if spec["unit"]:
             require(entry["scope"] in spec["scopes"],"不支持该专项限速范围")
             rule.update(scope=entry["scope"],unit=spec["unit"],rate=integer(entry["rate"],1,
-                        MAX_RATE//(125 if spec["unit"]=="kbps" else 1),"专项速率"))
-        result.append((entry,"limit" if spec["unit"] else "discard",rule,spec))
+                        maximum,"专项阈值"))
+        result.append((entry,command,rule,spec))
     return result
 
 
@@ -317,10 +331,14 @@ def object_lines(obj, lanes=None):
     tcp = policy["tcp"]
     if tcp is not None:
         lines.append(f'tcp_session {key} {tcp["mode"]} {tcp["syn"]} {tcp["idle"]} {tcp["close"]}')
-        for metric in ("new", "concurrent"):
+        for metric in TCP_QUOTAS:
             for scope in SCOPES:
-                if scope in tcp[metric]:
+                if scope in tcp.get(metric,{}):
                     lines.append(f'tcp_{metric} {key} {scope} {tcp[metric][scope]}')
+        for entry,command,rule,_ in compiled:
+            if command in TCP_COMMANDS:
+                lines.append(f'#@specialty {entry["attack"]} {entry["method"]} {entry["detector"]}')
+                lines.append(f'{command} {key} {rule["scope"]} {rule["rate"]}')
     return lines
 
 

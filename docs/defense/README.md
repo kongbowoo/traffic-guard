@@ -42,3 +42,21 @@
 - 版本：发布文件注释携带专项归属，原生加载器忽略元数据但严格校验规则；回滚创建新版本。对象形状、TCP 会话变更仍需重启。数据面在 RX 边界切换，统计按代际隔离。
 - 统计：TGR1 每窗口仅输出非零计数（空有效窗口仍有头）；多核同代快照聚合，观察/执行分别统计。攻击、方法、规则三级数值是规则匹配/判决次数，不是去重报文数或确认攻击数；无样本显示未知，采集缺口不填零。SQLite/PostgreSQL 保存短窗口，保留约一小时，每次报告读取最近 15 分钟。无真实数据面流量时不展示模拟运行命中。
 - 专项算法仍按 P4–P10 实现；特别是 SYN Proxy、DNS 随机子域名、HTTP/2、QUIC CID、AI Agent 资源预算等不宣称可用。
+
+## P4.1 TCP 专项：独立标志分类与连接准入
+
+| 攻击类型 | 已实现的方法及原生执行键 | 边界 |
+|---|---|---|
+| SYN Flood | SYN PPS、源 IP PPS、`tcp_half_open` | 半连接限制不是源认证，也不是 SYN Cookie/Proxy |
+| SYN-ACK Flood | `syn_ack` PPS、源 IP PPS | 报文特征，不确认攻击 |
+| ACK Flood | 保留原 `ack` PPS，新增 `tcp_ack_only` PPS | 纯 ACK 无载荷；正常 ACK 也计数 |
+| RST / FIN / PSH-ACK Flood | `tcp_rst` / `tcp_fin` / `tcp_psh_ack` PPS、源 IP PPS | 合法控制报文与业务数据也可命中 |
+| Connection Flood | `tcp_new` CPS、`tcp_concurrent` | 仅对入站的新会话候选执行准入 |
+| Slow Connection | 并发连接限制 | 不识别 Slowloris、HTTP 请求速率或应用层进度 |
+
+- 选择器位图扩展为 64 位，原 32 个选择器 ID 保持不变。独立 RST、FIN、PSH-ACK、纯 ACK 互斥分类，旧 ACK、FIN/RST 组合仍支持。旧攻击证据格式保留，纯 ACK 证据使用新精确特征。
+- 半连接与新建、总并发阈值相互独立，在对象、目的 IP、源 IP 三个维度共享跨核状态。SYN 重传不重复准入；握手完成或进入关闭状态释放半连接计数，超时回收亦释放。状态表上限仍为 32768，超过容量或锁竞争必须报告资源不足，不等同攻击。双向握手缺失会影响宽松和严格模式的半连接统计；禁止默认启用直路阻断。
+- 原生配置增加 `tcp_half_open <object> <object|dst|src> <connections>`；可由基础 TCP 配置或专项方法生成，同一对象/范围的重复原生键拒绝。TCP 会话配置/阈值变化需重启数据面，纯报文限速仍支持兼容热更新。
+- TGR1 增加 `s <object-index> <tcp_new|tcp_concurrent|tcp_half_open> <scope> <matched> <exceeded> <miss>`。matched 为已执行准入检查的候选次数，exceeded 为配额超限，miss 为已知新建候选的状态资源不足（如配额槽、对象锁或流槽不足）；无法识别候选/重传的流锁竞争仍仅计入全局状态不足。报表按发布版本、模式和原生键隔离；多种规则计数不可相加为唯一连接数。
+- DPDK 和 AF_PACKET 共用连接准入/统计实现。观察模式只记录判决，直路执行模式才阻断。生产真实吞吐、长期稳定性及非对称路由需独立验证。
+- 后续：P4.2 源地址有效性验证、SYN Cookie/SYN Proxy（主动握手、双向序列号及 TCP 选项、重传/超时处理、收发控制），应用层慢连接精确识别。未实现的功能不在 Web 开放可发布配置。

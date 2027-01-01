@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #define CHECK(x) do { if (!(x)) {fprintf(stderr,"line %d: %s\n",__LINE__,#x);exit(1);} }while(0)
-#define BIT(c) (UINT32_C(1)<<(c))
+#define BIT(c) (UINT64_C(1)<<(c))
 
 int main(void)
 {
@@ -36,6 +36,9 @@ int main(void)
     p.categories=BIT(TG_DEF_TCP)|BIT(TG_DEF_ACK);p.tcp_payload=1;
     CHECK(tg_attack_feature(&p)==TG_AF_TCP_OTHER);
     p.tcp_payload=0;
+    p.categories|=BIT(TG_DEF_TCP_PSH_ACK);
+    CHECK(tg_attack_feature(&p)==TG_AF_TCP_OTHER);
+    p.categories=BIT(TG_DEF_TCP)|BIT(TG_DEF_ACK)|BIT(TG_DEF_TCP_ACK_ONLY);
     CHECK(tg_attack_feature(&p)==TG_AF_TCP_ACK_ONLY);
     p.categories=BIT(TG_DEF_UDP_ALL)|BIT(TG_DEF_UDP_FRAG)|BIT(TG_DEF_QUIC_PORT);
     CHECK(tg_attack_feature(&p)==TG_AF_UDP_FRAG);

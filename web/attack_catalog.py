@@ -8,6 +8,8 @@ METHODS = MappingProxyType({
     "source_rate": "源 IP 限速",
     "tcp_new": "TCP 新建连接限制",
     "tcp_concurrent": "TCP 并发连接限制",
+    "tcp_half_open": "TCP 半连接限制",
+    "ack_only_rate": "纯 ACK 专项限速",
     "malformed_drop": "异常协议报文丢弃",
     "fragment_drop": "分片丢弃",
     "syn_rate": "SYN 专项限速",
@@ -25,8 +27,8 @@ METHODS = MappingProxyType({
 })
 # All mappings are design targets; CAPABILITIES is the executable subset.
 ATTACKS = MappingProxyType({
-    "tcp.syn_flood": ("syn_rate", "source_rate", "syn_cookie", "syn_proxy"),
-    "tcp.ack_flood": ("session_check", "pps"),
+    "tcp.syn_flood": ("syn_rate", "source_rate", "tcp_half_open", "syn_cookie", "syn_proxy"),
+    "tcp.ack_flood": ("session_check", "pps", "ack_only_rate"),
     "tcp.connection_flood": ("tcp_new", "tcp_concurrent"),
     "udp.flood": ("pps", "bps", "source_rate"),
     "udp.reflection": ("response_correlation", "pps"),
@@ -117,12 +119,29 @@ _PPS = {
     ("tcp.flag_anomaly","malformed_drop"): capability("tcp_malformed","any","TCP structural and flag checks",unit=None,scopes=()),
     ("tls.handshake_flood","tls_rate"): capability("tls_client_hello","tcp","TLS ClientHello start packet rate; no stream reassembly"),
 }
+# Independent, bounded shared session quotas, not a SYN proxy.
+def quota(command,unit,note):
+    return dict(selector="tcp",transport="tcp",note=note,unit=unit,command=command,
+                scopes=["object","dst","src"],detector="session_state")
+
+_PPS.update({
+    ("tcp.ack_flood","ack_only_rate"): capability("tcp_ack_only","tcp","ACK only, zero payload; legitimate ACKs also count"),
+    ("tcp.syn_flood","tcp_half_open"): quota("tcp_half_open","connections","Pending handshakes; requires observation of both directions"),
+    ("tcp.connection_flood","tcp_new"): quota("tcp_new","cps","Unique admission attempts per second; retransmits of tracked SYNs do not count"),
+    ("tcp.connection_flood","tcp_concurrent"): quota("tcp_concurrent","connections","All tracked connections, including pending and closing"),
+    ("tcp.slow_connection","tcp_concurrent"): quota("tcp_concurrent","connections","Bounds tracked connections; does not identify slow HTTP requests"),
+})
+for attack,selector,note in (
+    ("syn_ack","syn_ack","SYN+ACK packets"),("rst","tcp_rst","RST or RST+ACK"),
+    ("fin","tcp_fin","FIN or FIN+ACK"),("psh_ack","tcp_psh_ack","PSH+ACK packets, including legitimate data")):
+    _PPS[("tcp."+attack+"_flood","pps")]=capability(selector,"tcp",note)
+    _PPS[("tcp."+attack+"_flood","source_rate")]=capability(selector,"tcp",note+" per source",scopes=("src",))
 CAPABILITIES = MappingProxyType(_PPS)
 DETECTORS = MappingProxyType({
     "fixed_threshold": "固定阈值（报文特征/令牌桶）",
     "protocol_validation": "协议结构检查",
     "dynamic_baseline": "动态基线（告警，非阻断）",
-    "session_state": "会话状态专项（规划）",
+    "session_state": "会话状态/连接准入（双向可见）",
     "response_correlation": "请求响应关联（规划）",
     "application_state": "应用层状态与资源预算（规划）",
 })

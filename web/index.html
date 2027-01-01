@@ -155,6 +155,7 @@
             <label>关闭保留（秒）<input type="number" id="d-close" min="5" max="300" required></label>
           </div>
           <p id="d-risk" hidden>严格模式下，直路执行可能丢弃无会话报文。请先确认能看到双向握手。</p>
+          <p class="d-help">新建、并发与半连接阈值独立生效。半连接限制需要双向握手可见，直到握手完成、连接关闭或超时；宽松模式同样适用。</p>
           <div id="d-quotas"></div>
         </div>
         </div>

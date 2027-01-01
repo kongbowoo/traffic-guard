@@ -28,6 +28,7 @@ enum tg_def_selector {
     TG_DEF_UDP_MALFORMED, TG_DEF_ICMP_MALFORMED, TG_DEF_IP_FRAG, TG_DEF_DNS_MALFORMED,
     TG_DEF_TCP_SYN_PAYLOAD, TG_DEF_TCP_URGENT_POINTER, TG_DEF_HTTP_REQUEST, TG_DEF_HTTP_POST,
     TG_DEF_TLS_CLIENT_HELLO, TG_DEF_TLS_APP_DATA, TG_DEF_DNS_TCP_QUERY, TG_DEF_DNS_TCP_REPLY,
+    TG_DEF_TCP_RST, TG_DEF_TCP_FIN, TG_DEF_TCP_PSH_ACK, TG_DEF_TCP_ACK_ONLY,
     TG_DEF_SELECTORS
 };
 enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC, TG_DEF_SCOPES };
@@ -44,7 +45,7 @@ struct tg_def_acl {
 struct tg_def_packet {
     uint32_t src, dst; /* host order */
     uint32_t ip_bytes;
-    uint32_t categories;
+    uint64_t categories;
     bool ports_valid; /* complete validated TCP/UDP header; never fragment guesses */
     uint8_t transport; /* IPv4 protocol number */
     bool tcp_valid; /* complete, unfragmented and structurally valid TCP header */
@@ -63,7 +64,7 @@ struct tg_tcp_policy {
     bool enabled, strict;
     uint32_t syn_seconds, idle_seconds, close_seconds;
     uint64_t new_rate[TG_DEF_SCOPES];
-    uint32_t concurrent[TG_DEF_SCOPES];
+    uint32_t concurrent[TG_DEF_SCOPES], half_open[TG_DEF_SCOPES];
 };
 struct tg_def_object {
     char name[TG_DEF_NAME];
@@ -73,7 +74,7 @@ struct tg_def_object {
     uint16_t port_first, port_last, priority;
     uint16_t rules[TG_DEF_RULES];
     struct tg_tcp_policy tcp;
-    uint32_t discard_mask; /* opt-in, stateless category rejection */
+    uint64_t discard_mask; /* opt-in, stateless category rejection */
     unsigned acl_count;
     uint16_t acl[TG_DEF_ACL_PER_OBJECT];
 };
@@ -87,9 +88,11 @@ struct tg_def_rule_stats {
     uint64_t matched, exceeded, state_miss;
 };
 /* Per-generation interval counters, written only by the owning RX lane. */
+enum tg_tcp_quota_kind { TG_QUOTA_NEW, TG_QUOTA_CONCURRENT, TG_QUOTA_HALF_OPEN, TG_QUOTA_KINDS };
 struct tg_def_interval {
     struct tg_def_rule_stats rate[TG_DEF_RULES];
     uint64_t discard[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
+    struct tg_def_rule_stats tcp[TG_DEF_OBJECTS][TG_QUOTA_KINDS][TG_DEF_SCOPES];
 };
 struct tg_def_entry {
     uint32_t ip;

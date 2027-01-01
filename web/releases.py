@@ -87,14 +87,14 @@ def config_map(config):
             rows[(key, command, args[0])] = ("enabled",)
         elif command == "tcp_session":
             rows[(key, command, "")] = tuple(args)
-        elif command in ("tcp_new", "tcp_concurrent"):
+        elif command in defense.TCP_COMMANDS:
             rows[(key, command, args[0])] = (args[1],)
         else:
             raise defense.Invalid("历史发布配置包含未知字段，不能安全比较")
         if specialty:
-            if command not in ("limit","discard") or len(specialty)!=3:
+            if command not in ("limit","discard",*defense.TCP_COMMANDS) or len(specialty)!=3:
                 raise defense.Invalid("专项历史配置格式无效")
-            rows[(key,"specialty",command+" "+" ".join(args[:3] if command=="limit" else args))]=specialty
+            rows[(key,"specialty",command+" "+" ".join(args[:3] if command=="limit" else args[:1]))]=specialty
             specialty=None
     if specialty:
         raise defense.Invalid("专项历史配置缺少规则")
@@ -233,6 +233,8 @@ def preview(c, data, home):
         warnings.append("存在重叠防护网段，最长前缀、协议端口专用对象、较高优先级依次优先，策略不叠加："+"；".join(f"{a} / {b}" for a,b in overlaps))
     if any(k[1]=="tcp_session" and v[0]=="strict" for k,v in after.items()):
         warnings.append("候选策略启用严格 TCP 会话检测；直路执行前须确认双向握手可见。")
+    if any(k[1]=="tcp_half_open" for k in after):
+        warnings.append("半连接配额需要双向握手可见（宽松、严格均适用）；缺少回程时可能持续计入半连接直至超时。建议先观察。")
     if any(k[1]=="discard" and k[2] in ("ip_frag","tcp_frag","udp_frag","tcp_syn_payload","tcp_urgent_pointer") for k in after):
         warnings.append("候选策略含可能影响合法业务的分片、SYN 载荷或 Urgent Pointer 丢弃规则，请核对观察结果。")
     return dict(revision=current,draft=draft,lanes=lanes,target=target,baseline=baseline["revision"] if baseline else None,

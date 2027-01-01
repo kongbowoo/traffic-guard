@@ -27,7 +27,7 @@ struct totals {
     uint64_t rx, bytes, tcp, udp, tx, unsent;
     uint64_t defense_hits, policy_drop, state_miss, unclassified, acl_allow, acl_deny, protocol_hits;
     uint64_t tcp_new, tcp_established, tcp_retransmit, tcp_orphan, tcp_invalid;
-    uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing;
+    uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing, tcp_half_open;
 };
 enum object_metric { M_RX, M_BYTES, M_HIT, M_DROP, M_RATE, M_ACL, M_BLOCK, M_TCP, M_MISS, M_PROTOCOL, M_COUNT };
 struct object_counters { uint64_t value[M_COUNT]; };
@@ -82,16 +82,16 @@ static void tcp_lane_report(const struct totals *c)
 {
     printf("TCP_SESSION new=%" PRIu64 " established=%" PRIu64 " retransmit=%" PRIu64
            " orphan=%" PRIu64 " invalid=%" PRIu64 " rate=%" PRIu64 " concurrent=%" PRIu64
-           " resource=%" PRIu64 " dropped=%" PRIu64 " closing=%" PRIu64 "\n",
+           " resource=%" PRIu64 " dropped=%" PRIu64 " closing=%" PRIu64 " half_open_limit=%" PRIu64 "\n",
            c->tcp_new,c->tcp_established,c->tcp_retransmit,c->tcp_orphan,c->tcp_invalid,
-           c->tcp_rate,c->tcp_concurrent,c->tcp_resource,c->tcp_drop,c->tcp_closing);
+           c->tcp_rate,c->tcp_concurrent,c->tcp_resource,c->tcp_drop,c->tcp_closing,c->tcp_half_open);
 }
 
 static void tcp_table_report(struct tg_tcp_table *sessions)
 {
     struct tg_tcp_stats s = tg_tcp_snapshot(sessions);
-    printf("TCP_TABLE active=%u established=%u closing=%u expired=%" PRIu64 "\n",
-           s.active,s.established,s.closing,s.expired);
+    printf("TCP_TABLE active=%u established=%u closing=%u expired=%" PRIu64 " half_open=%u\n",
+           s.active,s.established,s.closing,s.expired,s.half_open);
 }
 
 static void tcp_count(struct totals *c, struct tg_tcp_result r, bool enforce)
@@ -103,6 +103,7 @@ static void tcp_count(struct totals *c, struct tg_tcp_result r, bool enforce)
     c->tcp_invalid += !!(r.events & TG_TCP_INVALID);
     c->tcp_rate += !!(r.events & TG_TCP_RATE);
     c->tcp_concurrent += !!(r.events & TG_TCP_CONCURRENT);
+    c->tcp_half_open += !!(r.events & TG_TCP_HALF_OPEN);
     c->tcp_resource += !!(r.events & TG_TCP_RESOURCE);
     c->tcp_closing += !!(r.events & TG_TCP_CLOSING);
     c->tcp_drop += r.block && enforce;
@@ -352,6 +353,7 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         security.tcp_invalid += t.tcp_invalid;
         security.tcp_rate += t.tcp_rate;
         security.tcp_concurrent += t.tcp_concurrent;
+        security.tcp_half_open += t.tcp_half_open;
         security.tcp_resource += t.tcp_resource;
         security.tcp_drop += t.tcp_drop;
         security.tcp_closing += t.tcp_closing;
@@ -665,7 +667,7 @@ done:
             }
             for (unsigned obj=0;obj<current->objects;++obj)
                 for (unsigned sel=0;sel<TG_DEF_SELECTORS;++sel)
-                    if (current->object[obj].discard_mask & (UINT32_C(1)<<sel))
+                    if (current->object[obj].discard_mask & (UINT64_C(1)<<sel))
                         printf("DISCARD_RULE port=%s q=%u object=%s selector=%s matched=%" PRIu64 "\n",
                                l->in->port_name,l->q,current->object[obj].name,
                                tg_def_selector_name((enum tg_def_selector)sel),l->defense->discard_matches[obj][sel]);

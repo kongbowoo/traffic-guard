@@ -141,6 +141,11 @@ static void report(const struct lite_context *c, const struct tg_frame_pipeline 
             c->policy.classified, c->policy.unclassified, c->policy.hits,
             c->policy.state_miss, c->policy.acl_deny, c->policy.dynamic_deny,
             c->policy.protocol_hits, c->policy.rate_hits, c->policy.tcp_hits);
+    if (c->policy.sessions) {
+        struct tg_tcp_stats s=tg_tcp_snapshot(c->policy.sessions);
+        printf("TCP_TABLE active=%u established=%u closing=%u expired=%" PRIu64 " half_open=%u\n",
+               s.active,s.established,s.closing,s.expired,s.half_open);
+    }
     fflush(stdout);
 }
 

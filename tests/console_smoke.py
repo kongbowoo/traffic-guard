@@ -99,6 +99,13 @@ def exercise(p, root):
     p.check("#d-tcp")
     p.fill("#d-new-src", "30")
     p.fill("#d-concurrent-object", "1024")
+    p.fill("#d-half_open-dst", "100")
+    p.select_option("#d-sp-attack","tcp.syn_flood")
+    p.select_option("#d-sp-method","tcp_half_open")
+    p.select_option("#d-sp-scope","src")
+    p.fill("#d-sp-rate","40")
+    p.click("#d-sp-add")
+    assert "tcp.syn_flood" in p.locator("#d-sp-rules").inner_text()
     p.click("#d-save")
     p.wait_for_selector("#d-list button")
     p.click("#d-copy")
@@ -122,6 +129,8 @@ def exercise(p, root):
     p.click("#d-apply-btn")
     p.click("#d-apply-confirm")
     assert p.input_value("#d-new-src") == "30"
+    assert p.input_value("#d-half_open-dst") == "100"
+    assert "tcp.syn_flood" in p.locator("#d-sp-rules").inner_text()
     assert "udp.flood" in p.locator("#d-sp-rules").inner_text()
     assert p.is_checked('#d-discards input[value="tcp_malformed"]')
     assert p.locator(".d-acl-row").count() == 2
@@ -166,6 +175,9 @@ def exercise(p, root):
     assert text.count(" deny 203.0.113.0/24\n") == 2
     assert text.count(" tcp_malformed\n")==2
     assert text.count("#@specialty udp.flood pps fixed_threshold")==2
+    assert text.count("#@specialty tcp.syn_flood tcp_half_open session_state")==2
+    assert text.count(" dst 100\n")==2
+    assert text.count(" src 40\n")==2
     assert text.count(" allow 203.0.113.10/32\n") == 2
     p.click("#d-templates")
     p.set_viewport_size({"width":1280,"height":900})
@@ -184,6 +196,8 @@ def exercise(p, root):
     p.click("#d-copy")
     p.fill("#d-template-name", "仅限速")
     p.uncheck('#d-choices input[value="tcp"]')
+    assert p.locator('#d-choices input[value="specialty-1"]').is_disabled()
+    assert not p.locator('#d-choices input[value="specialty-1"]').is_checked()
     p.uncheck('#d-choices input[value="discard-tcp_malformed"]')
     for checkbox in p.locator('#d-choices input[value^="acl-"]').all():
         checkbox.uncheck()

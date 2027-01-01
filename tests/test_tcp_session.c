@@ -135,6 +135,29 @@ static void quotas(void)
     CHECK(process(ack,NS,true).events == TG_TCP_ORPHAN && !process(ack,NS,true).block);
 }
 
+static void half_open_quota(void)
+{
+    init("object web 192.0.2.2/32\ntcp_session web strict 3 30 5\n"
+         "tcp_half_open web object 2\ntcp_half_open web src 1\n");
+    CHECK(process(syn(CLIENT,SERVER,1000),0,true).events==TG_TCP_NEW);
+    CHECK(process(syn(CLIENT,SERVER,1000),0,true).events==TG_TCP_RETRANSMIT);
+    CHECK(process(syn(CLIENT,SERVER,1001),0,true).block);
+    CHECK(process(syn(CLIENT+1,SERVER,1002),0,true).events==TG_TCP_NEW);
+    CHECK(process(syn(CLIENT+2,SERVER,1003),0,true).block);
+    CHECK(!process(reply(1000,101),NS,true).block);
+    CHECK(process(packet(CLIENT,SERVER,1000,443,ACK,101,201),NS,true).events==TG_TCP_ESTABLISHED);
+    CHECK(process(syn(CLIENT,SERVER,1001),NS,true).events==TG_TCP_NEW); /* released on establishment */
+    CHECK(process(syn(CLIENT+2,SERVER,1003),NS,false).block); /* monitor still tracks */
+    CHECK(tg_tcp_snapshot(table).active==4 && tg_tcp_snapshot(table).established==1);
+    tg_tcp_sweep(table,4*NS);
+    CHECK(tg_tcp_snapshot(table).active==1);
+    CHECK(process(syn(CLIENT,SERVER,1004),4*NS,true).events==TG_TCP_NEW); /* released on expiry */
+    CHECK(process(packet(SERVER,CLIENT,443,1004,RST|ACK,0,101),4*NS,true).events==TG_TCP_CLOSING);
+    CHECK(process(syn(CLIENT,SERVER,1005),4*NS,true).events==TG_TCP_NEW); /* released on reset */
+    CHECK(load("object web 192.0.2.2/32\nlimit web syn object pps 2\ntcp_half_open web src 1\n")<0);
+    CHECK(load("object web 192.0.2.2/32\ntcp_session web strict 3 30\ntcp_half_open web src 0\n")<0);
+}
+
 static void wrap_and_rst(void)
 {
     init("object web 192.0.2.2/32\ntcp_session web strict 2 30 5\n");
@@ -274,6 +297,7 @@ int main(void)
     handshake_and_expiry();
     service_handshake();
     quotas();
+    half_open_quota();
     wrap_and_rst();
     cross_worker();
     exhaustion();

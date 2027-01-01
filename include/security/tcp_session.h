@@ -20,11 +20,14 @@ enum tg_tcp_event {
     TG_TCP_RATE = 1u << 5,
     TG_TCP_CONCURRENT = 1u << 6,
     TG_TCP_RESOURCE = 1u << 7,
-    TG_TCP_CLOSING = 1u << 8
+    TG_TCP_CLOSING = 1u << 8,
+    TG_TCP_HALF_OPEN = 1u << 9
 };
+struct tg_tcp_quota_result { uint8_t checked, exceeded, miss; };
 struct tg_tcp_result {
     uint32_t events;
     bool block;  /* policy recommendation, even in monitor mode */
+    struct tg_tcp_quota_result quota[TG_QUOTA_KINDS];
 };
 /* Stateless drops must be decided before calling this function. Monitor
  * records observed admissions even over quota, enforce does not admit them.
@@ -36,7 +39,7 @@ struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *,
  * poll; try-lock contention defers reclamation, never frees live pointers. */
 void tg_tcp_sweep(struct tg_tcp_table *, uint64_t now_ns);
 struct tg_tcp_stats {
-    uint32_t active, established, closing;
+    uint32_t active, established, closing, half_open;
     uint64_t expired;
 };
 /* Individual gauges are atomic; simultaneous updates can skew a live sample.

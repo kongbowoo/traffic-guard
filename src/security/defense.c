@@ -10,15 +10,16 @@
 #include <unistd.h>
 #include <time.h>
 
-#define BIT(x) (UINT32_C(1) << (x))
-_Static_assert(TG_DEF_SELECTORS <= 32, "category mask");
+#define BIT(x) (UINT64_C(1) << (x))
+_Static_assert(TG_DEF_SELECTORS <= 64, "category mask");
 static const char *const selectors[] = {
     "ip", "tcp", "syn", "syn_ack", "ack", "fin_rst", "tcp_malformed", "tcp_frag",
     "udp_all", "udp", "udp_frag", "icmp", "other", "dns_query", "dns_reply",
     "dns_short", "http_port", "tls_port", "quic_port", "sip_port",
     "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
     "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
-    "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply"
+    "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
+    "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only"
 };
 
 const char *tg_def_selector_name(enum tg_def_selector s)
@@ -72,7 +73,7 @@ static bool dns_question_malformed(const uint8_t *dns, size_t len, size_t cap)
 /* Positive packet-local HTTP/1 request-line signature. No stream reassembly,
  * no request counting: retransmissions and multiple requests in a segment
  * are deliberately not interpreted as application-level statistics. */
-static uint32_t http_start(const uint8_t *p, size_t n)
+static uint64_t http_start(const uint8_t *p, size_t n)
 {
     static const char *const methods[] = {
         "GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "CONNECT ", "TRACE "
@@ -93,7 +94,7 @@ static uint32_t http_start(const uint8_t *p, size_t n)
 /* Positive TLS record-start evidence only. Records or handshake messages
  * may span TCP segments; a header is not proof of a complete TLS message.
  * In TLS 1.3 outer ApplicationData can also carry encrypted handshake data. */
-static uint32_t tls_start(const uint8_t *p, size_t n, bool inbound_client)
+static uint64_t tls_start(const uint8_t *p, size_t n, bool inbound_client)
 {
     if (n<5 || p[1]!=3 || p[2]>3) return 0;
     unsigned size=be16(p+3);
@@ -124,7 +125,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
     *out = (struct tg_def_packet){.src = be32(ip + 12), .dst = be32(ip + 16),
                                  .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP), .transport=ip[9]};
     unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
-    uint32_t *cat = &out->categories;
+    uint64_t *cat = &out->categories;
     if (frag) *cat |= BIT(TG_DEF_IP_FRAG);
     const uint8_t *l4 = ip + ihl;
     size_t l4len = len - ihl, available = cap - off - ihl;
@@ -158,6 +159,13 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
             out->tcp_seq = be32(l4 + 4);
             out->tcp_ack = be32(l4 + 8);
             out->tcp_payload = (uint16_t)(l4len - hlen);
+            /* Exact new classes preserve all legacy selector IDs and semantics.
+             * Pure ACK means no payload and no other classic control flag;
+             * ECN bits do not turn it into a different class. */
+            if (flags & 4u) *cat |= BIT(TG_DEF_TCP_RST);
+            else if (flags & 1u) *cat |= BIT(TG_DEF_TCP_FIN);
+            else if (!(flags & 2u) && (flags & 0x18u)==0x18u) *cat |= BIT(TG_DEF_TCP_PSH_ACK);
+            else if ((flags & 0x3fu)==0x10u && !out->tcp_payload) *cat |= BIT(TG_DEF_TCP_ACK_ONLY);
             if ((flags & 2u) && out->tcp_payload) *cat |= BIT(TG_DEF_TCP_SYN_PAYLOAD);
             if (!(flags & 32u) && be16(l4+18)) *cat |= BIT(TG_DEF_TCP_URGENT_POINTER);
             if (has_port(src, dst, 80)) *cat |= BIT(TG_DEF_HTTP_PORT);
@@ -452,7 +460,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
             t->syn_seconds = (uint32_t)syn;
             t->idle_seconds = (uint32_t)idle;
             t->close_seconds = (uint32_t)close;
-        } else if ((!strcmp(v[0], "tcp_new") || !strcmp(v[0], "tcp_concurrent")) && n == 4) {
+        } else if ((!strcmp(v[0], "tcp_new") || !strcmp(v[0], "tcp_concurrent") || !strcmp(v[0], "tcp_half_open")) && n == 4) {
             int object = lookup(cfg, v[1]), scope = scope_id(v[2]);
             uint64_t value;
             bool rate = !strcmp(v[0], "tcp_new");
@@ -465,8 +473,9 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
                 if (t->new_rate[scope]) { why = "duplicate TCP new limit"; goto bad; }
                 t->new_rate[scope] = value;
             } else {
-                if (t->concurrent[scope]) { why = "duplicate TCP concurrent limit"; goto bad; }
-                t->concurrent[scope] = (uint32_t)value;
+                uint32_t *limit=!strcmp(v[0],"tcp_half_open")?t->half_open:t->concurrent;
+                if (limit[scope]) { why = "duplicate TCP connection quota"; goto bad; }
+                limit[scope] = (uint32_t)value;
             }
         } else {
             why = "invalid directive or field count"; goto bad;
@@ -478,7 +487,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
         if (o->transport==17 && o->tcp.enabled) { why="UDP object cannot use TCP sessions"; goto bad; }
         if (!o->count && !o->tcp.enabled && !o->acl_count && !o->discard_mask) { why = "object has no rules"; goto bad; }
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
-            if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j])) {
+            if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j] || o->tcp.half_open[j])) {
                 why = "TCP limits require tcp_session"; goto bad;
             }
     }
@@ -515,7 +524,7 @@ bool tg_def_hot_compatible(const struct tg_def_config *a,const struct tg_def_con
             p->idle_seconds!=q->idle_seconds || p->close_seconds!=q->close_seconds)
             return false;
         for (unsigned j=0;j<TG_DEF_SCOPES;++j)
-            if (p->new_rate[j]!=q->new_rate[j] || p->concurrent[j]!=q->concurrent[j])
+            if (p->new_rate[j]!=q->new_rate[j] || p->concurrent[j]!=q->concurrent[j] || p->half_open[j]!=q->half_open[j])
                 return false;
     }
     return true;
@@ -651,10 +660,10 @@ enum tg_def_access tg_def_access_check(struct tg_def_worker *w, const struct tg_
 bool tg_def_discard_check(struct tg_def_worker *w,const struct tg_def_packet *p,int object)
 {
     if (object<0) return false;
-    uint32_t matched=w->config->object[object].discard_mask & p->categories;
+    uint64_t matched=w->config->object[object].discard_mask & p->categories;
     if (!matched) return false;
     do {
-        unsigned bit=(unsigned)__builtin_ctz(matched);
+        unsigned bit=(unsigned)__builtin_ctzll(matched);
         ++w->discard_matches[object][bit];
         ++w->interval.discard[object][bit];
         matched &= matched-1;
@@ -768,6 +777,7 @@ int tg_def_save_generation(const char *path,const struct tg_def_config *c,uint64
         for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
             if (t->new_rate[j]) fprintf(f,"tcp_new %s %s %" PRIu64 "\n",o->name,scopes[j],t->new_rate[j]);
             if (t->concurrent[j]) fprintf(f,"tcp_concurrent %s %s %u\n",o->name,scopes[j],t->concurrent[j]);
+            if (t->half_open[j]) fprintf(f,"tcp_half_open %s %s %u\n",o->name,scopes[j],t->half_open[j]);
         }
     }
     fprintf(f,"end %" PRIu64 "\n",rev);

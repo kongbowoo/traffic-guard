@@ -11,7 +11,7 @@ const defenseView = (() => {
     tcp_syn_payload:'SYN 携带载荷',tcp_urgent_pointer:'URG 未置位且指针非零',
     http_request:'HTTP/1 请求行特征',http_post:'HTTP/1 POST 请求行特征',
     tls_client_hello:'TLS ClientHello 开始特征',tls_app_data:'TLS 外层 ApplicationData 特征',
-    dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征'
+    dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征',tcp_rst:'TCP RST',tcp_fin:'TCP FIN',tcp_psh_ack:'TCP PSH-ACK',tcp_ack_only:'TCP 纯 ACK（无载荷）'
   }
   const discards={
     tcp_malformed:'TCP 结构/标志异常',udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',
@@ -21,7 +21,7 @@ const defenseView = (() => {
   }
   const groups={
     general:{title:'通用 / IP',keys:['ip','other','ip_frag'],note:'对象总量、源 IP 黑白名单及非 TCP/UDP/ICMP 协议。总量限速可能同时影响正常业务。'},
-    tcp:{title:'TCP',keys:['tcp','syn','syn_ack','ack','fin_rst','tcp_malformed','tcp_frag','tcp_syn_payload','tcp_urgent_pointer'],note:'SYN、SYN-ACK、ACK、FIN/RST、异常报文、分片及连接限制；SYN 载荷丢弃可能影响 TCP Fast Open，须谨慎启用。'},
+    tcp:{title:'TCP',keys:['tcp','syn','syn_ack','ack','fin_rst','tcp_rst','tcp_fin','tcp_psh_ack','tcp_ack_only','tcp_malformed','tcp_frag','tcp_syn_payload','tcp_urgent_pointer'],note:'SYN、SYN-ACK、ACK、FIN/RST、异常报文、分片及连接限制；SYN 载荷丢弃可能影响 TCP Fast Open，须谨慎启用。'},
     udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。'},
     http:{title:'HTTP',keys:['http_port','http_request','http_post'],note:'TCP/80 端口报文、HTTP/1 请求行和 POST 请求行特征限速。逐包观察，不重组 TCP，不等于完整 HTTP 请求速率。'},
     https:{title:'HTTPS / TLS',keys:['tls_port','tls_client_hello','tls_app_data'],note:'TCP/443 端口报文、TLS ClientHello 开始和外层 ApplicationData 记录头特征限速；不解密，不识别加密 HTTP 请求，未实现 SNI/ALPN 挑战。'},
@@ -32,8 +32,9 @@ const defenseView = (() => {
   }
   const groupBySelector=Object.fromEntries(Object.entries(groups).flatMap(([key,g])=>g.keys.map(s=>[s,key])))
   const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
-  const units = {pps:'包/秒',kbps:'Kbps'}
-  const quotas = {new:'新建连接/秒',concurrent:'并发连接数'}
+  const rateUnits = {pps:'包/秒',kbps:'Kbps'}
+  const units = {...rateUnits,cps:'连接/秒',connections:'连接数'}
+  const quotas = {new:'新建连接/秒',concurrent:'并发连接数',half_open:'半连接数'}
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
   const editor = el('editor'), dialog = el('dialog')
@@ -139,6 +140,7 @@ const defenseView = (() => {
     const rule={attack:el('sp-attack').value,method:el('sp-method').value}
     const m=methodFor(rule)
     if(m?.status!=='available')return
+    if(m.command?.startsWith('tcp_')&&!el('tcp').checked)return notice('请先开启 TCP 会话检测，再添加连接限制')
     rule.detector=m.detector
     if(m.unit){
       const raw=el('sp-rate').value
@@ -472,7 +474,7 @@ const defenseView = (() => {
     const row=create('div',undefined,'d-limit-row')
     const category=selector(rule?.selector||(protocol==='all'?'ip':groups[protocol].keys[0]))
     const scope=select(scopes,rule?.scope||'object')
-    const unit=select(units,rule?.unit||'pps')
+    const unit=select(rateUnits,rule?.unit||'pps')
     const rate=number(18446744072,true)
     rate.placeholder='填写阈值'
     rate.value=rule?.rate??''
@@ -511,19 +513,20 @@ const defenseView = (() => {
     el('tcp').checked=!!policy.tcp
     const tcp=policy.tcp || {mode:'loose',syn:10,idle:120,close:30,new:{},concurrent:{}}
     for(const k of ['mode','syn','idle','close'])el(k).value=tcp[k]
-    for(const scope in scopes)for(const k in quotas)el(k+'-'+scope).value=tcp[k][scope]??''
+    for(const scope in scopes)for(const k in quotas)el(k+'-'+scope).value=tcp[k]?.[scope]??''
     showSession()
   }
   function readPolicy(){
     const limits=[...el('limits').children].map(x=>x.readRule())
     let tcp=null
     if(el('tcp').checked){
-      tcp={mode:el('mode').value,new:{},concurrent:{}}
+      tcp={mode:el('mode').value,new:{},concurrent:{},half_open:{}}
       for(const k of ['syn','idle','close'])tcp[k]=el(k).valueAsNumber
       for(const scope in scopes)for(const k in quotas){
         const input=el(k+'-'+scope)
         if(input.value!=='')tcp[k][scope]=input.valueAsNumber
       }
+      if(!Object.keys(tcp.half_open).length)delete tcp.half_open
     }
     return {...(specialtyRules.length?{specialty:structuredClone(specialtyRules)}:{}),acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp,discard:[...el('discards').querySelectorAll('input:checked')].map(cb=>cb.value)}
   }
@@ -670,7 +673,7 @@ const defenseView = (() => {
       for(const key of p.discard||[])rows.set('丢弃 · '+discards[key],'启用')
       if(p.tcp){
         rows.set('TCP 会话检测',[p.tcp.mode==='strict'?'严格':'宽松','半开 '+p.tcp.syn+'s','空闲 '+p.tcp.idle+'s','关闭 '+p.tcp.close+'s'].join(' / '))
-        for(const k in quotas)for(const scope in p.tcp[k])rows.set(quotas[k]+' · '+scopes[scope],String(p.tcp[k][scope]))
+        for(const k in quotas)for(const scope in (p.tcp[k]||{}))rows.set(quotas[k]+' · '+scopes[scope],String(p.tcp[k][scope]))
       }
       return rows
     }
@@ -757,12 +760,21 @@ const defenseView = (() => {
       const label=create('label')
       label.append(cb,create('span',summary))
       choices.append(label)
+      return cb
     }
     acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr,group==='all'||group==='general'))
     limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · '),group==='all'||groupBySelector[r.selector]===group))
     discard.forEach(key=>choice('discard-'+key,'丢弃 · '+discards[key],group==='all'||groupBySelector[key]===group))
-    specialty.forEach((r,i)=>choice('specialty-'+i,spLabel(r),group==='all'||attackGroup(r.attack)===group))
-    if(tcp)choice('tcp','TCP 会话管理及连接限制',group==='all'||group==='tcp')
+    const dependent=[]
+    specialty.forEach((r,i)=>{
+      const stateful=methodFor(r)?.command?.startsWith('tcp_')
+      const cb=choice('specialty-'+i,spLabel(r)+(stateful?'（需要 TCP 会话）':''),group==='all'||attackGroup(r.attack)===group)
+      if(stateful)dependent.push(cb)
+    })
+    const session=tcp?choice('tcp','TCP 会话管理及连接限制',group==='all'||group==='tcp'):null
+    const sync=()=>{for(const cb of dependent){cb.disabled=!session?.checked;if(cb.disabled)cb.checked=false}}
+    if(session)session.onchange=sync
+    sync()
     el('template-name').value=''
     openDialog(true)
     el('template-name').focus()

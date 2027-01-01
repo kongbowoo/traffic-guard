@@ -26,7 +26,7 @@ struct key {
 };
 struct quota {
     struct token_bucket rate;
-    uint32_t active, ip;
+    uint32_t active, pending, ip;
     uint64_t seen;
     bool used;
 };
@@ -52,7 +52,7 @@ struct flow_set {
 struct tg_tcp_table {
     const struct tg_def_config *cfg;
     uint32_t seed;
-    atomic_uint active, established, closing;
+    atomic_uint active, established, closing, half_open;
     atomic_uint_fast64_t expired;
     struct flow_set sets[FLOW_SETS];
     struct object_state objects[TG_DEF_OBJECTS];
@@ -118,6 +118,7 @@ int tg_tcp_init(struct tg_tcp_table *t, const struct tg_def_config *cfg,
     atomic_init(&t->active, 0);
     atomic_init(&t->established, 0);
     atomic_init(&t->closing, 0);
+    atomic_init(&t->half_open, 0);
     atomic_init(&t->expired, 0);
     for (unsigned i = 0; i < FLOW_SETS; ++i) atomic_init(&t->sets[i].lock, false);
     for (unsigned i = 0; i < cfg->objects; ++i) {
@@ -127,7 +128,7 @@ int tg_tcp_init(struct tg_tcp_table *t, const struct tg_def_config *cfg,
         if (!p->syn_seconds || !p->idle_seconds || !p->close_seconds) return -1;
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
             if (p->new_rate[j] > UINT64_C(1000000000) ||
-                p->concurrent[j] > TG_TCP_MAX_FLOWS) return -1;
+                p->concurrent[j] > TG_TCP_MAX_FLOWS || p->half_open[j] > TG_TCP_MAX_FLOWS) return -1;
         if (p->new_rate[TG_DEF_OBJECT] &&
             token_bucket_init(&t->objects[i].object.rate, p->new_rate[TG_DEF_OBJECT],
                               p->new_rate[TG_DEF_OBJECT], now)) return -1;
@@ -164,6 +165,34 @@ static bool expired(const struct tg_tcp_table *t, const struct flow *f, uint64_t
     return elapsed(now, f->created, (uint64_t)p->syn_seconds * NS);
 }
 
+static bool opening(const struct flow *f)
+{
+    return f->phase==OPENING || f->phase==REPLY;
+}
+static bool pending_enabled(const struct tg_tcp_policy *p)
+{
+    return p->half_open[TG_DEF_OBJECT] || p->half_open[TG_DEF_SRC] || p->half_open[TG_DEF_DST];
+}
+static void pending_dec(struct object_state *o, struct flow *f)
+{
+    --o->object.pending;
+    if (f->src) --f->src->pending;
+    if (f->dst) --f->dst->pending;
+}
+/* Transition only after acquiring the object admission lock. A failed lock
+ * does not modify phase or quota references, allowing a retried handshake. */
+static bool complete_pending(struct tg_tcp_table *t, struct flow *f)
+{
+    if (f->inbound && pending_enabled(&t->cfg->object[f->owner].tcp)) {
+        struct object_state *o=&t->objects[f->owner];
+        if (!take_lock(&o->lock)) return false;
+        pending_dec(o,f);
+        unlock(&o->lock);
+    }
+    atomic_fetch_sub_explicit(&t->half_open,1,memory_order_relaxed);
+    return true;
+}
+
 /* Lock order: flow set, then its object's admission lock. Never the reverse.
  * All flow/slot references remain inside preallocated storage. */
 static bool retire(struct tg_tcp_table *t, struct flow *f)
@@ -171,11 +200,13 @@ static bool retire(struct tg_tcp_table *t, struct flow *f)
     if (f->inbound) {
         struct object_state *o = &t->objects[f->owner];
         if (!take_lock(&o->lock)) return false;
+        if (opening(f) && pending_enabled(&t->cfg->object[f->owner].tcp)) pending_dec(o,f);
         --o->object.active;
         if (f->src) --f->src->active;
         if (f->dst) --f->dst->active;
         unlock(&o->lock);
     }
+    if (opening(f)) atomic_fetch_sub_explicit(&t->half_open,1,memory_order_relaxed);
     if (f->phase == ESTABLISHED) atomic_fetch_sub_explicit(&t->established, 1, memory_order_relaxed);
     if (f->phase == CLOSING) atomic_fetch_sub_explicit(&t->closing, 1, memory_order_relaxed);
     atomic_fetch_sub_explicit(&t->active, 1, memory_order_relaxed);
@@ -195,6 +226,25 @@ static struct tg_tcp_result issue(uint32_t events, bool strict)
     return (struct tg_tcp_result){.events = events, .block = strict};
 }
 
+/* Only use this once a distinct inbound SYN admission is known. If the
+ * flow-set lock itself failed we cannot distinguish retransmits and report
+ * that failure in the global resource counter instead. */
+static struct tg_tcp_result admission_miss(const struct tg_tcp_policy *p,bool inbound)
+{
+    struct tg_tcp_result r=issue(TG_TCP_RESOURCE,p->strict);
+    if (inbound)
+        for (unsigned i=0;i<TG_DEF_SCOPES;++i) {
+            uint8_t bit=(uint8_t)(1u<<i);
+            bool configured[TG_QUOTA_KINDS]={p->new_rate[i]!=0,p->concurrent[i]!=0,p->half_open[i]!=0};
+            for (unsigned k=0;k<TG_QUOTA_KINDS;++k)
+                if (configured[k]) {
+                    r.quota[k].checked|=bit;
+                    r.quota[k].miss|=bit;
+                }
+        }
+    return r;
+}
+
 static struct tg_tcp_result admit(struct tg_tcp_table *t, struct flow *f,
                                   struct key key, bool from_lo, unsigned owner,
                                   bool inbound, const struct tg_def_packet *pkt,
@@ -205,28 +255,39 @@ static struct tg_tcp_result admit(struct tg_tcp_table *t, struct flow *f,
     struct quota *q[TG_DEF_SCOPES] = {0};
     struct tg_tcp_result r = {0};
     if (inbound) {
-        if (!take_lock(&o->lock)) return issue(TG_TCP_RESOURCE, p->strict);
+        if (!take_lock(&o->lock)) return admission_miss(p,inbound);
         q[TG_DEF_OBJECT] = &o->object;
-        if (p->new_rate[TG_DEF_SRC] || p->concurrent[TG_DEF_SRC])
+        if (p->new_rate[TG_DEF_SRC] || p->concurrent[TG_DEF_SRC] || p->half_open[TG_DEF_SRC])
             q[TG_DEF_SRC] = ip_quota(o->src, pkt->src, t->seed, p->new_rate[TG_DEF_SRC], now);
-        if (p->new_rate[TG_DEF_DST] || p->concurrent[TG_DEF_DST])
+        if (p->new_rate[TG_DEF_DST] || p->concurrent[TG_DEF_DST] || p->half_open[TG_DEF_DST])
             q[TG_DEF_DST] = ip_quota(o->dst, pkt->dst, t->seed, p->new_rate[TG_DEF_DST], now);
 
         /* Independent quotas account attempted admissions, even if a
          * different quota rejects the same candidate. */
         for (unsigned i = 0; i < TG_DEF_SCOPES; ++i) {
-            if (!p->new_rate[i] && !p->concurrent[i]) continue;
+            uint8_t bit=(uint8_t)(1u<<i);
+            bool configured[TG_QUOTA_KINDS]={p->new_rate[i]!=0,p->concurrent[i]!=0,p->half_open[i]!=0};
+            if (!configured[0] && !configured[1] && !configured[2]) continue;
+            for (unsigned k=0;k<TG_QUOTA_KINDS;++k)
+                if (configured[k]) {
+                    r.quota[k].checked |= bit;
+                    if (!q[i]) r.quota[k].miss |= bit;
+                }
             if (!q[i]) {
                 r.events |= TG_TCP_RESOURCE;
                 if (p->strict) r.block = true;
                 continue;
             }
             if (p->new_rate[i] && !token_bucket_allow(&q[i]->rate, now)) {
-                r.events |= TG_TCP_RATE;
+                r.events |= TG_TCP_RATE; r.quota[TG_QUOTA_NEW].exceeded |= bit;
                 r.block = true;
             }
             if (p->concurrent[i] && q[i]->active >= p->concurrent[i]) {
-                r.events |= TG_TCP_CONCURRENT;
+                r.events |= TG_TCP_CONCURRENT; r.quota[TG_QUOTA_CONCURRENT].exceeded |= bit;
+                r.block = true;
+            }
+            if (p->half_open[i] && q[i]->pending >= p->half_open[i]) {
+                r.events |= TG_TCP_HALF_OPEN; r.quota[TG_QUOTA_HALF_OPEN].exceeded |= bit;
                 r.block = true;
             }
         }
@@ -239,6 +300,11 @@ static struct tg_tcp_result admit(struct tg_tcp_table *t, struct flow *f,
         ++o->object.active;
         if (q[TG_DEF_SRC]) ++q[TG_DEF_SRC]->active;
         if (q[TG_DEF_DST]) ++q[TG_DEF_DST]->active;
+        if (pending_enabled(p)) {
+            ++o->object.pending;
+            if (q[TG_DEF_SRC]) ++q[TG_DEF_SRC]->pending;
+            if (q[TG_DEF_DST]) ++q[TG_DEF_DST]->pending;
+        }
         unlock(&o->lock);
     }
     *f = (struct flow){.key = key, .created = now, .last = now,
@@ -247,6 +313,7 @@ static struct tg_tcp_result admit(struct tg_tcp_table *t, struct flow *f,
                       .initiator_lo = from_lo, .inbound = inbound,
                       .src = q[TG_DEF_SRC], .dst = q[TG_DEF_DST]};
     atomic_fetch_add_explicit(&t->active, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&t->half_open,1,memory_order_relaxed);
     r.events |= TG_TCP_NEW;
     return r;
 }
@@ -293,6 +360,7 @@ static struct tg_tcp_result in_flow(struct tg_tcp_table *t, struct flow *f,
                 return issue(TG_TCP_INVALID, false);
             atomic_fetch_sub_explicit(&t->established, 1, memory_order_relaxed);
         }
+        if (opening(f) && !complete_pending(t,f)) return issue(TG_TCP_RESOURCE,strict);
         f->phase = CLOSING;
         f->closing_since = now > f->last ? now : f->last;
         atomic_fetch_add_explicit(&t->closing, 1, memory_order_relaxed);
@@ -303,6 +371,7 @@ static struct tg_tcp_result in_flow(struct tg_tcp_table *t, struct flow *f,
             !ack_in(p->tcp_ack, f->server_seq, f->server_payload) ||
             p->tcp_seq != f->client_ack)
             return issue(TG_TCP_INVALID, strict);
+        if (!complete_pending(t,f)) return issue(TG_TCP_RESOURCE,strict);
         f->phase = ESTABLISHED;
         f->expect_client = f->client_ack;
         f->expect_server = p->tcp_ack;
@@ -381,7 +450,7 @@ struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *t,
         }
     }
     r = free ? admit(t, free, key, from_lo, owner, dst >= 0, p, now, enforce) :
-               issue(TG_TCP_RESOURCE, strict);
+               admission_miss(&t->cfg->object[owner].tcp,dst>=0);
 done:
     unlock(&set->lock);
     return r;
@@ -408,6 +477,7 @@ struct tg_tcp_stats tg_tcp_snapshot(const struct tg_tcp_table *t)
         .active = atomic_load_explicit(&t->active, memory_order_relaxed),
         .established = atomic_load_explicit(&t->established, memory_order_relaxed),
         .closing = atomic_load_explicit(&t->closing, memory_order_relaxed),
+        .half_open = atomic_load_explicit(&t->half_open,memory_order_relaxed),
         .expired = atomic_load_explicit(&t->expired, memory_order_relaxed)
     };
 }

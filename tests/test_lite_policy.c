@@ -1,4 +1,5 @@
 #include "app/lite_policy.h"
+#include "security/rule_telemetry.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,9 +76,38 @@ static void exercise(bool enforce)
     CHECK(tg_frame_process(&p,&f)==-1 && p.rejected==1 && p.forwarded==sends);
     free(policy.sessions);
 }
+static void quota_telemetry(bool enforce)
+{
+    init(enforce);
+    /* Remove packet limits to exercise stateful admission independently. */
+    cfg.object[0].count=0;
+    cfg.object[0].tcp.half_open[TG_DEF_OBJECT]=1;
+    cfg.object[0].tcp.concurrent[TG_DEF_SRC]=1;
+    CHECK(!tg_tcp_init(policy.sessions,&cfg,42,1));
+    uint8_t data[74];
+    frame(data,6);
+    struct tg_frame_view f={data,sizeof data,sizeof data,1};
+    CHECK(inspect(&policy,&f)==TG_FRAME_PASS);
+    CHECK(inspect(&policy,&f)==TG_FRAME_PASS); /* same SYN is not a new admission */
+    data[35]++;
+    CHECK(inspect(&policy,&f)==TG_FRAME_DROP);
+    struct tg_def_interval sample={0}, merged={0};
+    tg_rule_snapshot(&worker,&sample);
+    tg_rule_merge(&merged,&sample);
+    tg_rule_merge(&merged,&sample);
+    CHECK(sample.tcp[0][TG_QUOTA_HALF_OPEN][TG_DEF_OBJECT].matched==2);
+    CHECK(sample.tcp[0][TG_QUOTA_HALF_OPEN][TG_DEF_OBJECT].exceeded==1);
+    CHECK(merged.tcp[0][TG_QUOTA_CONCURRENT][TG_DEF_SRC].matched==4);
+    CHECK(merged.tcp[0][TG_QUOTA_CONCURRENT][TG_DEF_SRC].exceeded==2);
+    CHECK(worker.interval.tcp[0][TG_QUOTA_HALF_OPEN][TG_DEF_OBJECT].matched==0);
+    CHECK(tg_tcp_snapshot(policy.sessions).half_open==(enforce?1:2));
+    free(policy.sessions);
+}
 int main(void)
 {
     exercise(false);
     exercise(true);
+    quota_telemetry(false);
+    quota_telemetry(true);
     return 0;
 }

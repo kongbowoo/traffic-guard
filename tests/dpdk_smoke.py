@@ -261,8 +261,9 @@ def test_tcp_sessions(root, mode, multi=False):
             write(root/f"in{port}{q}", inputs[port,q])
             vdev += f",rx_pcap=in{port}{q},tx_pcap=out{port}{q}"
         args += ["--vdev", vdev]
-    web_policy(root, lanes, [], dict(mode="strict", syn=3, idle=30, close=30, new={},
-                                     concurrent={"object": 2 if multi else 1}),
+    web_policy(root, lanes, [], dict(mode="strict", syn=30 if multi else 3, idle=30, close=30, new={},
+                                     concurrent={} if multi else {"object":1},
+                                     half_open={"object":2} if multi else {}),
                acl=[dict(action="deny",cidr="198.51.100.3")])
     args += ["--", "--port", "net_pcap0", "--peer", "net_pcap1", "--mode", "inline",
              "--queues", str(queues), "--allow-remote", "--defense-policy", "policy",
@@ -312,8 +313,10 @@ def test_tcp_sessions(root, mode, multi=False):
                 assert f"policy_drop={2-count}" in next(
                     l for l in log.splitlines() if l.startswith(f"FINAL DEFENSE port=net_pcap{1-port} q={q} "))
         # A strict resource failure may reject an admission under contention;
-        # the shared concurrency limit must never be oversubscribed.
+        # the shared half-open limit must never be oversubscribed.
         assert 1 <= sent <= 2, sent
+        table=next(line for line in reversed(log.splitlines()) if line.startswith("TCP_TABLE "))
+        assert f"half_open={sent}" in table, table
 
 
 for mode,multi in [("monitor",False),("enforce",False),("enforce",True)]:

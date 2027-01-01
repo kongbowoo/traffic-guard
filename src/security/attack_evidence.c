@@ -1,6 +1,6 @@
 #include "security/attack_evidence.h"
 #include <string.h>
-#define HAS(p,c) ((p)->categories & (UINT32_C(1) << (c)))
+#define HAS(p,c) ((p)->categories & (UINT64_C(1) << (c)))
 
 enum tg_attack_feature tg_attack_feature(const struct tg_def_packet *p)
 {
@@ -9,7 +9,7 @@ enum tg_attack_feature tg_attack_feature(const struct tg_def_packet *p)
     if (HAS(p,TG_DEF_SYN)) return TG_AF_TCP_SYN;
     if (HAS(p,TG_DEF_SYN_ACK)) return TG_AF_TCP_SYN_ACK;
     if (HAS(p,TG_DEF_TCP))
-        return HAS(p,TG_DEF_ACK) && p->tcp_valid && !p->tcp_payload ?
+        return HAS(p,TG_DEF_TCP_ACK_ONLY) ?
             TG_AF_TCP_ACK_ONLY : TG_AF_TCP_OTHER;
     if (HAS(p,TG_DEF_UDP_FRAG)) return TG_AF_UDP_FRAG;
     if (HAS(p,TG_DEF_DNS_QUERY)) return TG_AF_DNS_QUERY;

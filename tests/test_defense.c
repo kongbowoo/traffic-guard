@@ -91,6 +91,27 @@ static void classifier(void)
     CHECK(tg_def_classify(b, 74, 74, &p) && (p.categories & CAT(TG_DEF_OTHER)));
 }
 
+static void tcp_specialty_flags(void)
+{
+    CHECK(load("object svc 198.51.100.2/32\nlimit svc tcp_rst object pps 1\nlimit svc tcp_fin object pps 1\n"
+               "limit svc tcp_psh_ack object pps 1\nlimit svc tcp_ack_only object pps 1\n")==0);
+    CHECK(tg_def_worker_init(&w[0],&cfg,0,1,7,0)==0);
+    uint8_t b[160];struct tg_def_packet p;
+    const unsigned flags[]={0x14,0x11,0x18,0x10};
+    for (unsigned i=0;i<4;++i) {
+        frame(b,6);b[17]=40;b[46]=0x50;b[47]=(uint8_t)flags[i];
+        CHECK(tg_def_classify(b,54,54,&p));
+        CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+        CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+        CHECK(w[0].stats[i].matched==2 && w[0].stats[i].exceeded==1);
+    }
+    frame(b,6);b[46]=0x50;b[47]=0x10;
+    CHECK(tg_def_classify(b,74,74,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL)); /* ACK with data */
+    CHECK(w[0].stats[3].matched==2);
+    b[47]=0x05;CHECK(tg_def_classify(b,74,74,&p) && !tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(w[0].stats[0].matched==2 && w[0].stats[1].matched==2);
+}
+
 static void protocol_discard(void)
 {
     uint8_t b[160];
@@ -405,6 +426,7 @@ static void service_objects(void)
 int main(void)
 {
     classifier();
+    tcp_specialty_flags();
     application_policies();
     protocol_discard();
     policies();

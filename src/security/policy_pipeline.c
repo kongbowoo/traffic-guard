@@ -18,6 +18,21 @@ struct tg_policy_decision tg_policy_inspect(struct tg_def_worker *w,
     if (sessions && !denied && (!d.hit || !enforce)) {
         d.tcp_checked=true;
         d.tcp=tg_tcp_process(sessions,p,now_ns,enforce);
+        /* Only inbound new-flow admissions return quota results; reverse
+         * packets and existing-flow retransmissions are not quota matches. */
+        if (d.object>=0 && (d.tcp.quota[TG_QUOTA_NEW].checked ||
+            d.tcp.quota[TG_QUOTA_CONCURRENT].checked || d.tcp.quota[TG_QUOTA_HALF_OPEN].checked))
+            for (unsigned k=0;k<TG_QUOTA_KINDS;++k)
+                for (unsigned scope=0;scope<TG_DEF_SCOPES;++scope) {
+                    unsigned bit=1u<<scope;
+                    const struct tg_tcp_quota_result *q=&d.tcp.quota[k];
+                    if (q->checked & bit) {
+                        struct tg_def_rule_stats *r=&w->interval.tcp[d.object][k][scope];
+                        ++r->matched;
+                        r->exceeded+=!!(q->exceeded & bit);
+                        r->state_miss+=!!(q->miss & bit);
+                    }
+                }
         d.hit |= d.tcp.block;
         d.state_miss |= !!(d.tcp.events & TG_TCP_RESOURCE);
     }
