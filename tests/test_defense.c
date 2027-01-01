@@ -1,4 +1,5 @@
 #include "security/defense.h"
+#include "security/rule_telemetry.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -410,6 +411,22 @@ int main(void)
     access_lists();
     hot_policy();
     service_objects();
+    static struct tg_def_interval snapshot, sum;
+    CHECK(load("object x 192.0.2.2/32\nlimit x syn object pps 1\ndiscard x tcp_malformed\n")==0);
+    CHECK(tg_def_worker_init(&w[0],&cfg,0,1,3,0)==0);
+    struct tg_def_packet p={.dst=0xc0000202,.categories=CAT(TG_DEF_SYN),.ip_bytes=40};
+    CHECK(!tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    p.categories=CAT(TG_DEF_TCP_MALFORMED);
+    CHECK(tg_def_evaluate(&w[0],&p,0,NULL,NULL));
+    tg_rule_snapshot(&w[0],&snapshot);
+    CHECK(snapshot.rate[0].matched==2 && snapshot.rate[0].exceeded==1 &&
+          snapshot.discard[0][TG_DEF_TCP_MALFORMED]==1);
+    tg_rule_merge(&sum,&snapshot);
+    CHECK(sum.rate[0].matched==2);
+    tg_rule_snapshot(&w[0],&snapshot);
+    CHECK(!snapshot.rate[0].matched && !snapshot.discard[0][TG_DEF_TCP_MALFORMED]);
+    CHECK(w[0].stats[0].matched==2);
     puts("defense classification, scope, split rate, byte budget, ACL and exhaustion: PASS");
     return 0;
 }

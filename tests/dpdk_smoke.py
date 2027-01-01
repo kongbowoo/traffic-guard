@@ -463,11 +463,21 @@ def test_live_policy(root):
                     time.sleep(.1)
                 raise AssertionError((active,requested,state,releases.status(root)))
             def observe(denied,protocol=False):
-                for _ in range(8):
-                    _,rows=monitor.parse(sock.recv(16384))
-                    r=rows[0]
-                    if r[5]>0 and r[7]==(r[5] if denied else 0) and r[8]==0 and r[14]["protocol_hits"]==(r[5] if protocol else 0):return
-                raise AssertionError(("unexpected rule behavior",rows))
+                found=rule_found=False
+                rows=[]
+                for _ in range(20):
+                    raw=sock.recv(65536)
+                    if raw.startswith(b"TGR1 "):
+                        if protocol:
+                            import specialty_stats
+                            _,revision,mode,counters=specialty_stats.parse(raw)
+                            rule_found |= revision==5 and mode=="monitor" and counters.get("d:0:tcp_malformed",[0])[0]>0
+                    else:
+                        _,rows=monitor.parse(raw)
+                        r=rows[0]
+                        found |= r[5]>0 and r[7]==(r[5] if denied else 0) and r[8]==0 and r[14]["protocol_hits"]==(r[5] if protocol else 0)
+                    if found and (rule_found or not protocol):return
+                raise AssertionError(("unexpected rule behavior",rows,rule_found))
             try:
                 wait_status(1,1,"applied");observe(False)
                 with storage.connect(root) as c:
@@ -491,7 +501,7 @@ def test_live_policy(root):
                 with storage.connect(root) as c:
                     item["cidr"]="192.0.2.2"
                     item["policy"]["acl"][0]["action"]="allow"
-                    item["policy"]["discard"]=["tcp_malformed"]
+                    item["policy"]["specialty"]=[dict(attack="tcp.flag_anomaly",method="malformed_drop",detector="protocol_validation")]
                     defense.change(c,dict(kind="objects",op="save",revision=3,item=item))
                     releases.change(c,dict(op="publish",revision=4,draft=4,lanes=1,reason="protocol discard"),"admin")
                 releases.publish(root)

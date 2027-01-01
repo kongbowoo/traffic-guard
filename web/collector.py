@@ -9,6 +9,7 @@ from contextlib import closing
 
 import storage
 import monitor
+import specialty_stats
 import hoststats
 import audit
 from policy import Policy
@@ -37,6 +38,7 @@ def prune(c):
     monitor.prune(c,now,days)
     hoststats.prune(c,now)
     audit.prune(c,now)
+    c.execute("DELETE FROM rule_windows WHERE t<?",(now-specialty_stats.RETENTION,))
 
 
 def spool(data):
@@ -44,6 +46,7 @@ def spool(data):
     q.execute("PRAGMA journal_mode=WAL")
     q.execute("CREATE TABLE IF NOT EXISTS pending(t INTEGER PRIMARY KEY, payload TEXT)")
     q.execute("CREATE TABLE IF NOT EXISTS pending_objects(t INTEGER PRIMARY KEY,payload TEXT)")
+    q.execute("CREATE TABLE IF NOT EXISTS pending_rules(t INTEGER,revision INTEGER,mode TEXT,payload BLOB,PRIMARY KEY(t,revision,mode))")
     return q
 
 
@@ -89,6 +92,25 @@ def flush_objects(data,q):
     return True
 
 
+def enqueue_rules(q,t,rev,mode,rows):
+    with q:
+        q.execute("INSERT OR IGNORE INTO pending_rules VALUES(?,?,?,?)",
+                  (t,rev,mode,zlib.compress(json.dumps(rows,separators=(",",":")).encode(),1)))
+        q.execute("DELETE FROM pending_rules WHERE t<?",(t-specialty_stats.RETENTION,))
+
+def flush_rules(data,q):
+    batch=q.execute("SELECT t,revision,mode,payload FROM pending_rules ORDER BY t LIMIT 60").fetchall()
+    if not batch:return False
+    with storage.connect(data) as c:
+        for t,rev,mode,payload in batch:
+            if t>=time.time()-specialty_stats.RETENTION:
+                c.execute("INSERT INTO rule_windows VALUES(?,?,?,?) ON CONFLICT(t,revision,mode) DO NOTHING",
+                          (t,rev,mode,zlib.decompress(payload).decode()))
+    with q:
+        q.executemany("DELETE FROM pending_rules WHERE t=? AND revision=? AND mode=?",[r[:3] for r in batch])
+    return True
+
+
 def writer(data):
     deadline = resource_deadline = 0
     sampler = hoststats.Sampler()
@@ -105,7 +127,8 @@ def writer(data):
                         hoststats.append(c,sampler.sample(data))
                 node=flush(data,q)
                 objects=flush_objects(data,q)
-                if not node and not objects:
+                rules=flush_rules(data,q)
+                if not node and not objects and not rules:
                     time.sleep(.2)
             except storage.ERRORS as error:
                 print("Storage unavailable; retrying:",error,flush=True)
@@ -157,7 +180,9 @@ def serve(data):
                 raw=listener.recv(MAX_DATAGRAM+1)
                 if len(raw)>MAX_DATAGRAM:
                     continue
-                if raw.startswith((b"TG2 ",b"TG3 ",b"TG4 ",b"TG5 ")):
+                if raw.startswith(b"TGR1 "):
+                    enqueue_rules(q,*specialty_stats.parse(raw))
+                elif raw.startswith((b"TG2 ",b"TG3 ",b"TG4 ",b"TG5 ")):
                     t,rows=monitor.parse(raw)
                     enqueue_objects(q,t,rows)
                 else:

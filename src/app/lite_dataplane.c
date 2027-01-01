@@ -1,5 +1,6 @@
 #include "app/lite_dataplane.h"
 #include "app/lite_policy.h"
+#include "security/rule_telemetry.h"
 #include "app/packet_socket.h"
 #include "app/stats_collector.h"
 #include "display/renderer.h"
@@ -254,6 +255,11 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
         }
         if (c.now>=next) {
             publish_objects(&c.policy,object_path,&sample_start);
+            if (object_path && c.policy.worker) {
+                struct tg_def_interval rules;
+                tg_rule_snapshot(c.policy.worker,&rules);
+                tg_rule_publish(object_path,c.policy.worker->config,live.applied,c.policy.enforce,time(NULL),&rules);
+            }
             if (live.path) {
                 refresh_live(&live,c.policy.worker,c.now);
                 (void)tg_def_write_status(live.status,live.applied,live.requested,1,live.state);

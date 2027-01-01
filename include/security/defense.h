@@ -86,6 +86,11 @@ struct tg_def_config {
 struct tg_def_rule_stats {
     uint64_t matched, exceeded, state_miss;
 };
+/* Per-generation interval counters, written only by the owning RX lane. */
+struct tg_def_interval {
+    struct tg_def_rule_stats rate[TG_DEF_RULES];
+    uint64_t discard[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
+};
 struct tg_def_entry {
     uint32_t ip;
     uint16_t rule;
@@ -97,6 +102,7 @@ struct tg_def_worker {
     struct token_bucket object_buckets[TG_DEF_RULES];
     uint64_t lane_rate[TG_DEF_RULES];
     struct tg_def_rule_stats stats[TG_DEF_RULES];
+    struct tg_def_interval interval;
     uint64_t acl_matches[TG_DEF_ACL_RULES];
     uint64_t discard_matches[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
     struct tg_def_entry entries[TG_DEF_SETS][TG_DEF_WAYS];

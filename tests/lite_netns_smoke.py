@@ -196,16 +196,20 @@ try:
             udp=run(right,sys.executable,"-u","-c",UDP_SERVER,"1")
             ready(udp,"UDP READY"); ns(left,sys.executable,"-c",UDP_CLIENT,"enforce")
             assert udp.wait(timeout=5)==0
-            found=False
-            until=time.monotonic()+5
-            while time.monotonic()<until and not found:
+            found=rule_found=False
+            until=time.monotonic()+8
+            while time.monotonic()<until and not (found and rule_found):
                 lines=metrics.recv(16384).decode("ascii").splitlines()
+                if lines[0].startswith("TGR1 "):
+                    if lines[0].split()[2:]==["2","enforce"]:
+                        rule_found |= any(x.startswith("d 0 dns_short ") and int(x.split()[-1])>0 for x in lines[1:])
+                    continue
                 assert lines[0].split()[0]=="TG5"
                 for line in lines[1:]:
                     fields=line.split()
                     if fields[0]=="dns" and int(fields[5]) and int(fields[11]):
                         found=True
-            assert found,"missing real Lite protocol-drop telemetry"
+            assert found and rule_found,"missing real Lite protocol-drop or generation-bound rule telemetry"
             # A malformed or incompatible candidate must leave generation 2 intact.
             publish(live,3,base.replace("udp 53 53","udp 54 54"))
             wait_status(status,2,3,"restart_required")

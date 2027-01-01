@@ -90,8 +90,67 @@ const defenseView = (() => {
     sip:'仅 5060 端口特征，无 SIP 会话认证。'
   }
   const protocolTabs={all:'全部策略',...Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.title]))}
+  let attackRegistry=[],specialtyRules=[]
+  const attackGroup=id=>({ip:'general',ipv6:'general',arp:'general',tls:'https',http2:'http',api:'http',agent:'http',llm:'http'})[id.split('.')[0]]||id.split('.')[0]
+  const methodFor=r=>attackRegistry.find(a=>a.id===r.attack)?.methods.find(m=>m.id===r.method)
+  const spKey=r=>[r.attack,r.method,r.scope||''].join('/')
+  const spLabel=r=>[r.attack,methodFor(r)?.name||r.method,r.detector,r.scope?scopes[r.scope]+' '+r.rate+' '+units[methodFor(r)?.unit]:'丢弃'].join(' · ')
+  function renderSpecialty(){
+    const rows=el('sp-rules');rows.replaceChildren()
+    const visible=specialtyRules.filter(r=>protocol==='all'||attackGroup(r.attack)===protocol)
+    for(const r of visible){
+      const row=create('div',undefined,'d-line');row.append(create('span',spLabel(r)))
+      if(admin){const b=create('button','删除','secondary');b.type='button';b.onclick=()=>{specialtyRules=specialtyRules.filter(x=>x!==r);setDirty();showProtocol(protocol)};row.append(b)}
+      rows.append(row)
+    }
+    el('sp-count').textContent=visible.length+' 条'
+  }
+  function specialtyMethods(){
+    const a=attackRegistry.find(x=>x.id===el('sp-attack').value)
+    const node=el('sp-method'),prev=node.value
+    node.replaceChildren()
+    for(const m of a?.methods||[])node.add(new Option(m.name+' · '+(m.status==='available'?'可配置':'规划'),m.id))
+    if([...node.options].some(o=>o.value===prev))node.value=prev
+    specialtyDetails()
+  }
+  function specialtyDetails(){
+    const m=methodFor({attack:el('sp-attack').value,method:el('sp-method').value})
+    const scope=el('sp-scope');scope.replaceChildren()
+    for(const x of m?.scopes||[])scope.add(new Option(scopes[x],x))
+    const usable=m?.status==='available'
+    scope.disabled=!admin||!usable||!m.unit
+    el('sp-rate').disabled=scope.disabled
+    el('sp-add').disabled=!admin||!usable
+    el('sp-detail').textContent=m?(usable?m.detector+' · '+selectors[m.selector]+' · '+(m.unit?units[m.unit]:'丢弃')+' · '+m.note:'算法尚未实现，不允许发布。'):'本协议无专项攻击类型。'
+  }
+  function specialtyPicker(){
+    const a=el('sp-attack'),old=a.value
+    const items=attackRegistry.filter(x=>protocol==='all'||attackGroup(x.id)===protocol)
+    a.replaceChildren()
+    for(const x of items)a.add(new Option(x.id+' · '+({available:'可配置',partial:'部分可配置',planned:'规划'})[x.status],x.id))
+    if(items.some(x=>x.id===old))a.value=old
+    el('specialty').hidden=!items.length
+    specialtyMethods()
+    renderSpecialty()
+  }
+  el('sp-attack').onchange=specialtyMethods
+  el('sp-method').onchange=specialtyDetails
+  el('sp-add').onclick=()=>{
+    const rule={attack:el('sp-attack').value,method:el('sp-method').value}
+    const m=methodFor(rule)
+    if(m?.status!=='available')return
+    rule.detector=m.detector
+    if(m.unit){
+      const raw=el('sp-rate').value
+      if(!/^[0-9]+$/.test(raw)||!Number.isSafeInteger(Number(raw))||Number(raw)<1)return notice('请输入正整数阈值')
+      rule.scope=el('sp-scope').value;rule.rate=Number(raw)
+    }
+    if(specialtyRules.some(r=>spKey(r)===spKey(rule)))return notice('专项规则已存在')
+    specialtyRules.push(rule);el('sp-rate').value='';setDirty();showProtocol(protocol)
+  }
   function showProtocol(key){
     protocol=key
+    specialtyPicker()
     const permits=s=>key==='all'||groupBySelector[s]===key
     el('group-title').textContent=key==='all'?'全部防护策略':groups[key].title+' 防护策略'
     el('group-desc').textContent=key==='all'?'选择协议查看并配置对应策略。所有协议修改统一保存和发布，未配置的规则不会自动启用。':groups[key].note
@@ -101,7 +160,7 @@ const defenseView = (() => {
       const count=[...el('limits').children].filter(r=>g==='all'||groupBySelector[r.readRule().selector]===g).length+
         [...el('discards').querySelectorAll('input:checked')].filter(cb=>g==='all'||groupBySelector[cb.value]===g).length+
         ((g==='all'||g==='general')?el('acl').childElementCount:0)+
-        ((g==='all'||g==='tcp')&&el('tcp').checked?1:0)
+        ((g==='all'||g==='tcp')&&el('tcp').checked?1:0)+specialtyRules.filter(r=>g==='all'||attackGroup(r.attack)===g).length
       b.querySelector('small').textContent=count
     }
     el('acl-group').hidden=key!=='all'&&key!=='general'
@@ -119,7 +178,7 @@ const defenseView = (() => {
     el('module-config').hidden=key==='all'
     if(key!=='all'){
       const total=rows.filter(r=>!r.hidden).length+applicable.filter(s=>el('discards').querySelector('[value="'+s+'"]').checked).length+
-        (key==='general'?el('acl').childElementCount:0)+(key==='tcp'&&el('tcp').checked?1:0)
+        (key==='general'?el('acl').childElementCount:0)+(key==='tcp'&&el('tcp').checked?1:0)+specialtyRules.filter(r=>attackGroup(r.attack)===key).length
       el('module-count').textContent=total+' 项已配置'
       el('module-copy').hidden=!admin
       el('module-copy').disabled=!total
@@ -177,7 +236,7 @@ const defenseView = (() => {
   function updateOverview(){
     const p=readPolicy(), root=el('overview-cards')
     root.replaceChildren()
-    for(const [label,value] of [['源 IP 名单',p.acl.length+' 条'],['流量限速',p.limits.length+' 条'],['协议丢弃',p.discard.length+' 项'],['TCP 会话检测',p.tcp?'已配置':'未配置']]){
+    for(const [label,value] of [['源 IP 名单',p.acl.length+' 条'],['流量限速',p.limits.length+' 条'],['协议丢弃',p.discard.length+' 项'],['TCP 会话检测',p.tcp?'已配置':'未配置'],['专项规则',(p.specialty||[]).length+' 条']]){
       const box=create('div',label);TGIcons.metric(box,label);box.append(create('b',value));root.append(box)
     }
   }
@@ -300,9 +359,11 @@ const defenseView = (() => {
     const serial=++telemetrySerial
     if(!telemetryActive||!catalog||!objects())return
     try{
-      const r=await api('defense/object-status',{})
+      const obj=selected
+      const [r,sp]=await Promise.all([api('defense/object-status',{}),obj?api('defense/specialty-stats',{object:'obj_'+obj}).catch(()=>null):null])
       if(!telemetryActive||serial!==telemetrySerial||!objects())return
       telemetry=r.revision===catalog.revision?r:null
+      if(obj===selected)renderSpecialtyStats(sp)
     }catch(e){
       if(serial!==telemetrySerial)return
       telemetry=null
@@ -310,6 +371,25 @@ const defenseView = (() => {
     if(telemetryActive&&objects()&&serial===telemetrySerial){
       updateStatusUI()
       telemetryTimer=setTimeout(pollTelemetry,5000)
+    }
+  }
+  function renderSpecialtyStats(report){
+    const root=el('sp-stats');root.replaceChildren()
+    if(!objects()||!selected)return
+    root.append(create('h3','已发布专项规则 · 最近 15 分钟'))
+    if(!report?.revision||!Object.keys(report.modes).length){
+      root.append(create('p','暂无在线版本采样','d-help'));return
+    }
+    for(const [mode,r] of Object.entries(report.modes)){
+      root.append(create('p','版本 '+report.revision+' · '+modeLabels[mode]+' · '+r.samples+' 个采样窗口','d-help'))
+      if(!r.rules.length){root.append(create('p','未发布专项规则','d-help'));continue}
+      const counts=([a,b,c])=>[a,b,c].map(x=>x==null?'—':fmt(x)).join(' / ')
+      root.append(create('p','命中 / 超限或丢弃判决 / 状态不足（非唯一报文数）','d-help'))
+      for(const [label,groups] of [['攻击类型',r.attacks],['防御方法',r.methods]]){
+        root.append(create('strong',label))
+        for(const [name,v] of Object.entries(groups))root.append(create('div',name+' · '+counts(v)))
+      }
+      for(const x of r.rules)root.append(create('div',x.attack+' · '+x.method+' · '+x.rule+' · '+counts([x.matched,x.exceeded,x.state_miss])))
     }
   }
   function startTelemetry(){telemetryActive=true;telemetry=null;updateStatusUI();pollTelemetry()}
@@ -419,6 +499,7 @@ const defenseView = (() => {
     showProtocol(protocol)
   }
   function putPolicy(policy){
+    specialtyRules=structuredClone(policy.specialty||[])
     for(const cb of el('discards').querySelectorAll('input'))cb.checked=(policy.discard||[]).includes(cb.value)
     countDiscards()
     el('acl').replaceChildren()
@@ -444,7 +525,7 @@ const defenseView = (() => {
         if(input.value!=='')tcp[k][scope]=input.valueAsNumber
       }
     }
-    return {acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp,discard:[...el('discards').querySelectorAll('input:checked')].map(cb=>cb.value)}
+    return {...(specialtyRules.length?{specialty:structuredClone(specialtyRules)}:{}),acl:[...el('acl').children].map(x=>x.readRule()),limits,tcp,discard:[...el('discards').querySelectorAll('input:checked')].map(cb=>cb.value)}
   }
   function updateCatalog(data){
     catalog=data
@@ -457,7 +538,7 @@ const defenseView = (() => {
     if(telemetryActive&&objects())pollTelemetry()
   }
   function edit(record,policy=blank()){
-    selected=record?.id||'';sourceTemplate=null;eventContext=null;el('event-context').hidden=true
+    selected=record?.id||'';renderSpecialtyStats(null);sourceTemplate=null;eventContext=null;el('event-context').hidden=true
     for(const k of ['objects','templates'])el(k).setAttribute('aria-pressed',String(kind===k))
     el('search').placeholder=objects()?'搜索名称或地址':'搜索模板'
     TGIcons.setLabel(el('add'),'新建'+type())
@@ -522,7 +603,8 @@ const defenseView = (() => {
   }
   function load(context){
     return perform(async()=>{
-      catalog=await api('defense',{})
+      const [data,registry]=await Promise.all([api('defense',{}),api('defense/attack-catalog',{})])
+      catalog=data;attackRegistry=registry.attacks
       admin=state.user.role==='admin'
       if(context){
         const match=catalog.objects.find(x=>'obj_'+x.id===context.id&&x.cidr===context.cidr)
@@ -552,7 +634,7 @@ const defenseView = (() => {
   el('tcp').onchange=showSession
   el('mode').onchange=showSession
   editor.oninput=e=>{
-    if(!e.target.closest('#d-apply'))setDirty()
+    if(!e.target.closest('#d-apply,#d-sp-picker'))setDirty()
   }
   el('reset').onclick=()=>{if(canLeave())edit(current())}
   el('source').onchange=()=>{el('apply-btn').disabled=!el('source').value}
@@ -575,12 +657,16 @@ const defenseView = (() => {
       if(local.tcp && incoming.tcp){
         for(const k in quotas)local.tcp[k]={...incoming.tcp[k],...local.tcp[k]}
       }else local.tcp??=incoming.tcp
+      const special=new Map((local.specialty||[]).map(r=>[spKey(r),r]))
+      for(const r of incoming.specialty||[])if(!special.has(spKey(r)))special.set(spKey(r),r)
+      if(special.size)local.specialty=[...special.values()]
       incoming=local
     }
     const flatten=p=>{
       const rows=new Map()
       for(const r of p.acl)rows.set('源 IP · '+aclKey(r),actions[r.action])
       for(const r of p.limits)rows.set([selectors[r.selector],scopes[r.scope],units[r.unit]].join(' · '),String(r.rate))
+      for(const r of p.specialty||[])rows.set('专项 · '+spKey(r),spLabel(r))
       for(const key of p.discard||[])rows.set('丢弃 · '+discards[key],'启用')
       if(p.tcp){
         rows.set('TCP 会话检测',[p.tcp.mode==='strict'?'严格':'宽松','半开 '+p.tcp.syn+'s','空闲 '+p.tcp.idle+'s','关闭 '+p.tcp.close+'s'].join(' / '))
@@ -659,8 +745,8 @@ const defenseView = (() => {
   el('copy').onclick=()=>copyPolicy('all')
   el('module-copy').onclick=()=>copyPolicy(protocol)
   function copyPolicy(group){
-    const {acl,limits,tcp,discard}=readPolicy()
-    if(!acl.length&&!limits.length&&!tcp&&!discard.length)return notice('请先配置策略')
+    const {acl,limits,tcp,discard,specialty=[]}=readPolicy()
+    if(!acl.length&&!limits.length&&!tcp&&!discard.length&&!specialty.length)return notice('请先配置策略')
     const choices=el('choices')
     choices.replaceChildren()
     function choice(index,summary,selected){
@@ -675,6 +761,7 @@ const defenseView = (() => {
     acl.forEach((r,i)=>choice('acl-'+i,actions[r.action]+' · '+r.cidr,group==='all'||group==='general'))
     limits.forEach((r,i)=>choice(i,[selectors[r.selector],scopes[r.scope],r.rate,units[r.unit]].join(' · '),group==='all'||groupBySelector[r.selector]===group))
     discard.forEach(key=>choice('discard-'+key,'丢弃 · '+discards[key],group==='all'||groupBySelector[key]===group))
+    specialty.forEach((r,i)=>choice('specialty-'+i,spLabel(r),group==='all'||attackGroup(r.attack)===group))
     if(tcp)choice('tcp','TCP 会话管理及连接限制',group==='all'||group==='tcp')
     el('template-name').value=''
     openDialog(true)
@@ -721,6 +808,7 @@ const defenseView = (() => {
     policy.limits=policy.limits.filter((_,i)=>selectedRules.has(String(i)))
     if(!selectedRules.has('tcp'))policy.tcp=null
     policy.discard=policy.discard.filter(key=>selectedRules.has('discard-'+key))
+    if(policy.specialty)policy.specialty=policy.specialty.filter((_,i)=>selectedRules.has('specialty-'+i))
     const item={id:'',name:el('template-name').value.trim(),policy}
     perform(async()=>{
       updateCatalog(await change('save','templates',item))

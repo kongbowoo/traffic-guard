@@ -112,6 +112,20 @@
           <div id="d-module-capabilities" class="d-module-capabilities"></div>
           <p id="d-module-boundary" class="d-help"></p>
         </div>
+        <section id="d-specialty" class="d-specialty">
+          <div class="d-line"><h2>攻击类型专项防护</h2><small id="d-sp-count"></small></div>
+          <p class="d-help">按攻击类型配置独立方法。报文特征并不等于攻击确认；规划方法不可发布。执行顺序仍由共享数据面控制。</p>
+          <div class="d-grid" id="d-sp-picker">
+            <label>攻击类型<select id="d-sp-attack"></select></label>
+            <label>防御方法<select id="d-sp-method"></select></label>
+            <label>限速范围<select id="d-sp-scope"></select></label>
+            <label>阈值<input id="d-sp-rate" type="text" inputmode="numeric"></label>
+          </div>
+          <p id="d-sp-detail" class="d-help"></p>
+          <button type="button" id="d-sp-add" class="secondary" data-icon="plus">添加专项规则</button>
+          <div id="d-sp-rules"></div>
+          <div id="d-sp-stats"></div>
+        </section>
         <div id="d-acl-group">
         <div class="d-line d-block"><h2>源 IP 黑白名单 <small id="d-acl-count"></small></h2>
           <button class="secondary" id="d-acl-add" type="button" data-icon="plus">添加名单</button>

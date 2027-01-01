@@ -1,0 +1,80 @@
+import json
+import tempfile
+import time
+from pathlib import Path
+import storage
+import specialty_stats
+import releases
+import unittest
+import attack_catalog
+import defense
+
+def policy(*rules):
+    return {"limits": [], "acl": [], "discard": [], "tcp": None, "specialty": list(rules)}
+
+def syn(scope="object", rate=100):
+    return {"attack": "tcp.syn_flood", "method": "syn_rate", "detector": "fixed_threshold", "scope":scope, "rate":rate}
+
+class Specialty(unittest.TestCase):
+    def test_specialty_compiles_to_native_rule(self):
+        obj=dict(id="0123456789abcdef",name="web",cidr="192.0.2.1/32",policy=policy(syn()))
+        config="\n".join(defense.object_lines(obj,1))+"\n"
+        self.assertIn("limit obj_0123456789abcdef syn object pps 100\n",config)
+        self.assertIn("#@specialty tcp.syn_flood syn_rate fixed_threshold",config)
+        defense.native_validate(config,1)
+        self.assertEqual(obj["policy"]["limits"],[])
+
+    def test_reject_planned_or_invalid_and_conflicts(self):
+        for bad in [dict(syn(),method="syn_cookie"),dict(syn(),detector="dynamic_baseline"),
+                    dict(syn(),rate=True),dict(syn(),scope="bogus"),dict(syn(),attack="does.not.exist"),
+                    dict(syn(),rate=0),dict(syn(),extra=1)]:
+            with self.subTest(bad=bad), self.assertRaises(defense.Invalid):
+                defense.validate_policy(policy(bad))
+        with self.assertRaises(defense.Invalid):
+            defense.validate_policy(policy(syn(),syn()))
+        p=policy(syn());p["limits"]=[dict(selector="syn",scope="object",unit="pps",rate=1)]
+        with self.assertRaises(defense.Invalid):
+            defense.validate_policy(p)
+
+    def test_catalog_capabilities_are_explicit(self):
+        items={x["id"]:x for x in attack_catalog.catalog()}
+        self.assertGreaterEqual(len(items),61)
+        methods={x["id"]:x for x in items["tcp.syn_flood"]["methods"]}
+        self.assertEqual(methods["syn_rate"]["status"],"available")
+        self.assertEqual(methods["syn_cookie"]["status"],"planned")
+        self.assertEqual(methods["syn_rate"]["detector"],"fixed_threshold")
+        self.assertEqual(methods["syn_rate"]["unit"],"pps")
+        self.assertEqual(items["http2.rapid_reset"]["status"],"planned")
+        self.assertIn("detectors",items["tcp.syn_flood"])
+
+    def test_discard_and_service_restriction(self):
+        r=dict(attack="dns.malformed",method="malformed_drop",detector="protocol_validation")
+        obj=dict(id="0123456789abcdef",name="dns",cidr="192.0.2.1/32",policy=policy(r))
+        config="\n".join(defense.object_lines(obj,1))+"\n"
+        self.assertIn("discard obj_0123456789abcdef dns_malformed\n",config)
+        defense.native_validate(config,1)
+        obj["service"]=dict(protocol="tcp",first=53,last=53,priority=100)
+        with self.assertRaises(defense.Invalid):
+            defense.object_lines(obj,1)
+
+
+    def test_revision_bound_observations(self):
+        now=int(time.time())
+        obj=dict(id="0123456789abcdef",name="web",cidr="192.0.2.1/32",policy=policy(syn()))
+        config="\n".join(defense.object_lines(obj,1))+"\n"
+        t,rev,mode,rows=specialty_stats.parse(f"TGR1 {now} 1 monitor\nr 0 12 3 1\n".encode(),now)
+        for invalid in (f"TGR1 {now} 1 monitor\nr 0 1 2 0",f"TGR1 {now} 1 monitor\nr 0 1 0 0\nr 0 1 0 0"):
+            with self.assertRaises(ValueError):specialty_stats.parse(invalid.encode(),now)
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)
+            with storage.connect(home) as c:
+                storage.initialize(c)
+                c.execute("INSERT INTO defense_releases VALUES(1,1,1,?,?,?, ?,NULL)",(config,now,"admin","test"))
+                c.execute("INSERT INTO rule_windows VALUES(?,?,?,?)",(t,rev,mode,json.dumps(rows)))
+                c.execute("INSERT INTO rule_windows VALUES(?,?,?,?)",(t,2,mode,json.dumps(rows)))
+                (home/(releases.FILE+".status")).write_text(f"TG-DEFENSE-STATUS 1 {now} 1 1 1 applied")
+                report=specialty_stats.report(c,{"object":"obj_"+obj["id"]},home,now)
+                self.assertEqual(report["modes"]["monitor"]["attacks"]["tcp.syn_flood"],[12,3,1])
+                self.assertEqual(report["modes"]["enforce"]["methods"]["syn_rate"],[None,None,None])
+                self.assertEqual(report["modes"]["monitor"]["samples"],1)
+                self.assertEqual(report["revision"],1)

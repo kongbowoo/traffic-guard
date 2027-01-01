@@ -1,4 +1,5 @@
 """Validated, versioned DPDK configuration. Never changes a live process."""
+import attack_catalog
 import ipaddress
 import ctypes
 import os
@@ -61,7 +62,7 @@ def validate_policy(policy):
     require(isinstance(policy, dict), "策略格式无效")
     policy.setdefault("acl", [])
     policy.setdefault("discard", [])
-    fields(policy, ("limits", "tcp", "acl", "discard"))
+    fields(policy, ("limits", "tcp", "acl", "discard") + (("specialty",) if "specialty" in policy else ()))
     discard=policy["discard"]
     require(isinstance(discard,list) and all(isinstance(s,str) and s in DISCARDS for s in discard)
             and len(discard)==len(set(discard)), "非法或重复的协议丢弃规则")
@@ -78,7 +79,7 @@ def validate_policy(policy):
         sources.add(entry["cidr"])
     limits, tcp = policy["limits"], policy["tcp"]
     require(isinstance(limits, list) and len(limits) <= 128, "最多可配置 128 条限速策略")
-    require(limits or acl or discard or tcp is not None, "请至少配置一项防护策略")
+    require(limits or acl or discard or tcp is not None or policy.get("specialty"), "请至少配置一项防护策略")
     seen = set()
     for i, rule in enumerate(limits, 1):
         fields(rule, ("selector", "scope", "unit", "rate"))
@@ -89,6 +90,17 @@ def validate_policy(policy):
         require(key not in seen, f"第 {i} 条策略的流量类型、范围和单位重复")
         seen.add(key)
         integer(rule["rate"], 1, MAX_RATE // (125 if unit == "kbps" else 1), f"第 {i} 条阈值")
+    compiled = specialty_rules(policy)
+    require(len(limits)+sum(r[1]=="limit" for r in compiled)<=128, "最多可配置 128 条限速策略")
+    seen_discard=set(discard)
+    for _, command, rule, _ in compiled:
+        if command=="discard":
+            require(rule["selector"] not in seen_discard, "专项丢弃与其他规则重复")
+            seen_discard.add(rule["selector"])
+        else:
+            key=rule["selector"],rule["scope"],rule["unit"]
+            require(key not in seen, "专项限速与其他规则重复")
+            seen.add(key)
     if tcp is None:
         return
     fields(tcp, ("mode", "syn", "idle", "close", "new", "concurrent"))
@@ -100,6 +112,29 @@ def validate_policy(policy):
         for scope, value in tcp[key].items():
             require(scope in SCOPES, "TCP 连接限制范围无效")
             integer(value, 1, maximum, "TCP 连接限制")
+
+
+def specialty_rules(policy):
+    """Resolve only registered, executable methods to native rules."""
+    entries=policy.get("specialty",[])
+    require(isinstance(entries,list) and len(entries)<=128,"专项策略格式或数量无效")
+    result=[]
+    for entry in entries:
+        require(isinstance(entry,dict),"专项规则格式无效")
+        attack,method=entry.get("attack"),entry.get("method")
+        require(isinstance(attack,str) and isinstance(method,str),"攻击类型或方法无效")
+        spec=attack_catalog.CAPABILITIES.get((attack,method))
+        require(spec is not None,"该攻击防御方法尚未实现")
+        keys=("attack","method","detector")+ (("scope","rate") if spec["unit"] else ())
+        fields(entry,keys)
+        require(entry["detector"]==spec["detector"],"检测器与防御方法不兼容")
+        rule=dict(selector=spec["selector"])
+        if spec["unit"]:
+            require(entry["scope"] in spec["scopes"],"不支持该专项限速范围")
+            rule.update(scope=entry["scope"],unit=spec["unit"],rate=integer(entry["rate"],1,
+                        MAX_RATE//(125 if spec["unit"]=="kbps" else 1),"专项速率"))
+        result.append((entry,"limit" if spec["unit"] else "discard",rule,spec))
+    return result
 
 
 SERVICE_DEFAULT = dict(protocol="any", first=0, last=0, priority=100)
@@ -164,6 +199,9 @@ def validate_item(item, kind):
     validate_policy(item["policy"])
     if kind=="objects":
         require(service(item)["protocol"]!="udp" or item["policy"]["tcp"] is None,"UDP 防护对象不能启用 TCP 会话检测")
+        transport=service(item)["protocol"]
+        for _, _, _, spec in specialty_rules(item["policy"]):
+            require(transport=="any" or transport==spec["transport"],"专项方法与对象协议/端口范围不兼容")
 
 
 def read(c):
@@ -234,7 +272,7 @@ def change(c, data):
             catalog["template_sources"][item["id"]] = provenance
     require(len(catalog["objects"]) <= 32, "最多可保存 32 个防护对象")
     require(len(catalog["templates"]) <= 64, "最多可保存 64 个模板")
-    require(sum(len(x["policy"]["limits"]) for x in catalog["objects"]) <= 128,
+    require(sum(len(x["policy"]["limits"])+sum(r[1]=="limit" for r in specialty_rules(x["policy"])) for x in catalog["objects"]) <= 128,
             "所有对象合计不能超过 128 条限速策略")
     require(sum(len(x["policy"]["acl"]) for x in catalog["objects"]) <= ACL_TOTAL,
             f"所有对象合计不能超过 {ACL_TOTAL} 条源 IP 名单")
@@ -262,7 +300,15 @@ def object_lines(obj, lanes=None):
         lines.append(f'acl {key} {entry["action"]} {entry["cidr"]}')
     for selector in policy["discard"]:
         lines.append(f'discard {key} {selector}')
-    for rule in policy["limits"]:
+    compiled=specialty_rules(policy)
+    for entry, command, rule, _ in compiled:
+        if command=="discard":
+            lines.append(f'#@specialty {entry["attack"]} {entry["method"]} {entry["detector"]}')
+            lines.append(f'discard {key} {rule["selector"]}')
+    limit_entries=[(None,r) for r in policy["limits"]]+[(e,r) for e,c,r,_ in compiled if c=="limit"]
+    for entry,rule in limit_entries:
+        if entry:
+            lines.append(f'#@specialty {entry["attack"]} {entry["method"]} {entry["detector"]}')
         rate = rule["rate"]
         if lanes is not None:
             require(rate * (125 if rule["unit"] == "kbps" else 1) >= lanes,

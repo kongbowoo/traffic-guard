@@ -579,6 +579,7 @@ void tg_def_worker_apply(struct tg_def_worker *w,const struct tg_def_config *cfg
     /* Per-rule ACL counters are generation-local; object totals remain continuous. */
     memset(w->acl_matches,0,sizeof(w->acl_matches));
     memset(w->discard_matches,0,sizeof(w->discard_matches));
+    memset(&w->interval,0,sizeof(w->interval));
     w->config=cfg;
 }
 
@@ -655,6 +656,7 @@ bool tg_def_discard_check(struct tg_def_worker *w,const struct tg_def_packet *p,
     do {
         unsigned bit=(unsigned)__builtin_ctz(matched);
         ++w->discard_matches[object][bit];
+        ++w->interval.discard[object][bit];
         matched &= matched-1;
     } while (matched);
     return true;
@@ -673,15 +675,18 @@ bool tg_def_rate_check(struct tg_def_worker *w, const struct tg_def_packet *p, i
         if (!(p->categories & BIT(r->selector))) continue;
         struct tg_def_rule_stats *s = &w->stats[id];
         ++s->matched;
+        ++w->interval.rate[id].matched;
         struct token_bucket *b = r->scope == TG_DEF_OBJECT ? &w->object_buckets[id] :
             keyed(w, id, r->scope == TG_DEF_SRC ? p->src : p->dst, now);
         if (!b) {
             ++s->state_miss;
+            ++w->interval.rate[id].state_miss;
             if (state_miss) *state_miss = true;
             continue;
         }
         if (!token_bucket_take(b, r->unit == TG_DEF_PPS ? 1 : p->ip_bytes, now)) {
             ++s->exceeded;
+            ++w->interval.rate[id].exceeded;
             exceeds = true;
         }
     }

@@ -171,3 +171,9 @@
   #d-runtime-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
   #d-inventory-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.d-specialty{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px;margin:8px 0}
+.d-specialty[hidden]{display:none}
+.d-specialty #d-sp-add{justify-self:start}
+.d-specialty #d-sp-rules,.d-specialty #d-sp-stats{display:grid;gap:6px;overflow-wrap:anywhere}
+.d-specialty #d-sp-rules .d-line{flex-wrap:wrap}

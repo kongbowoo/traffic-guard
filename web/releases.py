@@ -56,7 +56,11 @@ def config_map(config):
     """Read only our immutable exported grammar; comments carry display names."""
     objects, rows, order = {}, {}, []
     name = None
+    specialty = None
     for line in config.splitlines():
+        if line.startswith("#@specialty "):
+            specialty=tuple(line.split()[1:])
+            continue
         if line.startswith("# "):
             name = line[2:]
             continue
@@ -87,6 +91,13 @@ def config_map(config):
             rows[(key, command, args[0])] = (args[1],)
         else:
             raise defense.Invalid("历史发布配置包含未知字段，不能安全比较")
+        if specialty:
+            if command not in ("limit","discard") or len(specialty)!=3:
+                raise defense.Invalid("专项历史配置格式无效")
+            rows[(key,"specialty",command+" "+" ".join(args[:3] if command=="limit" else args))]=specialty
+            specialty=None
+    if specialty:
+        raise defense.Invalid("专项历史配置缺少规则")
     return objects, rows, order
 
 

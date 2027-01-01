@@ -153,7 +153,7 @@ const releaseView=(()=>{
   }
   e('refresh').onclick=refresh
   e('form').elements.lanes.oninput=ev=>ev.target.dataset.edited='1'
-  const rules={object:'对象与地址',service:'协议 / 端口 / 优先级',acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话配置',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',order:'对象排序'}
+  const rules={specialty:'攻击类型专项归属',object:'对象与地址',service:'协议 / 端口 / 优先级',acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话配置',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',order:'对象排序'}
   const matchLabels={object:'整个对象',src:'每个源 IP',dst:'每个目的 IP',pps:'包/秒',kbps:'Kbps'}
   const matchText=s=>s?s.split(' ').map(k=>matchLabels[k]||k).join(' · '):'—'
   const values=v=>v==null?'—':v.map(x=>({allow:'允许',deny:'拒绝',enabled:'启用',loose:'宽松',strict:'严格'}[x]??x)).join(' / ')

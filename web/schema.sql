@@ -75,3 +75,7 @@ CREATE TABLE IF NOT EXISTS release_confirmation(
 CREATE TABLE IF NOT EXISTS temporary_block_event(
  object_id TEXT NOT NULL,src TEXT NOT NULL,event_id TEXT NOT NULL,expires BIGINT NOT NULL,
  PRIMARY KEY(object_id,src));
+CREATE TABLE IF NOT EXISTS rule_windows(
+ t BIGINT NOT NULL, revision BIGINT NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL,
+ PRIMARY KEY(t,revision,mode));
+CREATE INDEX IF NOT EXISTS rule_windows_lookup ON rule_windows(revision,mode,t);

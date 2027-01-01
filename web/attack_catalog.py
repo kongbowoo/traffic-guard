@@ -1,4 +1,4 @@
-"""P3 initial catalog. Metadata only; does not enable packet enforcement."""
+"""P3 attack and method registry with explicit packet-level capabilities."""
 from types import MappingProxyType
 
 METHODS = MappingProxyType({
@@ -23,7 +23,7 @@ METHODS = MappingProxyType({
     "request_budget": "请求资源预算",
     "mcp_loop": "MCP 环路检测",
 })
-# All mappings are design targets, not assertions of runtime support.
+# All mappings are design targets; CAPABILITIES is the executable subset.
 ATTACKS = MappingProxyType({
     "tcp.syn_flood": ("syn_rate", "source_rate", "syn_cookie", "syn_proxy"),
     "tcp.ack_flood": ("session_check", "pps"),
@@ -88,11 +88,54 @@ ATTACKS = MappingProxyType({
     "agent.concurrency_exhaustion": ("request_budget",),
 })
 
+# Explicit capability matrix. A selector is a packet-level observable, not
+# proof that the named attack occurred. Never substitute a wider selector for
+# unavailable application/session semantics.
+def capability(selector, transport, note, unit="pps", scopes=("object","dst","src")):
+    return dict(selector=selector, transport=transport, note=note, unit=unit,
+                scopes=list(scopes), detector="protocol_validation" if unit is None else "fixed_threshold")
+
+_PPS = {
+    ("tcp.syn_flood","syn_rate"): capability("syn","tcp","SYN without ACK; counts packets, not unique connections"),
+    ("tcp.syn_flood","source_rate"): capability("syn","tcp","SYN per source",scopes=("src",)),
+    ("tcp.syn_ack_flood","pps"): capability("syn_ack","tcp","SYN+ACK packets"),
+    ("tcp.ack_flood","pps"): capability("ack","tcp","ACK-class packets, may include legitimate traffic"),
+    ("udp.flood","pps"): capability("udp_all","udp","UDP packet rate"),
+    ("udp.flood","bps"): capability("udp_all","udp","UDP IPv4 byte bandwidth",unit="kbps"),
+    ("udp.flood","source_rate"): capability("udp_all","udp","UDP per source",scopes=("src",)),
+    ("ip.fragment_flood","pps"): capability("ip_frag","any","IPv4 fragments; address-only object"),
+    ("ip.fragment_flood","fragment_drop"): capability("ip_frag","any","All IPv4 fragments, including legitimate fragments",unit=None,scopes=()),
+    ("udp.fragment_flood","pps"): capability("udp_frag","any","UDP fragments; address-only object"),
+    ("udp.fragment_flood","fragment_drop"): capability("udp_frag","any","All UDP fragments",unit=None,scopes=()),
+    ("icmp.flood","pps"): capability("icmp","any","IPv4 ICMP packets"),
+    ("icmp.flood","bps"): capability("icmp","any","IPv4 ICMP IPv4 byte bandwidth",unit="kbps"),
+    ("dns.query_flood","dns_qps"): capability("dns_query","udp","UDP DNS query packet rate; not reassembled QPS"),
+    ("dns.query_flood","source_rate"): capability("dns_query","udp","UDP DNS query packets per source",scopes=("src",)),
+    ("dns.response_flood","pps"): capability("dns_reply","udp","UDP DNS response packets; no request correlation"),
+    ("dns.tcp_flood","dns_qps"): capability("dns_tcp_query","tcp","TCP DNS query prefix packets; no stream reassembly"),
+    ("dns.malformed","malformed_drop"): capability("dns_malformed","any","Bounded UDP DNS question structural validation",unit=None,scopes=()),
+    ("tcp.flag_anomaly","malformed_drop"): capability("tcp_malformed","any","TCP structural and flag checks",unit=None,scopes=()),
+    ("tls.handshake_flood","tls_rate"): capability("tls_client_hello","tcp","TLS ClientHello start packet rate; no stream reassembly"),
+}
+CAPABILITIES = MappingProxyType(_PPS)
+DETECTORS = MappingProxyType({
+    "fixed_threshold": "固定阈值（报文特征/令牌桶）",
+    "protocol_validation": "协议结构检查",
+    "dynamic_baseline": "动态基线（告警，非阻断）",
+    "session_state": "会话状态专项（规划）",
+    "response_correlation": "请求响应关联（规划）",
+    "application_state": "应用层状态与资源预算（规划）",
+})
+
 def catalog():
-    """Return fresh JSON-compatible design metadata, never executable rules."""
-    return [
-        {"id": attack, "status": "planned",
-         "methods": [{"id": method, "name": METHODS[method]}
-                     for method in methods]}
-        for attack, methods in ATTACKS.items()
-    ]
+    result=[]
+    for attack, methods in ATTACKS.items():
+        rows=[]
+        for method in methods:
+            spec=CAPABILITIES.get((attack,method))
+            rows.append(dict(id=method,name=METHODS[method],status="available" if spec else "planned",
+                             **({**spec,"scopes":list(spec["scopes"])} if spec else {})))
+        count=sum(x["status"]=="available" for x in rows)
+        result.append(dict(id=attack,status="available" if count==len(rows) else "partial" if count else "planned",
+                           methods=rows,detectors=sorted({x["detector"] for x in rows if x["status"]=="available"})))
+    return result

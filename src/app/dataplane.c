@@ -4,6 +4,7 @@
 #include "app/queue_plan.h"
 #include "dpdk_adapter.h"
 #include "security/defense.h"
+#include "security/rule_telemetry.h"
 #include "security/policy_pipeline.h"
 #include "security/tcp_session.h"
 #include "security/blocklist.h"
@@ -49,6 +50,8 @@ struct lane {
     atomic_bool block_pending, policy_pending;
     const struct tg_def_config *pending_policy;
     unsigned index, lanes;
+    uint64_t generation, pending_generation, snapshot_generation;
+    struct tg_def_interval rule_snapshot;
     struct object_counters objects[TG_DEF_OBJECTS], object_snapshot[TG_DEF_OBJECTS];
     struct tg_attack_evidence *attack, *attack_snapshot;
     uint32_t attack_seed;
@@ -132,6 +135,7 @@ static int poll_lane(void *arg)
         }
         if (atomic_load_explicit(&l->policy_pending,memory_order_acquire)) {
             tg_def_worker_apply(l->defense,l->pending_policy,l->index,l->lanes,monotonic_ns());
+            l->generation=l->pending_generation;
             atomic_store_explicit(&l->policy_pending,false,memory_order_release);
         }
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
@@ -206,7 +210,11 @@ static int poll_lane(void *arg)
         }
         if (atomic_load_explicit(&l->requested, memory_order_acquire)) {
             l->snapshot = *c;
-            if (l->object_metrics) memcpy(l->object_snapshot,l->objects,sizeof(l->objects));
+            if (l->object_metrics) {
+                memcpy(l->object_snapshot,l->objects,sizeof(l->objects));
+                l->snapshot_generation=l->generation;
+                if (l->defense) tg_rule_snapshot(l->defense,&l->rule_snapshot);
+            }
             if (l->attack) {
                 size_t bytes=l->defense->config->objects*sizeof(*l->attack);
                 memcpy(l->attack_snapshot,l->attack,bytes);
@@ -297,7 +305,7 @@ static void publish_objects(struct object_report *r, const struct tg_def_config 
 }
 
 static void aggregate(struct lane *lanes, unsigned count, struct stats_collector *collector,
-                      const struct tg_def_config *cfg, struct object_report *report)
+                      const struct tg_def_config *cfg, struct object_report *report,uint64_t generation)
 {
     struct traffic_stats sum = {0};
     struct totals security = {0};
@@ -348,7 +356,16 @@ static void aggregate(struct lane *lanes, unsigned count, struct stats_collector
         security.tcp_drop += t.tcp_drop;
         security.tcp_closing += t.tcp_closing;
     }
-    if (cfg && report->path) publish_objects(report,cfg,lanes[0].enforce,objects);
+    if (cfg && report->path) {
+        publish_objects(report,cfg,lanes[0].enforce,objects);
+        bool coherent=generation!=0;
+        struct tg_def_interval rules={0};
+        for (unsigned i=0;i<count;++i) {
+            if (lanes[i].snapshot_generation!=generation) coherent=false;
+            tg_rule_merge(&rules,&lanes[i].rule_snapshot);
+        }
+        if (coherent) tg_rule_publish(report->path,cfg,generation,lanes[0].enforce,time(NULL),&rules);
+    }
     // The single mirror worker owns its detailed collector.
     if (count==1) return;
     collector->stats = sum;
@@ -430,6 +447,7 @@ static void refresh_policy(struct live_policy *p,struct lane *lanes,unsigned cou
     p->pending=true;p->state="pending";
     for (unsigned i=0;i<count;++i) {
         lanes[i].pending_policy=&p->bank[next];
+        lanes[i].pending_generation=revision;
         atomic_store_explicit(&lanes[i].policy_pending,true,memory_order_release);
     }
 }
@@ -588,7 +606,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         atomic_init(&l->requested,false);
         atomic_init(&l->block_pending,false);
         atomic_init(&l->policy_pending,false);
-        l->index=i;l->lanes=count;
+        l->index=i;l->lanes=count;l->generation=live.applied;
         l->blocks=block_path?&blocks[block_active]:NULL;
         l->object_metrics=report.path!=NULL;
         if (count==1) {
@@ -610,7 +628,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     while (atomic_load(running)) {
         sleep(1);
         if (atomic_load(running) && (count>1 || report.path))
-            aggregate(lanes,count,collector,o->defense_policy?&policy:NULL,&report);
+            aggregate(lanes,count,collector,o->defense_policy?&live.bank[live.active]:NULL,&report,live.pending?0:live.applied);
         if (live.path && atomic_load(running)) { refresh_policy(&live,lanes,count);policy_status(&live,count); }
         if (block_path && atomic_load(running)) refresh_blocks(lanes,count,&policy,block_path,blocks,&block_active);
         if (sessions && atomic_load(running)) {

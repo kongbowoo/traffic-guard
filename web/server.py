@@ -8,6 +8,8 @@ import secrets
 import fcntl
 import collector
 import defense
+import attack_catalog
+import specialty_stats
 import monitor
 import incidents
 import adaptive
@@ -178,7 +180,7 @@ class Handler(BaseHTTPRequestHandler):
             jar = SimpleCookie(self.headers.get("Cookie",""))
             sid = hashlib.sha256(jar["tg"].value.encode()).hexdigest() if "tg" in jar else ""
             with db() as c:
-                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/defense/release-preview", "/defense/object-status", "/adaptive", "/dashboard", "/resources", "/defense/effectiveness", "/audit"):
+                if self.path in ("/report", "/defense", "/defense/export", "/monitor", "/incidents", "/defense/releases", "/defense/release-preview", "/defense/object-status", "/adaptive", "/dashboard", "/resources", "/defense/effectiveness", "/defense/attack-catalog", "/defense/specialty-stats", "/audit"):
                     c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
                               if storage.DSN else "BEGIN")
                 elif not storage.DSN:
@@ -245,6 +247,10 @@ class Handler(BaseHTTPRequestHandler):
                     audit.record(c,user["name"],"release."+d["op"],"版本 "+str(result["revision"]),
                                  dict(**result,reason=d["reason"].strip(),draft=d.get("draft"),
                                       lanes=d.get("lanes"),target=d.get("target")))
+                elif self.path == "/defense/specialty-stats":
+                    result=specialty_stats.report(c,d,DATA)
+                elif self.path == "/defense/attack-catalog":
+                    result = {"attacks":attack_catalog.catalog(),"detectors":dict(attack_catalog.DETECTORS)}
                 elif self.path == "/defense":
                     result = defense.read(c)
                 elif user["role"] == "admin" and self.path == "/monitor/block":
