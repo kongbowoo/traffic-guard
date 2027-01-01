@@ -1,0 +1,35 @@
+# 攻击类型专项防御研发总纲
+
+状态：设计基线，未验收的能力不得标记为已实现。沿用 develop → main → CI → ECS；默认观察模式。
+
+## 架构
+防护对象（IPv4/网段、协议、端口、优先级）→ 策略模板 → 攻击类型 → 检测器 → 防御方法。检测器与方法多对多关联；每个实例独立参数、稳定 ID、版本和计数。检测、告警、执行分离。共享 C 判决引擎供 DPDK/AF_PACKET 使用，应用层网关独立执行。
+
+## 攻击分类与目标方法
+| 类别 | 攻击类型 | 目标防御方法 |
+|---|---|---|
+| TCP | SYN Flood | SYN 专项限速、源限速、Cookie、Proxy、源认证 |
+| TCP | SYN-ACK、ACK、RST、FIN、PSH-ACK Flood | 标志分类、会话合法性、专项限速 |
+| TCP | Connection Flood、Slow Connection、重传异常、Flag 异常 | 新建/并发限制、超时、状态检查 |
+| UDP | UDP Flood、Random Port、Session Flood | PPS/BPS、端口白名单、会话资源限制 |
+| UDP | DNS/NTP/SSDP/CLDAP/Memcached/SNMP Reflection | 请求响应关联、协议校验、限速 |
+| IP | Fragment Flood、Teardrop、Ping of Death | 分片限速、长度和重叠检查 |
+| IP | ICMP Flood、Protocol Flood、Spoofing | 类型过滤、限速、可信源校验 |
+| IP | IPv6 Flood、扩展头异常、ARP Flood | IPv6 对象匹配、扩展头检查、ARP 绑定检查 |
+| DNS | Query/Response Flood、Amplification | QPS、域名限速、请求响应关联 |
+| DNS | Random Subdomain、NXDOMAIN、ANY、TCP Flood、Malformed | FQDN 白名单、N-gram、响应比例、类型过滤、消息限速、结构校验 |
+| HTTP | GET/POST Flood、Slowloris、Slow POST | 请求/URL 限速、请求体限制、超时、客户端验证 |
+| TLS | HTTPS Flood、Handshake Flood、后量子 TLS 资源耗尽 | 握手限速、状态及指纹分析、成本感知 |
+| HTTP/2 | Rapid Reset、CONTINUATION、HPACK 资源耗尽 | Stream、Header Block、解码资源限制 |
+| QUIC | Initial/Handshake/Connection/Session Flood、Reflection、迁移异常 | 握手限速、地址验证、CID 关联、连接状态 |
+| Agent/API | Request Flood、Token Exhaustion、Tool Call Flood、MCP Loop、递归、并发耗尽 | 路径/身份限速、预算、拓扑检测、深度及并发限制 |
+
+## 路线图
+- P3：类型/检测器/方法注册、多对多映射、对象级配置、执行顺序、三级统计、Web、热更新、双数据面验收。
+- P4：TCP 专项；P5：UDP/IP/ICMP；P6：DNS；P7：HTTP/TLS/HTTP2；P8：QUIC；P9：Agent/API；P10：性能可靠性。
+
+## 执行约束
+已有 ACL、限速、TCP 会话控制、协议丢弃属于基础能力，不等于专项已完成。动态基线默认仅告警。旁路只能观察，直路才能丢弃；主动代理和地址验证须有协议端点能力。加密 HTTP/2 精确检测需要 TLS 终止或端点遥测。非对称路由下不能默认阻断无关联响应。保持现有 ECS 网络接入及数据不变。
+
+## 验收
+每类攻击记录稳定 ID、定义、可观测指标、方法参数及单位、适用部署、误拦截风险、状态。每种方法验证正常报文放行、异常判决、观察/执行差异、计数、非法配置拒绝、热更新与回滚、资源上限。隔离环境测试双数据面；真实硬件吞吐和长稳单独验收。未通过 CI 不合并发布。
