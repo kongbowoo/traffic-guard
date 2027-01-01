@@ -50,7 +50,11 @@ struct tg_def_packet {
     uint8_t transport; /* IPv4 protocol number */
     bool tcp_valid; /* complete, unfragmented and structurally valid TCP header */
     uint8_t tcp_flags;
-    uint16_t src_port, dst_port, tcp_payload;
+    uint16_t src_port, dst_port, tcp_payload, tcp_window;
+    uint8_t l2_len, ip_header_len, tcp_header_len;
+    bool proxy_wire_ok;
+    uint8_t ethernet[14]; /* active proxy currently untagged only */
+    uint32_t proxy_route;
     uint32_t tcp_seq, tcp_ack;
 };
 struct tg_def_rule {
@@ -61,8 +65,8 @@ struct tg_def_rule {
     uint64_t rate; /* pps or decimal kbps */
 };
 struct tg_tcp_policy {
-    bool enabled, strict;
-    uint32_t syn_seconds, idle_seconds, close_seconds;
+    bool enabled, strict, proxy, session_check;
+    uint32_t syn_seconds, idle_seconds, close_seconds, slow_seconds, retransmit_pps;
     uint64_t new_rate[TG_DEF_SCOPES];
     uint32_t concurrent[TG_DEF_SCOPES], half_open[TG_DEF_SCOPES];
 };
@@ -79,7 +83,7 @@ struct tg_def_object {
     uint16_t acl[TG_DEF_ACL_PER_OBJECT];
 };
 struct tg_def_config {
-    unsigned objects, rules, acl_rules;
+    unsigned objects, rules, acl_rules, proxy_objects;
     struct tg_def_object object[TG_DEF_OBJECTS];
     struct tg_def_rule rule[TG_DEF_RULES];
     struct tg_def_acl acl[TG_DEF_ACL_RULES];
@@ -89,10 +93,12 @@ struct tg_def_rule_stats {
 };
 /* Per-generation interval counters, written only by the owning RX lane. */
 enum tg_tcp_quota_kind { TG_QUOTA_NEW, TG_QUOTA_CONCURRENT, TG_QUOTA_HALF_OPEN, TG_QUOTA_KINDS };
+enum tg_tcp_advanced_kind { TG_TCP_ADV_PROXY, TG_TCP_ADV_SLOW, TG_TCP_ADV_RETRANS, TG_TCP_ADV_SESSION, TG_TCP_ADV_KINDS };
 struct tg_def_interval {
     struct tg_def_rule_stats rate[TG_DEF_RULES];
     uint64_t discard[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
     struct tg_def_rule_stats tcp[TG_DEF_OBJECTS][TG_QUOTA_KINDS][TG_DEF_SCOPES];
+    struct tg_def_rule_stats advanced[TG_DEF_OBJECTS][TG_TCP_ADV_KINDS];
 };
 struct tg_def_entry {
     uint32_t ip;

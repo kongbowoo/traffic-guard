@@ -22,6 +22,11 @@ int tg_frame_process(struct tg_frame_pipeline *p, const struct tg_frame_view *f)
     }
     if (!p->inline_mode) { p->observed++; return 0; }
     unsigned peer = f->ingress == p->ports[0] ? p->ports[1] : p->ports[0];
+    if (p->enforce && p->transform) {
+        int rc=p->transform(p->context,peer,f);
+        if(rc<0){++p->tx_errors;return -1;}
+        if(rc>0){++p->transformed;return 0;}
+    }
     if (p->send(p->context, peer, f)) { p->tx_errors++; return -1; }
     p->forwarded++;
     return 0;

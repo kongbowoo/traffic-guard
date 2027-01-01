@@ -1,6 +1,7 @@
 #include "app/lite_dataplane.h"
 #include "app/lite_policy.h"
 #include "security/rule_telemetry.h"
+#include "security/tcp_wire.h"
 #include "app/packet_socket.h"
 #include "app/stats_collector.h"
 #include "display/renderer.h"
@@ -99,6 +100,8 @@ struct lite_context {
     struct tg_lite_policy policy;
     struct stats_collector *collector;
     uint64_t now;
+    uint8_t *wire_buffer;
+    uint64_t retry_errors;
 };
 
 static uint64_t monotonic_ns(void)
@@ -127,6 +130,35 @@ static int forward(void *arg, unsigned peer, const struct tg_frame_view *frame)
     return -1;
 }
 
+static int transform(void *arg,unsigned peer,const struct tg_frame_view *f)
+{
+    struct lite_context *c=arg;
+    const struct tg_tcp_result *r=&c->policy.wire;
+    if(r->forward.mode==TG_TCP_KEEP && r->reply.mode==TG_TCP_KEEP)return 0;
+    uint8_t control[TG_TCP_CONTROL_BYTES];
+    struct tg_frame_view tx={.data=control,.captured_len=sizeof(control),.wire_len=sizeof(control)};
+    if(r->reply.mode==TG_TCP_CONTROL) {
+        if(!tg_tcp_wire_control(&c->policy.packet,r->reply,true,control,sizeof(control))||
+           forward(c,f->ingress,&tx))return -1;
+    }
+    if(r->forward.mode==TG_TCP_SUPPRESS)return 1;
+    if(r->forward.mode==TG_TCP_CONTROL){
+        if(!tg_tcp_wire_control(&c->policy.packet,r->forward,false,control,sizeof(control)))return -1;
+    }else if(r->forward.mode==TG_TCP_REWRITE){
+        if(!c->wire_buffer||f->captured_len>FRAME_CAP)return -1;
+        memcpy(c->wire_buffer,f->data,f->captured_len);
+        if(!tg_tcp_wire_rewrite(&c->policy.packet,r->forward,c->wire_buffer,f->captured_len))return -1;
+        tx=*f;tx.data=c->wire_buffer;
+    }else return -1;
+    return forward(c,peer,&tx)?-1:1;
+}
+static void retry(void *arg,uint32_t route,const uint8_t *data,size_t len)
+{
+    struct lite_context *c=arg;
+    unsigned peer=c->port[0].ifindex==route?c->port[1].ifindex:c->port[0].ifindex;
+    struct tg_frame_view f={.data=data,.captured_len=len,.wire_len=len,.ingress=route};
+    if((route!=c->port[0].ifindex&&route!=c->port[1].ifindex)||forward(c,peer,&f))++c->retry_errors;
+}
 static void report(const struct lite_context *c, const struct tg_frame_pipeline *p)
 {
     printf("LITE_FRAME rx=%" PRIu64 " forwarded=%" PRIu64 " observed=%" PRIu64
@@ -142,6 +174,8 @@ static void report(const struct lite_context *c, const struct tg_frame_pipeline 
             c->policy.state_miss, c->policy.acl_deny, c->policy.dynamic_deny,
             c->policy.protocol_hits, c->policy.rate_hits, c->policy.tcp_hits);
     if (c->policy.sessions) {
+        printf("TCP_PROXY challenge=%" PRIu64 " authenticated=%" PRIu64 " transformed=%" PRIu64
+            " retry_errors=%" PRIu64 "\n",c->policy.challenges,c->policy.authenticated,p->transformed,c->retry_errors);
         struct tg_tcp_stats s=tg_tcp_snapshot(c->policy.sessions);
         printf("TCP_TABLE active=%u established=%u closing=%u expired=%" PRIu64 " half_open=%u\n",
                s.active,s.established,s.closing,s.expired,s.half_open);
@@ -162,7 +196,7 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
     const char *block_path=NULL, *object_path=NULL;
     time_t sample_start=time(NULL);
     struct tg_frame_pipeline pipeline = {.inline_mode=o->inline_mode, .enforce=o->enforce,
-        .inspect=inspect, .send=forward, .context=&c};
+        .inspect=inspect, .send=forward, .transform=transform, .context=&c};
     int rc = EXIT_FAILURE;
     unsigned count = o->inline_mode ? 2 : 1;
     uint8_t *buffer = malloc(FRAME_CAP);
@@ -175,6 +209,10 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
         if (tg_def_load(o->defense_policy,&cfg,error,sizeof(error))) {
             fprintf(stderr,"Defense policy rejected: %s\n",error);
             goto done;
+        }
+        if(o->enforce && cfg.proxy_objects){
+            c.wire_buffer=malloc(FRAME_CAP);
+            if(!c.wire_buffer)goto done;
         }
         live.bank[0]=cfg;
         live.path=getenv("TG_DEFENSE_LIVE_FILE");
@@ -272,7 +310,7 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
             if (block_path && *block_path &&
                 !tg_block_load(block_path,&cfg,(uint64_t)time(NULL),c.now,&candidate) &&
                 candidate.revision>blocks.revision) blocks=candidate;
-            if (c.policy.sessions) tg_tcp_sweep(c.policy.sessions,c.now);
+            if (c.policy.sessions) tg_tcp_sweep_send(c.policy.sessions,c.now,c.wire_buffer?retry:NULL,&c);
             stats_collector_snapshot(collector);
             const struct stats_snapshot *s=stats_collector_get_snapshot(collector);
             if (renderer && s)
@@ -292,5 +330,6 @@ done:
     free(c.policy.sessions);
     free(c.policy.worker);
     free(buffer);
+    free(c.wire_buffer);
     return rc;
 }

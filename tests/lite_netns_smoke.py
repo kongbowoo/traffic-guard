@@ -170,6 +170,21 @@ try:
             assert "would_drop=1" in out, out
             assert ("dropped=1" if mode=="enforce" else "dropped=0") in out, out
             assert "tx_errors=0" in out, out
+        # Real local socket end-to-end through active cookie/proxy with
+        # ordinary Linux TCP options offered on SYN and no checksum offload.
+        policy.write_text("object proxy 198.51.100.2/32 tcp 8083 8083 100\n"
+                          "tcp_session proxy strict 10 60\ntcp_proxy proxy\n")
+        for mode in ("monitor","enforce"):
+            dp=run(middle,binary,"--af-packet","-i","tg-in","--mode","inline","--peer","tg-out",
+                   "--defense-policy",str(policy),"--defense-mode",mode,"--headless")
+            ready(dp,"AF_PACKET ready")
+            tcp=run(right,sys.executable,"-u","-c",TCP_SERVER,"8083")
+            ready(tcp,"TCP READY")
+            ns(left,sys.executable,"-c",TCP_CLIENT,"8083")
+            assert tcp.wait(timeout=5)==0
+            out=finish(dp)
+            assert dp.returncode==0 and "tx_errors=0" in out,out
+            assert ("challenge=1 authenticated=1" if mode=="enforce" else "challenge=0 authenticated=0") in out,out
         # Live generations on the same isolated pair; not a network stress test.
         # Scope TCP and UDP on the same destination. Only UDP/53 sees the DNS rule.
         base=("object dns 198.51.100.2/32 udp 53 53 100\nlimit dns ip object pps 100\n"

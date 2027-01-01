@@ -14,6 +14,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <rte_malloc.h>
+#include <rte_ring.h>
+#include "security/tcp_wire.h"
 #include <rte_random.h>
 #include <time.h>
 #include <rte_cycles.h>
@@ -28,6 +30,7 @@ struct totals {
     uint64_t defense_hits, policy_drop, state_miss, unclassified, acl_allow, acl_deny, protocol_hits;
     uint64_t tcp_new, tcp_established, tcp_retransmit, tcp_orphan, tcp_invalid;
     uint64_t tcp_rate, tcp_concurrent, tcp_resource, tcp_drop, tcp_closing, tcp_half_open;
+    uint64_t challenge, authenticated, wire_error;
 };
 enum object_metric { M_RX, M_BYTES, M_HIT, M_DROP, M_RATE, M_ACL, M_BLOCK, M_TCP, M_MISS, M_PROTOCOL, M_COUNT };
 struct object_counters { uint64_t value[M_COUNT]; };
@@ -41,6 +44,7 @@ struct object_report {
 };
 struct lane {
     struct dpdk_context *in, *out;
+    struct rte_ring *wire_ring, *reply_ring;
     struct stats_collector *detail;
     struct renderer *renderer;
     struct tg_def_worker *defense;
@@ -96,6 +100,8 @@ static void tcp_table_report(struct tg_tcp_table *sessions)
 
 static void tcp_count(struct totals *c, struct tg_tcp_result r, bool enforce)
 {
+    c->challenge+=!!(r.events&TG_TCP_CHALLENGE);
+    c->authenticated+=!!(r.events&TG_TCP_AUTHENTICATED);
     c->tcp_new += !!(r.events & TG_TCP_NEW);
     c->tcp_established += !!(r.events & TG_TCP_ESTABLISHED);
     c->tcp_retransmit += !!(r.events & TG_TCP_RETRANSMIT);
@@ -120,6 +126,64 @@ static void render_detail(struct lane *l)
             stats_collector_get_geo_db(l->detail));
 }
 
+/* Only the lane which owns the egress TX queue calls tx_burst.
+ * Replies/retries use bounded MP/SC rings; no shared TX queue writes. */
+static struct rte_mbuf *wire_alloc(struct lane *l,const uint8_t *data,size_t len)
+{
+    struct rte_mbuf *m=rte_pktmbuf_alloc(l->in->mbuf_pool);
+    if(!m)return NULL;
+    void *buf=rte_pktmbuf_append(m,(uint16_t)len);
+    if(!buf){rte_pktmbuf_free(m);return NULL;}
+    memcpy(buf,data,len);return m;
+}
+static bool enqueue_wire(struct rte_ring *ring,struct rte_mbuf *m)
+{
+    if(!m)return false;
+    if(!ring||rte_ring_enqueue(ring,m)){rte_pktmbuf_free(m);return false;}
+    return true;
+}
+static void retry_wire(void *arg,uint32_t route,const uint8_t *data,size_t len)
+{
+    struct lane *lanes=arg;
+    if(route>=lanes[0].lanes||len!=TG_TCP_CONTROL_BYTES)return;
+    struct lane *l=&lanes[route];
+    (void)enqueue_wire(l->wire_ring,wire_alloc(l,data,len));
+}
+static void drain_wire(struct lane *l)
+{
+    if(!l->wire_ring)return;
+    struct rte_mbuf *batch[DPDK_BURST_SIZE];
+    uint16_t n=(uint16_t)rte_ring_dequeue_burst(l->wire_ring,(void **)batch,DPDK_BURST_SIZE,NULL);
+    if(!n)return;
+    uint16_t sent=rte_eth_tx_burst(l->out->port_id,l->q,batch,n);
+    l->counters.tx+=sent;l->counters.unsent+=n-sent;
+    for(uint16_t i=sent;i<n;++i)rte_pktmbuf_free(batch[i]);
+}
+/* 0: keep (possibly replaced); 1: consumed, -1: wire failure (caller frees). */
+static int apply_wire(struct lane *l,struct rte_mbuf **m,const struct tg_def_packet *p,
+                      const struct tg_tcp_result *r)
+{
+    uint8_t data[TG_TCP_CONTROL_BYTES];
+    if(r->reply.mode==TG_TCP_CONTROL) {
+        size_t n=tg_tcp_wire_control(p,r->reply,true,data,sizeof(data));
+        if(!n||!enqueue_wire(l->reply_ring,wire_alloc(l,data,n)))return -1;
+    }
+    switch(r->forward.mode){
+        case TG_TCP_KEEP:return 0;
+        case TG_TCP_SUPPRESS:return 1;
+        case TG_TCP_CONTROL:{
+            size_t n=tg_tcp_wire_control(p,r->forward,false,data,sizeof(data));
+            struct rte_mbuf *new=n?wire_alloc(l,data,n):NULL;
+            if(!new)return -1;
+            rte_pktmbuf_free(*m);*m=new;return 0;
+        }
+        case TG_TCP_REWRITE:
+            if(rte_pktmbuf_linearize(*m)||
+              !tg_tcp_wire_rewrite(p,r->forward,rte_pktmbuf_mtod(*m,uint8_t *),rte_pktmbuf_pkt_len(*m)))return -1;
+            return 0;
+    }
+    return -1;
+}
 static int poll_lane(void *arg)
 {
     struct lane *l = arg;
@@ -139,6 +203,7 @@ static int poll_lane(void *arg)
             l->generation=l->pending_generation;
             atomic_store_explicit(&l->policy_pending,false,memory_order_release);
         }
+        drain_wire(l);
         uint16_t n = rte_eth_rx_burst(l->in->port_id,l->q,batch,DPDK_BURST_SIZE);
         c->rx += n;
         uint16_t kept = 0;
@@ -151,7 +216,7 @@ static int poll_lane(void *arg)
                 c->udp += info.ip_protocol == IPPROTO_UDP;
                 if (l->detail) stats_collector_process(l->detail,&info,info.total_len);
             }
-            bool drop = false;
+            bool drop = false, consumed=false;
             if (l->defense) {
                 uint8_t scratch[TG_DEF_PREFIX_BYTES];
                 struct tg_def_packet p;
@@ -161,6 +226,11 @@ static int poll_lane(void *arg)
                 if (!now_ns || !tg_def_classify(prefix, plen, frame, &p)) {
                     ++c->unclassified;
                 } else {
+                    if(l->enforce && tg_tcp_proxy_target(l->defense->config,&p)>=0) {
+                        p.proxy_route=l->index;
+                        if(!rte_pktmbuf_linearize(batch[i]))
+                            tg_tcp_wire_prepare(&p,rte_pktmbuf_mtod(batch[i],const uint8_t *),frame);
+                    }
                     struct tg_policy_decision decision = tg_policy_inspect(l->defense,
                         l->blocks,l->sessions,&p,now_ns,l->enforce);
                     bool miss=decision.state_miss, rate=decision.rate, tcp_hit=decision.tcp.block;
@@ -174,6 +244,12 @@ static int poll_lane(void *arg)
                     c->state_miss += miss;
                     c->defense_hits += hit;
                     drop = decision.drop;
+                    if(l->enforce && !drop &&
+                       (decision.tcp.forward.mode!=TG_TCP_KEEP||decision.tcp.reply.mode!=TG_TCP_KEEP)){
+                        int rc=apply_wire(l,&batch[i],&p,&decision.tcp);
+                        if(rc<0)++c->wire_error;
+                        consumed=rc!=0;
+                    }
                     if (l->object_metrics && object>=0) {
                         uint64_t *v=l->objects[object].value;
                         ++v[M_RX]; v[M_BYTES]+=p.ip_bytes; v[M_HIT]+=hit; v[M_DROP]+=drop;
@@ -186,6 +262,8 @@ static int poll_lane(void *arg)
             }
             if (drop) {
                 ++c->policy_drop;
+                rte_pktmbuf_free(batch[i]);
+            } else if(consumed) {
                 rte_pktmbuf_free(batch[i]);
             } else {
                 batch[kept++] = batch[i];
@@ -596,6 +674,15 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
             goto done;
         }
     }
+    bool active_proxy=o->defense_policy&&o->defense_enforce&&policy.proxy_objects;
+    if(active_proxy) {
+        for(unsigned i=0;i<count;++i) {
+            char name[32];snprintf(name,sizeof(name),"tg_wire_%u",i);
+            lanes[i].wire_ring=rte_ring_create(name,256,rte_socket_id(),RING_F_SC_DEQ);
+            if(!lanes[i].wire_ring){fprintf(stderr,"TCP wire ring allocation failed\n");goto done;}
+        }
+        for(unsigned i=0;i<count;++i)lanes[i].reply_ring=lanes[(i+o->queues)%count].wire_ring;
+    }
     for (unsigned i=0;i<count;i++) {
         unsigned p=i/o->queues;
         struct lane *l=&lanes[i];
@@ -635,7 +722,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
         if (block_path && atomic_load(running)) refresh_blocks(lanes,count,&policy,block_path,blocks,&block_active);
         if (sessions && atomic_load(running)) {
             uint64_t now_ns = monotonic_ns();
-            if (now_ns) tg_tcp_sweep(sessions, now_ns);
+            if (now_ns) tg_tcp_sweep_send(sessions,now_ns,active_proxy?retry_wire:NULL,lanes);
             tcp_table_report(sessions);
         }
     }
@@ -650,6 +737,8 @@ done:
         if (l->sessions) {
             printf("FINAL TCP port=%s q=%u ", l->in->port_name,l->q);
             tcp_lane_report(&l->counters);
+            printf("FINAL TCP_PROXY port=%s q=%u challenge=%" PRIu64 " authenticated=%" PRIu64
+                   " wire_error=%" PRIu64 "\n",l->in->port_name,l->q,l->counters.challenge,l->counters.authenticated,l->counters.wire_error);
         }
         if (l->defense) {
             printf("FINAL DEFENSE port=%s q=%u hits=%" PRIu64 " policy_drop=%" PRIu64
@@ -683,7 +772,14 @@ done:
     if (sessions && launched) tcp_table_report(sessions);
     live.state="stopped";policy_status(&live,count);
     rte_free(sessions);
-    for (unsigned i=0; i<count; ++i) { rte_free(lanes[i].defense);rte_free(lanes[i].attack); }
+    for (unsigned i=0; i<count; ++i) {
+        if(lanes[i].wire_ring){
+            void *m;
+            while(!rte_ring_dequeue(lanes[i].wire_ring,&m))rte_pktmbuf_free(m);
+            rte_ring_free(lanes[i].wire_ring);
+        }
+        rte_free(lanes[i].defense);rte_free(lanes[i].attack);
+    }
     bool closed=true;
     for (unsigned p=0;p<np;p++)
         if (dpdk_close_port(&ports[p])) closed=false;

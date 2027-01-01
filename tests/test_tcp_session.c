@@ -1,4 +1,5 @@
 #include "security/tcp_session.h"
+#include "security/tcp_wire.h"
 
 #include <pthread.h>
 #include <sched.h>
@@ -285,6 +286,86 @@ static void service_handshake(void)
     CHECK(!process(packet(CLIENT,SERVER,1001,80,ACK,101,201),NS,true).block);
 }
 
+static struct tg_def_packet wire(struct tg_def_packet p)
+{
+    p.proxy_wire_ok=true; p.l2_len=14; p.ip_header_len=20; p.tcp_header_len=20;
+    p.tcp_window=4096; p.ethernet[12]=8; p.ethernet[0]=2; p.ethernet[6]=4;
+    return p;
+}
+static void wire_checks(void)
+{
+    struct tg_def_packet p=wire(syn(CLIENT,SERVER,1000)),parsed;
+    uint8_t frame[TG_TCP_CONTROL_BYTES];
+    struct tg_tcp_wire_action a={.mode=TG_TCP_CONTROL,.flags=SYN,.seq=100,.window=4096};
+    CHECK(tg_tcp_wire_control(&p,a,false,frame,sizeof(frame))==sizeof(frame));
+    CHECK(tg_def_classify(frame,sizeof(frame),sizeof(frame),&parsed));
+    CHECK(parsed.src==p.src&&parsed.dst==p.dst&&parsed.tcp_seq==100&&parsed.tcp_flags==SYN);
+    CHECK(tg_tcp_wire_prepare(&parsed,frame,sizeof(frame)));
+    struct tg_tcp_wire_action rewrite={.mode=TG_TCP_REWRITE,.seq=123,.ack=456};
+    CHECK(tg_tcp_wire_rewrite(&parsed,rewrite,frame,sizeof(frame)));
+    CHECK(tg_def_classify(frame,sizeof(frame),sizeof(frame),&parsed));
+    CHECK(parsed.tcp_seq==123&&parsed.tcp_ack==456&&tg_tcp_wire_prepare(&parsed,frame,sizeof(frame)));
+    frame[45]^=1;
+    CHECK(!tg_tcp_wire_prepare(&parsed,frame,sizeof(frame)));
+    a.flags=SYN|ACK;a.seq=200;a.ack=101;
+    CHECK(tg_tcp_wire_control(&p,a,true,frame,sizeof(frame))==sizeof(frame));
+    CHECK(tg_def_classify(frame,sizeof(frame),sizeof(frame),&parsed));
+    CHECK(parsed.src==p.dst&&parsed.dst==p.src&&parsed.src_port==p.dst_port&&
+          parsed.dst_port==p.src_port&&tg_tcp_wire_prepare(&parsed,frame,sizeof(frame)));
+}
+static unsigned retry_count;
+static void retry(void *ctx,uint32_t route,const uint8_t *data,size_t len)
+{ (void)ctx;CHECK(route==7 && len>=54 && data[47]==SYN);++retry_count; }
+static void proxy(void)
+{
+    init("object web 192.0.2.2/32 tcp 443 443 100\ntcp_session web strict 10 60\ntcp_proxy web\ntcp_concurrent web object 1\n");
+    struct tg_def_packet p=wire(syn(CLIENT,SERVER,1000));
+    struct tg_tcp_result r=process(p,NS,true);
+    CHECK((r.events&TG_TCP_CHALLENGE) && r.forward.mode==TG_TCP_SUPPRESS && r.reply.mode==TG_TCP_CONTROL && r.reply.flags==(SYN|ACK));
+    uint32_t cookie=r.reply.seq;
+    CHECK(tg_tcp_snapshot(table).active==0);
+    CHECK(process(p,NS,true).reply.seq==cookie);
+    p=wire(packet(CLIENT,SERVER,1001,443,ACK,101,cookie+1));
+    CHECK(process(p,NS,true).block && tg_tcp_snapshot(table).active==0);
+    p=wire(packet(CLIENT,SERVER,1000,443,ACK,101,cookie+1)); p.proxy_route=7;
+    r=process(p,NS,true);
+    CHECK((r.events&TG_TCP_AUTHENTICATED) && r.forward.mode==TG_TCP_CONTROL && r.forward.flags==SYN && r.forward.seq==100);
+    CHECK(tg_tcp_snapshot(table).half_open==1);
+    retry_count=0; tg_tcp_sweep_send(table,2*NS,retry,NULL);
+    CHECK(retry_count==1);
+    r=process(p,2*NS,true);CHECK(r.forward.mode==TG_TCP_SUPPRESS && !r.block);
+    p=wire(reply(1000,101));r=process(p,2*NS,true);
+    CHECK(r.events&TG_TCP_ESTABLISHED);
+    CHECK(r.reply.mode==TG_TCP_CONTROL && r.reply.flags==ACK && r.reply.ack==201);
+    CHECK(r.forward.mode==TG_TCP_CONTROL && r.forward.flags==ACK && r.forward.seq==cookie+1);
+    CHECK(tg_tcp_snapshot(table).established==1 && tg_tcp_snapshot(table).half_open==0);
+    p=wire(packet(CLIENT,SERVER,1000,443,ACK,101,cookie+1));p.tcp_payload=5;
+    r=process(p,3*NS,true);CHECK(!r.block && r.forward.mode==TG_TCP_REWRITE && r.forward.ack==201);
+    p=wire(packet(SERVER,CLIENT,443,1000,ACK,201,106));p.tcp_payload=5;
+    r=process(p,3*NS,true);CHECK(!r.block && r.forward.mode==TG_TCP_REWRITE && r.forward.seq==cookie+1);
+    p=wire(reply(1000,101));r=process(p,3*NS,true);
+    CHECK(r.reply.mode==TG_TCP_CONTROL && r.forward.mode==TG_TCP_SUPPRESS && !r.block);
+    tg_tcp_sweep(table,64*NS);CHECK(tg_tcp_snapshot(table).active==0);
+    p=wire(packet(CLIENT,SERVER,1000,443,ACK,101,cookie+1));
+    CHECK(process(p,64*NS,true).block);
+    p=wire(syn(CLIENT,SERVER,1002));r=process(p,65*NS,false);
+    CHECK(!r.block && r.forward.mode==TG_TCP_KEEP && r.reply.mode==TG_TCP_KEEP && !(r.events&TG_TCP_CHALLENGE));
+}
+
+static void slow_and_retransmit(void)
+{
+    init("object web 192.0.2.2/32\ntcp_session web strict 10 60\ntcp_slow web 5\ntcp_retransmit web 1\n");
+    struct tg_def_packet p=syn(CLIENT,SERVER,1000);
+    CHECK(!process(p,NS,true).block);
+    CHECK(!process(p,NS,true).block);
+    CHECK(process(p,NS,true).events&TG_TCP_RETRANS_LIMIT);
+    CHECK(!process(reply(1000,101),NS,true).block);
+    p=packet(CLIENT,SERVER,1000,443,ACK,101,201);
+    CHECK(!process(p,NS,true).block);
+    CHECK(!process(p,5*NS,true).block);
+    CHECK(process(p,6*NS,true).events&TG_TCP_SLOW);
+    CHECK(process(p,6*NS,true).block);
+}
 int main(void)
 {
     table=malloc(tg_tcp_table_size());
@@ -294,6 +375,11 @@ int main(void)
     CHECK(load("object web 192.0.2.2/32\ntcp_session web loose 3 30\n"
                "tcp_new web src 3\ntcp_new web src 4\n") < 0);
     CHECK(load("object web 192.0.2.2/32\ntcp_session web strict 3 30\ntcp_concurrent web src 99999\n") < 0);
+    CHECK(load("object web 192.0.2.2/32 tcp 443 443 100\ntcp_session web strict 10 60\ntcp_proxy web\n") == 0);
+    CHECK(load("object web 192.0.2.2/32\ntcp_session web strict 10 60\ntcp_slow web 10\ntcp_retransmit web 2\n") == 0);
+    wire_checks();
+    proxy();
+    slow_and_retransmit();
     handshake_and_expiry();
     service_handshake();
     quotas();

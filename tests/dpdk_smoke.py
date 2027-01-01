@@ -522,3 +522,48 @@ def test_live_policy(root):
 
 with tempfile.TemporaryDirectory() as folder:
     test_live_policy(Path(folder))
+
+def checksum(data):
+    if len(data)%2:data+=b"\0"
+    total=sum(struct.unpack("!%dH"%(len(data)//2),data))
+    while total>>16:total=(total&65535)+(total>>16)
+    return (~total)&65535
+
+def valid_tcp(frame):
+    f=bytearray(frame);ip=f[14:34];tcp=f[34:54]
+    ip[10:12]=struct.pack("!H",checksum(ip));f[14:34]=ip
+    tcp[16:18]=struct.pack("!H",checksum(ip[12:20]+b"\0\x06\0\x14"+tcp));f[34:54]=tcp
+    return bytes(f)
+
+def test_proxy_challenge(root):
+    cores=",".join(f"{i}@{cpus[i%len(cpus)]}" for i in range(3))
+    client,server="198.51.100.2","192.0.2.2"
+    syn=valid_tcp(tcp_frame(client,server,1000,443,2,100))
+    # Invalid checksum must not produce another challenge.
+    invalid=bytearray(syn);invalid[50]^=1
+    write(root/"in0",[syn,bytes(invalid)])
+    write(root/"in1",[valid_tcp(tcp_frame(server,"198.51.100.3",80,1000,2,200))])
+    (root/"policy").write_text("object proxy 192.0.2.2/32 tcp 443 443 100\n"
+                               "tcp_session proxy strict 10 60\ntcp_proxy proxy\n")
+    args=[str(exe),"--lcores",cores,"--no-huge","--no-pci","--no-shconf","-m","192",
+          "--vdev","net_pcap0,rx_pcap=in0,tx_pcap=out0","--vdev","net_pcap1,rx_pcap=in1,tx_pcap=out1",
+          "--","--port","net_pcap0","--peer","net_pcap1","--mode","inline","--allow-remote",
+          "--defense-policy","policy","--defense-mode","enforce"]
+    with subprocess.Popen(args,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as proc:
+        try:
+            time.sleep(3)
+        finally:
+            proc.send_signal(signal.SIGTERM)
+            log=proc.communicate(timeout=8)[0];print(log)
+    assert proc.returncode==0,log
+    assert "challenge=1 authenticated=0 wire_error=0" in log,log
+    assert read(root/"out1")==[],"unverified SYN forwarded to backend"
+    challenges=[f for f in read(root/"out0") if f[47]==18]
+    assert len(challenges)==1,challenges
+    f=challenges[0]
+    assert f[:12]==syn[6:12]+syn[:6] and f[26:34]==syn[30:34]+syn[26:30]
+    assert struct.unpack_from("!I",f,42)[0]==101 and checksum(f[14:34])==0
+    assert checksum(f[26:34]+b"\0\x06\0\x14"+f[34:54])==0
+
+with tempfile.TemporaryDirectory() as folder:
+    test_proxy_challenge(Path(folder))

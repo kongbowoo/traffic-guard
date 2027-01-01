@@ -1,4 +1,9 @@
 #include "security/tcp_session.h"
+#include "security/tcp_wire.h"
+#ifdef __linux__
+#include <sys/random.h>
+#include <errno.h>
+#endif
 
 #include <stdatomic.h>
 #include <string.h>
@@ -13,6 +18,8 @@
 #define SYN 0x02u
 #define RST 0x04u
 #define ACK 0x10u
+#define ADV(k) (1u<<(k))
+#define COOKIE_EPOCH (16u*NS)
 _Static_assert(FLOW_SETS * FLOW_WAYS == TG_TCP_MAX_FLOWS, "flow capacity");
 
 enum phase { OPENING, REPLY, ESTABLISHED, CLOSING };
@@ -44,6 +51,13 @@ struct flow {
     enum phase phase;
     bool used, initiator_lo, inbound;
     struct quota *src, *dst; /* slots pinned by active references */
+    uint64_t progress_at, retrans_at, retry_at;
+    uint32_t progress_end, last_data_seq, retrans_count, cookie, retry_route;
+    uint16_t last_data_len, client_window;
+    uint8_t retries;
+    bool backend_ready, proxied, data_seen;
+    uint8_t retry_frame[TG_TCP_CONTROL_BYTES];
+
 };
 struct flow_set {
     atomic_bool lock;
@@ -52,6 +66,7 @@ struct flow_set {
 struct tg_tcp_table {
     const struct tg_def_config *cfg;
     uint32_t seed;
+    uint64_t cookie_key[2];
     atomic_uint active, established, closing, half_open;
     atomic_uint_fast64_t expired;
     struct flow_set sets[FLOW_SETS];
@@ -115,6 +130,19 @@ int tg_tcp_init(struct tg_tcp_table *t, const struct tg_def_config *cfg,
     memset(t, 0, sizeof(*t));
     t->cfg = cfg;
     t->seed = seed;
+    if (cfg->proxy_objects) {
+#ifdef __linux__
+        size_t got=0;
+        while(got<sizeof(t->cookie_key)) {
+            ssize_t n=getrandom((uint8_t *)t->cookie_key+got,sizeof(t->cookie_key)-got,0);
+            if(n<0 && errno==EINTR)continue;
+            if(n<=0)return -1;
+            got+=(size_t)n;
+        }
+#else
+        return -1; /* no insecure PRNG fallback */
+#endif
+    }
     atomic_init(&t->active, 0);
     atomic_init(&t->established, 0);
     atomic_init(&t->closing, 0);
@@ -375,6 +403,7 @@ static struct tg_tcp_result in_flow(struct tg_tcp_table *t, struct flow *f,
         f->phase = ESTABLISHED;
         f->expect_client = f->client_ack;
         f->expect_server = p->tcp_ack;
+        f->progress_at=now; f->progress_end=f->client_ack;
         atomic_fetch_add_explicit(&t->established, 1, memory_order_relaxed);
         r.events |= TG_TCP_ESTABLISHED;
     }
@@ -397,6 +426,140 @@ static struct tg_tcp_result in_flow(struct tg_tcp_table *t, struct flow *f,
     return r;
 }
 
+static struct tg_tcp_wire_action control(uint8_t flags,uint32_t seq,uint32_t ack,uint16_t window)
+{
+    return (struct tg_tcp_wire_action){.mode=TG_TCP_CONTROL,.flags=flags,.seq=seq,.ack=ack,.window=window};
+}
+static struct tg_tcp_result proxy_invalid(void)
+{
+    struct tg_tcp_result r=issue(TG_TCP_PROXY_INVALID,true);
+    r.advanced_checked=ADV(TG_TCP_ADV_PROXY);r.advanced_exceeded=r.advanced_checked;
+    return r;
+}
+static struct tg_tcp_result challenge(struct tg_tcp_table *t,const struct tg_def_packet *p,uint64_t now)
+{
+    if(!p->proxy_wire_ok || p->tcp_payload || (p->tcp_flags&0x3fu)!=SYN) return proxy_invalid();
+    struct tg_tcp_result r=issue(TG_TCP_CHALLENGE,false);
+    r.advanced_checked=ADV(TG_TCP_ADV_PROXY);
+    r.forward.mode=TG_TCP_SUPPRESS;
+    r.reply=control(SYN|ACK,tg_tcp_cookie(t->cookie_key,p,p->tcp_seq,now/COOKIE_EPOCH),p->tcp_seq+1,536);
+    return r;
+}
+static bool cookie_ok(const struct tg_tcp_table *t,const struct tg_def_packet *p,uint64_t now)
+{
+    if(!p->proxy_wire_ok || (p->tcp_flags&0x37u)!=ACK) return false;
+    uint64_t epoch=now/COOKIE_EPOCH;
+    uint32_t cookie=p->tcp_ack-1,isn=p->tcp_seq-1;
+    return cookie==tg_tcp_cookie(t->cookie_key,p,isn,epoch) ||
+           (epoch && cookie==tg_tcp_cookie(t->cookie_key,p,isn,epoch-1));
+}
+static void retransmit_rate(const struct tg_tcp_policy *policy,struct flow *f,
+                            struct tg_tcp_result *r,uint64_t now)
+{
+    if(!policy->retransmit_pps||!(r->events&TG_TCP_RETRANSMIT))return;
+    r->advanced_checked|=ADV(TG_TCP_ADV_RETRANS);
+    if(elapsed(now,f->retrans_at,NS)){f->retrans_at=now;f->retrans_count=0;}
+    if(f->retrans_count<UINT32_MAX)++f->retrans_count;
+    if(f->retrans_count>policy->retransmit_pps){
+        r->events|=TG_TCP_RETRANS_LIMIT;r->block=true;r->advanced_exceeded|=ADV(TG_TCP_ADV_RETRANS);
+    }
+}
+static struct tg_tcp_result advanced_flow(struct tg_tcp_table *t,struct flow *f,
+                      const struct tg_def_packet *p,bool from_lo,uint64_t now,bool enforce)
+{
+    const struct tg_tcp_policy *policy=&t->cfg->object[f->owner].tcp;
+    bool initiator=f->initiator_lo==from_lo, inbound=f->inbound&&initiator;
+    bool established=f->phase==ESTABLISHED, data=inbound&&p->tcp_payload&&!(p->tcp_flags&(SYN|RST));
+    if (policy->slow_seconds && inbound && established && !(p->tcp_flags&(RST|FIN)) &&
+        elapsed(now,f->progress_at,(uint64_t)policy->slow_seconds*NS)) {
+        struct tg_tcp_result r=issue(TG_TCP_SLOW,true);
+        r.advanced_checked=r.advanced_exceeded=ADV(TG_TCP_ADV_SLOW);
+        if(enforce)return r;
+        /* Observe, retain state and do not prevent later progress. */
+        struct tg_tcp_result next=in_flow(t,f,p,from_lo,now);
+        r.events|=next.events; r.block|=next.block;
+        if(data) {
+            uint32_t end=p->tcp_seq+p->tcp_payload,advance=end-f->progress_end;
+            if(advance && advance<UINT32_C(0x80000000)){f->progress_end=end;touch(&f->progress_at,now);}
+        }
+        return r;
+    }
+    bool duplicate=data&&established&&f->data_seen&&f->last_data_seq==p->tcp_seq&&f->last_data_len==p->tcp_payload;
+    struct tg_tcp_result r=in_flow(t,f,p,from_lo,now);
+    if (policy->slow_seconds && inbound && established && !(p->tcp_flags&(RST|FIN))) {
+        r.advanced_checked|=ADV(TG_TCP_ADV_SLOW);
+        if(!r.block&&data){
+            uint32_t end=p->tcp_seq+p->tcp_payload,advance=end-f->progress_end;
+            if(advance && advance<UINT32_C(0x80000000)){f->progress_end=end;touch(&f->progress_at,now);}
+        }
+    }
+    if(policy->retransmit_pps) {
+        if(!r.block&&data&&f->phase==ESTABLISHED){
+            f->data_seen=true;f->last_data_seq=p->tcp_seq;f->last_data_len=p->tcp_payload;
+        }
+        if(duplicate)r.events|=TG_TCP_RETRANSMIT;
+        retransmit_rate(policy,f,&r,now);
+    }
+    return r;
+}
+static struct tg_tcp_result proxy_flow(struct tg_tcp_table *t,struct flow *f,
+                      const struct tg_def_packet *p,bool from_lo,uint64_t now,bool enforce)
+{
+    if(!p->proxy_wire_ok)return proxy_invalid();
+    bool initiator=f->initiator_lo==from_lo;
+    struct tg_tcp_result r={0};
+    r.advanced_checked=ADV(TG_TCP_ADV_PROXY);
+    if(initiator&&(p->tcp_flags&0x3fu)==SYN&&p->tcp_seq==f->client_seq&&!p->tcp_payload){
+        r.events=TG_TCP_RETRANSMIT|TG_TCP_CHALLENGE;
+        r.forward.mode=TG_TCP_SUPPRESS;
+        r.reply=control(SYN|ACK,f->cookie,f->client_seq+1,536);
+        return r;
+    }
+    if(!initiator&&(p->tcp_flags&0x3fu)==(SYN|ACK)&&!p->tcp_payload&&p->tcp_ack==f->client_seq+1){
+        bool first=f->phase==OPENING;
+        if(!first && (f->phase!=ESTABLISHED||p->tcp_seq!=f->server_seq))return proxy_invalid();
+        if(first){
+            if(!complete_pending(t,f)){r.events=TG_TCP_RESOURCE;r.block=true;r.advanced_miss=ADV(TG_TCP_ADV_PROXY);return r;}
+            f->backend_ready=true; f->server_seq=p->tcp_seq; f->expect_server=p->tcp_seq+1;
+            f->expect_client=f->client_seq+1; f->client_ack=f->client_seq+1;
+            f->phase=ESTABLISHED;f->progress_at=now;f->progress_end=f->client_seq+1;
+            touch(&f->last,now);atomic_fetch_add_explicit(&t->established,1,memory_order_relaxed);
+            r.events=TG_TCP_ESTABLISHED;
+        }else r.events=TG_TCP_RETRANSMIT;
+        r.reply=control(ACK,f->client_seq+1,f->server_seq+1,f->client_window);
+        /* Backend ACK returns toward ingress. Advertise its unscaled receive
+         * window to the client with a pure ACK in the cookie sequence space. */
+        if(first)r.forward=control(ACK,f->cookie+1,f->client_seq+1,p->tcp_window);
+        else r.forward.mode=TG_TCP_SUPPRESS;
+        return r;
+    }
+    if(f->phase==OPENING) {
+        if(!initiator && (p->tcp_flags&(RST|ACK))==(RST|ACK) && p->tcp_ack==f->client_seq+1) {
+            if(!complete_pending(t,f)){r.events=TG_TCP_RESOURCE;r.block=true;r.advanced_miss=ADV(TG_TCP_ADV_PROXY);return r;}
+            f->phase=CLOSING; f->closing_since=now;atomic_fetch_add_explicit(&t->closing,1,memory_order_relaxed);
+            r.forward=control(RST|ACK,f->cookie+1,f->client_seq+1,0);r.events=TG_TCP_CLOSING;return r;
+        }
+        if(initiator && (p->tcp_flags&RST) && p->tcp_seq==f->client_seq+1) {
+            if(!complete_pending(t,f)){r.events=TG_TCP_RESOURCE;r.block=true;r.advanced_miss=ADV(TG_TCP_ADV_PROXY);return r;}
+            f->phase=CLOSING;f->closing_since=now;atomic_fetch_add_explicit(&t->closing,1,memory_order_relaxed);
+            r.forward=control(RST,f->client_seq+1,0,0);r.events=TG_TCP_CLOSING;return r;
+        }
+        if(initiator&&(p->tcp_flags&0x37u)==ACK&&p->tcp_ack==f->cookie+1&&p->tcp_seq==f->client_seq+1) {
+            r.forward.mode=TG_TCP_SUPPRESS; /* no data acknowledgement; client retransmits */
+            return r;
+        }
+        return proxy_invalid();
+    }
+    if(!f->backend_ready || (p->tcp_flags&SYN))return proxy_invalid();
+    uint32_t delta=f->cookie-f->server_seq;
+    struct tg_def_packet normal=*p;
+    if(initiator&&(p->tcp_flags&ACK))normal.tcp_ack-=delta;
+    r=advanced_flow(t,f,&normal,from_lo,now,enforce);
+    r.advanced_checked|=ADV(TG_TCP_ADV_PROXY);
+    if(!r.block)r.forward=(struct tg_tcp_wire_action){.mode=TG_TCP_REWRITE,
+        .seq=initiator?p->tcp_seq:p->tcp_seq+delta,.ack=normal.tcp_ack};
+    return r;
+}
 struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *t,
                                     const struct tg_def_packet *p,
                                     uint64_t now, bool enforce)
@@ -434,11 +597,15 @@ struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *t,
         f = NULL;
     }
     if (f) {
-        r = in_flow(t, f, p, from_lo, now);
+        owner=f->owner;
+        r = f->proxied ? proxy_flow(t,f,p,from_lo,now,enforce) : advanced_flow(t,f,p,from_lo,now,enforce);
+        if(f->proxied && (p->tcp_flags&SYN))retransmit_rate(&t->cfg->object[owner].tcp,f,&r,now);
         goto done;
     }
-    if ((p->tcp_flags & (SYN | ACK)) != SYN) {
-        r = issue(TG_TCP_ORPHAN, strict);
+    bool proxy=enforce && dst>=0 && t->cfg->object[dst].tcp.proxy;
+    if(proxy && (p->tcp_flags&(SYN|ACK))==SYN) {r=challenge(t,p,now);goto done;}
+    if(proxy ? !cookie_ok(t,p,now) : (p->tcp_flags & (SYN | ACK)) != SYN) {
+        r=proxy?proxy_invalid():issue(TG_TCP_ORPHAN,strict);
         goto done;
     }
     if (!free) {
@@ -449,14 +616,36 @@ struct tg_tcp_result tg_tcp_process(struct tg_tcp_table *t,
             }
         }
     }
-    r = free ? admit(t, free, key, from_lo, owner, dst >= 0, p, now, enforce) :
+    if(proxy) {
+        struct tg_def_packet syn=*p;
+        syn.tcp_seq=p->tcp_seq-1;syn.tcp_payload=0;syn.tcp_flags=SYN;
+        r=free?admit(t,free,key,from_lo,owner,true,&syn,now,true):admission_miss(&t->cfg->object[owner].tcp,true);
+        r.advanced_checked|=ADV(TG_TCP_ADV_PROXY);
+        if(r.events&TG_TCP_RESOURCE)r.advanced_miss|=ADV(TG_TCP_ADV_PROXY);
+        if((r.events&TG_TCP_NEW)&&!r.block) {
+            free->proxied=true;free->cookie=p->tcp_ack-1;free->client_window=p->tcp_window;
+            free->retry_route=p->proxy_route;free->retry_at=now+NS;
+            r.events|=TG_TCP_AUTHENTICATED;
+            r.forward=control(SYN,syn.tcp_seq,0,p->tcp_window);
+            if(!tg_tcp_wire_control(p,r.forward,false,free->retry_frame,sizeof(free->retry_frame))){
+                r=proxy_invalid();(void)retire(t,free);
+            }
+        }
+    } else r = free ? admit(t, free, key, from_lo, owner, dst >= 0, p, now, enforce) :
                admission_miss(&t->cfg->object[owner].tcp,dst>=0);
 done:
+    r.owner=(uint8_t)owner;
+    if(t->cfg->object[owner].tcp.session_check && !(r.events&TG_TCP_CHALLENGE)) {
+        r.advanced_checked|=ADV(TG_TCP_ADV_SESSION);
+        if(r.events&TG_TCP_RESOURCE)r.advanced_miss|=ADV(TG_TCP_ADV_SESSION);
+        else if(r.block&&(r.events&(TG_TCP_ORPHAN|TG_TCP_INVALID|TG_TCP_PROXY_INVALID)))
+            r.advanced_exceeded|=ADV(TG_TCP_ADV_SESSION);
+    }
     unlock(&set->lock);
     return r;
 }
 
-void tg_tcp_sweep(struct tg_tcp_table *t, uint64_t now)
+void tg_tcp_sweep_send(struct tg_tcp_table *t,uint64_t now,tg_tcp_retry_fn send,void *ctx)
 {
     if (!t) return;
     for (unsigned i = 0; i < FLOW_SETS; ++i) {
@@ -465,10 +654,16 @@ void tg_tcp_sweep(struct tg_tcp_table *t, uint64_t now)
         for (unsigned j = 0; j < FLOW_WAYS; ++j) {
             struct flow *f = &set->slot[j];
             if (f->used && expired(t, f, now)) (void)retire(t, f);
+            else if(send&&f->used&&f->proxied&&f->phase==OPENING&&f->retries<3&&now>=f->retry_at) {
+                send(ctx,f->retry_route,f->retry_frame,sizeof(f->retry_frame));
+                ++f->retries; f->retry_at=now+(NS<<f->retries);
+            }
         }
         unlock(&set->lock);
     }
 }
+
+void tg_tcp_sweep(struct tg_tcp_table *t,uint64_t now){tg_tcp_sweep_send(t,now,NULL,NULL);}
 
 struct tg_tcp_stats tg_tcp_snapshot(const struct tg_tcp_table *t)
 {

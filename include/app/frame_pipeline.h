@@ -13,13 +13,16 @@ struct tg_frame_view {
 enum tg_frame_action { TG_FRAME_PASS, TG_FRAME_DROP, TG_FRAME_OBSERVE };
 typedef enum tg_frame_action (*tg_frame_inspect_fn)(void *, const struct tg_frame_view *);
 typedef int (*tg_frame_send_fn)(void *, unsigned, const struct tg_frame_view *);
+/* 0: ordinary forwarding; 1: consumed; -1: transmit failed. */
+typedef int (*tg_frame_transform_fn)(void *,unsigned,const struct tg_frame_view *);
 struct tg_frame_pipeline {
     bool inline_mode, enforce;
     unsigned ports[2];
     tg_frame_inspect_fn inspect;
     tg_frame_send_fn send;
+    tg_frame_transform_fn transform;
     void *context;
-    uint64_t received, rejected, forwarded, observed, would_drop, dropped, tx_errors;
+    uint64_t received, rejected, forwarded, observed, would_drop, dropped, tx_errors, transformed;
 };
 /* Return 0 on handled frame, -1 on invalid input or transmit failure.
  * No implicit forwarding of truncated frames or unknown ingress ports. */

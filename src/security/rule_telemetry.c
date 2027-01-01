@@ -21,6 +21,12 @@ void tg_rule_merge(struct tg_def_interval *a,const struct tg_def_interval *b)
     for (unsigned i=0;i<TG_DEF_OBJECTS;++i)
         for (unsigned j=0;j<TG_DEF_SELECTORS;++j)
             a->discard[i][j]+=b->discard[i][j];
+    for(unsigned i=0;i<TG_DEF_OBJECTS;++i)
+        for(unsigned k=0;k<TG_TCP_ADV_KINDS;++k){
+            struct tg_def_rule_stats *r=&a->advanced[i][k];
+            const struct tg_def_rule_stats *v=&b->advanced[i][k];
+            r->matched+=v->matched;r->exceeded+=v->exceeded;r->state_miss+=v->state_miss;
+        }
     for (unsigned i=0;i<TG_DEF_OBJECTS;++i)
         for (unsigned k=0;k<TG_QUOTA_KINDS;++k)
             for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
@@ -59,6 +65,13 @@ void tg_rule_publish(const char *path,const struct tg_def_config *cfg,uint64_t r
                     APPEND("s %u %s %s %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
                            i,commands[k],scopes[j],r->matched,r->exceeded,r->state_miss);
             }
+    static const char *const advanced[TG_TCP_ADV_KINDS]={"tcp_proxy","tcp_slow","tcp_retransmit","tcp_session_check"};
+    for(unsigned i=0;i<cfg->objects;++i)
+        for(unsigned k=0;k<TG_TCP_ADV_KINDS;++k){
+            const struct tg_def_rule_stats *r=&sample->advanced[i][k];
+            if(r->matched)APPEND("a %u %s %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
+                                  i,advanced[k],r->matched,r->exceeded,r->state_miss);
+        }
 #undef APPEND
     int fd=socket(AF_UNIX,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
     if (fd>=0) {

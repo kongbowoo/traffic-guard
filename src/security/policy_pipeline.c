@@ -1,4 +1,5 @@
 #include "security/policy_pipeline.h"
+#include "security/tcp_wire.h"
 struct tg_policy_decision tg_policy_inspect(struct tg_def_worker *w,
     const struct tg_blocklist *blocks, struct tg_tcp_table *sessions,
     const struct tg_def_packet *p, uint64_t now_ns, bool enforce)
@@ -17,7 +18,20 @@ struct tg_policy_decision tg_policy_inspect(struct tg_def_worker *w,
     d.hit=denied || d.rate;
     if (sessions && !denied && (!d.hit || !enforce)) {
         d.tcp_checked=true;
-        d.tcp=tg_tcp_process(sessions,p,now_ns,enforce);
+        int target=enforce?tg_tcp_proxy_target(w->config,p):-1;
+        if(target>=0 && !p->proxy_wire_ok) {
+            d.tcp=(struct tg_tcp_result){.block=true,.events=TG_TCP_PROXY_INVALID,.owner=(uint8_t)target,
+                .advanced_checked=1u<<TG_TCP_ADV_PROXY,.advanced_exceeded=1u<<TG_TCP_ADV_PROXY};
+        } else d.tcp=tg_tcp_process(sessions,p,now_ns,enforce);
+        if(d.tcp.advanced_checked && d.tcp.owner<w->config->objects)
+            for(unsigned k=0;k<TG_TCP_ADV_KINDS;++k) {
+                unsigned bit=1u<<k;
+                if(d.tcp.advanced_checked&bit) {
+                    struct tg_def_rule_stats *r=&w->interval.advanced[d.tcp.owner][k];
+                    ++r->matched;r->exceeded+=!!(d.tcp.advanced_exceeded&bit);
+                    r->state_miss+=!!(d.tcp.advanced_miss&bit);
+                }
+            }
         /* Only inbound new-flow admissions return quota results; reverse
          * packets and existing-flow retransmissions are not quota matches. */
         if (d.object>=0 && (d.tcp.quota[TG_QUOTA_NEW].checked ||

@@ -11,6 +11,9 @@ struct tg_lite_policy {
     struct tg_tcp_table *sessions;
     const struct tg_blocklist *blocks;
     bool enforce;
+    struct tg_tcp_result wire;
+    struct tg_def_packet packet;
+    uint64_t challenges, authenticated;
     uint64_t classified, unclassified, hits, state_miss;
     uint64_t acl_deny, dynamic_deny, protocol_hits, rate_hits, tcp_hits;
     uint64_t objects[TG_DEF_OBJECTS][L_COUNT];

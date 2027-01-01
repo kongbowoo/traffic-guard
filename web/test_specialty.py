@@ -41,7 +41,7 @@ class Specialty(unittest.TestCase):
         self.assertGreaterEqual(len(items),61)
         methods={x["id"]:x for x in items["tcp.syn_flood"]["methods"]}
         self.assertEqual(methods["syn_rate"]["status"],"available")
-        self.assertEqual(methods["syn_cookie"]["status"],"planned")
+        self.assertEqual(methods["syn_cookie"]["status"],"available")
         self.assertEqual(methods["syn_rate"]["detector"],"fixed_threshold")
         self.assertEqual(methods["syn_rate"]["unit"],"pps")
         self.assertEqual(items["http2.rapid_reset"]["status"],"planned")

@@ -89,12 +89,16 @@ def config_map(config):
             rows[(key, command, "")] = tuple(args)
         elif command in defense.TCP_COMMANDS:
             rows[(key, command, args[0])] = (args[1],)
+        elif command in defense.TCP_ADV:
+            if len(args)!=int(defense.TCP_ADV[command] is not None):
+                raise defense.Invalid("高级 TCP 配置格式无效")
+            rows[(key,command,"object")]=tuple(args) or ("enabled",)
         else:
             raise defense.Invalid("历史发布配置包含未知字段，不能安全比较")
         if specialty:
-            if command not in ("limit","discard",*defense.TCP_COMMANDS) or len(specialty)!=3:
+            if command not in ("limit","discard",*defense.TCP_COMMANDS,*defense.TCP_ADV) or len(specialty)!=3:
                 raise defense.Invalid("专项历史配置格式无效")
-            rows[(key,"specialty",command+" "+" ".join(args[:3] if command=="limit" else args[:1]))]=specialty
+            rows[(key,"specialty",command+" "+("object" if command in defense.TCP_ADV else " ".join(args[:3] if command=="limit" else args[:1])))]=specialty
             specialty=None
     if specialty:
         raise defense.Invalid("专项历史配置缺少规则")
@@ -233,6 +237,10 @@ def preview(c, data, home):
         warnings.append("存在重叠防护网段，最长前缀、协议端口专用对象、较高优先级依次优先，策略不叠加："+"；".join(f"{a} / {b}" for a,b in overlaps))
     if any(k[1]=="tcp_session" and v[0]=="strict" for k,v in after.items()):
         warnings.append("候选策略启用严格 TCP 会话检测；直路执行前须确认双向握手可见。")
+    if any(k[1]=="tcp_proxy" for k in after):
+        warnings.append("主动 SYN Proxy 仅在双向直路 enforce 模式生效；需重启，受限 IPv4 /32 单端口、无 VLAN/分片/高级 TCP 选项。请先在隔离链路验证。")
+    if any(k[1]=="tcp_slow" for k in after):
+        warnings.append("TCP 无数据进展检测可能影响正常空闲长连接；按业务设置阈值。")
     if any(k[1]=="tcp_half_open" for k in after):
         warnings.append("半连接配额需要双向握手可见（宽松、严格均适用）；缺少回程时可能持续计入半连接直至超时。建议先观察。")
     if any(k[1]=="discard" and k[2] in ("ip_frag","tcp_frag","udp_frag","tcp_syn_payload","tcp_urgent_pointer") for k in after):

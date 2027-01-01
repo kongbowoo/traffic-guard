@@ -13,6 +13,9 @@ METHODS = MappingProxyType({
     "malformed_drop": "异常协议报文丢弃",
     "fragment_drop": "分片丢弃",
     "syn_rate": "SYN 专项限速",
+    "source_auth": "源地址可达性认证",
+    "client_progress_timeout": "客户端无数据进展检测",
+    "retransmit_limit": "异常重传限速",
     "syn_cookie": "SYN Cookie",
     "syn_proxy": "SYN Proxy",
     "session_check": "会话合法性检查",
@@ -27,7 +30,7 @@ METHODS = MappingProxyType({
 })
 # All mappings are design targets; CAPABILITIES is the executable subset.
 ATTACKS = MappingProxyType({
-    "tcp.syn_flood": ("syn_rate", "source_rate", "tcp_half_open", "syn_cookie", "syn_proxy"),
+    "tcp.syn_flood": ("syn_rate", "source_rate", "tcp_half_open", "source_auth", "syn_cookie", "syn_proxy"),
     "tcp.ack_flood": ("session_check", "pps", "ack_only_rate"),
     "tcp.connection_flood": ("tcp_new", "tcp_concurrent"),
     "udp.flood": ("pps", "bps", "source_rate"),
@@ -45,8 +48,8 @@ ATTACKS = MappingProxyType({
     "tcp.rst_flood": ("session_check", "pps",),
     "tcp.fin_flood": ("session_check", "pps",),
     "tcp.psh_ack_flood": ("session_check", "pps",),
-    "tcp.slow_connection": ("tcp_concurrent",),
-    "tcp.retransmission_anomaly": ("session_check",),
+    "tcp.slow_connection": ("tcp_concurrent", "client_progress_timeout"),
+    "tcp.retransmission_anomaly": ("session_check", "retransmit_limit"),
     "tcp.flag_anomaly": ("malformed_drop",),
     "udp.random_port_flood": ("acl", "pps",),
     "udp.fragment_flood": ("fragment_drop", "pps",),
@@ -136,6 +139,19 @@ for attack,selector,note in (
     ("fin","tcp_fin","FIN or FIN+ACK"),("psh_ack","tcp_psh_ack","PSH+ACK packets, including legitimate data")):
     _PPS[("tcp."+attack+"_flood","pps")]=capability(selector,"tcp",note)
     _PPS[("tcp."+attack+"_flood","source_rate")]=capability(selector,"tcp",note+" per source",scopes=("src",))
+def advanced(command,unit,note):
+    return dict(selector="tcp",transport="tcp",note=note,unit=unit,command=command,
+                scopes=["object"] if unit else [],detector="session_state")
+for method in ("source_auth","syn_cookie","syn_proxy"):
+    _PPS[("tcp.syn_flood",method)]=advanced("tcp_proxy",None,
+        "同一 SYN Cookie + Proxy 机制，三选一；仅直路 enforce、双向、IPv4 /32 单端口，无 VLAN/分片；重启生效。")
+for attack in ("ack_flood","syn_ack_flood","rst_flood","fin_flood","psh_ack_flood","retransmission_anomaly"):
+    _PPS[("tcp."+attack,"session_check")]=advanced("tcp_session_check",None,
+        "严格状态检查；不等于完整 TCP 窗口/重组校验。同一对象只需配置一次。")
+_PPS[("tcp.slow_connection","client_progress_timeout")]=advanced("tcp_slow","seconds",
+    "已建立入向会话客户端无有效数据进展时长；收到后续报文时判定，可能影响正常长连接。")
+_PPS[("tcp.retransmission_anomaly","retransmit_limit")]=advanced("tcp_retransmit","pps",
+    "每连接每秒已识别重传次数；仅握手重传和重复相同客户端数据段，不是完整 TCP 重组。")
 CAPABILITIES = MappingProxyType(_PPS)
 DETECTORS = MappingProxyType({
     "fixed_threshold": "固定阈值（报文特征/令牌桶）",

@@ -24,6 +24,7 @@ DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dn
 SCOPES = ("object", "dst", "src")
 TCP_QUOTAS = {"new":10**9,"concurrent":32768,"half_open":32768}
 TCP_COMMANDS = tuple("tcp_"+k for k in TCP_QUOTAS)
+TCP_ADV = {"tcp_proxy":None,"tcp_session_check":None,"tcp_slow":86400,"tcp_retransmit":1000000}
 ACL_PER_OBJECT = 64
 ACL_TOTAL = 512
 MAX_RATE = (2**64 - 10**9) // 10**9  # per-lane token bucket upper bound
@@ -106,7 +107,7 @@ def validate_policy(policy):
             seen.add(key)
     quota_keys=set()
     if tcp is None:
-        require(not any(r[1] in TCP_COMMANDS for r in compiled),"TCP 专项连接限制必须开启 TCP 会话检测")
+        require(not any(r[1] in (*TCP_COMMANDS,*TCP_ADV) for r in compiled),"TCP 专项连接限制必须开启 TCP 会话检测")
         return
     fields(tcp, ("mode", "syn", "idle", "close", "new", "concurrent") + (("half_open",) if isinstance(tcp,dict) and "half_open" in tcp else ()))
     require(tcp["mode"] in ("loose", "strict"), "TCP 会话模式无效")
@@ -119,7 +120,17 @@ def validate_policy(policy):
             require(scope in SCOPES, "TCP 连接限制范围无效")
             integer(value, 1, maximum, "TCP 连接限制")
             quota_keys.add(("tcp_"+key,scope))
+    advanced_keys=set()
     for _,command,rule,_ in compiled:
+        if command in TCP_ADV:
+            require(command not in advanced_keys,"同一高级 TCP 机制不能重复配置")
+            advanced_keys.add(command)
+            if command in ("tcp_proxy","tcp_session_check"):
+                require(tcp["mode"]=="strict","源认证/会话检查需要严格模式")
+            if command=="tcp_proxy":
+                require(tcp["syn"]>=5,"SYN Proxy 握手超时至少 5 秒")
+            if command=="tcp_slow":
+                require(rule["rate"]<tcp["idle"],"无进展超时必须小于会话空闲超时")
         if command in TCP_COMMANDS:
             key=(command,rule["scope"])
             require(key not in quota_keys,"专项连接限制与其他 TCP 连接规则重复")
@@ -141,7 +152,7 @@ def specialty_rules(policy):
         fields(entry,keys)
         require(entry["detector"]==spec["detector"],"检测器与防御方法不兼容")
         command=spec.get("command","limit" if spec["unit"] else "discard")
-        maximum=TCP_QUOTAS[command[4:]] if command in TCP_COMMANDS else MAX_RATE//(125 if spec["unit"]=="kbps" else 1)
+        maximum=TCP_QUOTAS[command[4:]] if command in TCP_COMMANDS else TCP_ADV[command] if command in TCP_ADV else MAX_RATE//(125 if spec["unit"]=="kbps" else 1)
         rule=dict(selector=spec["selector"])
         if spec["unit"]:
             require(entry["scope"] in spec["scopes"],"不支持该专项限速范围")
@@ -214,7 +225,11 @@ def validate_item(item, kind):
     if kind=="objects":
         require(service(item)["protocol"]!="udp" or item["policy"]["tcp"] is None,"UDP 防护对象不能启用 TCP 会话检测")
         transport=service(item)["protocol"]
-        for _, _, _, spec in specialty_rules(item["policy"]):
+        for _, command, _, spec in specialty_rules(item["policy"]):
+            if command=="tcp_proxy":
+                v=service(item)
+                require(item["cidr"].endswith("/32") and transport=="tcp" and v["first"]==v["last"],
+                        "SYN Proxy 仅允许 IPv4 /32 TCP 单端口对象")
             require(transport=="any" or transport==spec["transport"],"专项方法与对象协议/端口范围不兼容")
 
 
@@ -339,6 +354,9 @@ def object_lines(obj, lanes=None):
             if command in TCP_COMMANDS:
                 lines.append(f'#@specialty {entry["attack"]} {entry["method"]} {entry["detector"]}')
                 lines.append(f'{command} {key} {rule["scope"]} {rule["rate"]}')
+            elif command in TCP_ADV:
+                lines.append(f'#@specialty {entry["attack"]} {entry["method"]} {entry["detector"]}')
+                lines.append(f'{command} {key}'+(f' {rule["rate"]}' if TCP_ADV[command] else ''))
     return lines
 
 

@@ -33,7 +33,7 @@ const defenseView = (() => {
   const groupBySelector=Object.fromEntries(Object.entries(groups).flatMap(([key,g])=>g.keys.map(s=>[s,key])))
   const scopes = {object:'整个对象',dst:'每个目的 IP',src:'每个源 IP'}
   const rateUnits = {pps:'包/秒',kbps:'Kbps'}
-  const units = {...rateUnits,cps:'连接/秒',connections:'连接数'}
+  const units = {...rateUnits,cps:'连接/秒',connections:'连接数',seconds:'秒'}
   const quotas = {new:'新建连接/秒',concurrent:'并发连接数',half_open:'半连接数'}
   const actions = {deny:'黑名单 · 拒绝',allow:'白名单 · 允许'}
   const blank = () => ({acl:[],limits:[],tcp:null,discard:[]})
@@ -95,7 +95,7 @@ const defenseView = (() => {
   const attackGroup=id=>({ip:'general',ipv6:'general',arp:'general',tls:'https',http2:'http',api:'http',agent:'http',llm:'http'})[id.split('.')[0]]||id.split('.')[0]
   const methodFor=r=>attackRegistry.find(a=>a.id===r.attack)?.methods.find(m=>m.id===r.method)
   const spKey=r=>[r.attack,r.method,r.scope||''].join('/')
-  const spLabel=r=>[r.attack,methodFor(r)?.name||r.method,r.detector,r.scope?scopes[r.scope]+' '+r.rate+' '+units[methodFor(r)?.unit]:'丢弃'].join(' · ')
+  const spLabel=r=>[r.attack,methodFor(r)?.name||r.method,r.detector,r.scope?scopes[r.scope]+' '+r.rate+' '+units[methodFor(r)?.unit]:(methodFor(r)?.command?.startsWith('tcp_')?'启用':'丢弃')].join(' · ')
   function renderSpecialty(){
     const rows=el('sp-rules');rows.replaceChildren()
     const visible=specialtyRules.filter(r=>protocol==='all'||attackGroup(r.attack)===protocol)
@@ -122,7 +122,7 @@ const defenseView = (() => {
     scope.disabled=!admin||!usable||!m.unit
     el('sp-rate').disabled=scope.disabled
     el('sp-add').disabled=!admin||!usable
-    el('sp-detail').textContent=m?(usable?m.detector+' · '+selectors[m.selector]+' · '+(m.unit?units[m.unit]:'丢弃')+' · '+m.note:'算法尚未实现，不允许发布。'):'本协议无专项攻击类型。'
+    el('sp-detail').textContent=m?(usable?m.detector+' · '+selectors[m.selector]+' · '+(m.unit?units[m.unit]:m.command?.startsWith('tcp_')?'启用':'丢弃')+' · '+m.note:'算法尚未实现，不允许发布。'):'本协议无专项攻击类型。'
   }
   function specialtyPicker(){
     const a=el('sp-attack'),old=a.value

@@ -11,7 +11,7 @@ MAX_COUNT=10**15
 def parse(raw,now=None):
     now=int(time.time()) if now is None else now
     lines=raw.decode("ascii").splitlines()
-    if not lines or len(lines)>737:
+    if not lines or len(lines)>865:
         raise ValueError("invalid rule telemetry length")
     magic,t,revision,mode=lines[0].split()
     t,revision=int(t),int(revision)
@@ -37,6 +37,12 @@ def parse(raw,now=None):
             key=f"s:{index}:{command}:{scope}"
             if not 0<=index<32 or command not in defense.TCP_COMMANDS or scope not in defense.SCOPES or not 0<matched<=MAX_COUNT or min(exceeded,miss)<0 or exceeded+miss>matched:
                 raise ValueError("invalid TCP quota counters")
+        elif len(parts)==6 and parts[0]=="a":
+            index,command=int(parts[1]),parts[2]
+            matched,exceeded,miss=map(int,parts[3:])
+            key=f"a:{index}:{command}"
+            if not 0<=index<32 or command not in defense.TCP_ADV or not 0<matched<=MAX_COUNT or min(exceeded,miss)<0 or exceeded+miss>matched:
+                raise ValueError("invalid advanced TCP counters")
         else:
             raise ValueError("invalid rule telemetry row")
         if key in rows:
@@ -49,10 +55,10 @@ def rule_index(config):
     result={}
     i=0
     for (obj,command,match),value in rows.items():
-        if command not in ("limit","discard",*defense.TCP_COMMANDS):
+        if command not in ("limit","discard",*defense.TCP_COMMANDS,*defense.TCP_ADV):
             continue
         key=(f"r:{i}" if command=="limit" else f"d:{order.index(obj)}:{match}" if command=="discard"
-             else f"s:{order.index(obj)}:{command}:{match}")
+             else f"a:{order.index(obj)}:{command}" if command in defense.TCP_ADV else f"s:{order.index(obj)}:{command}:{match}")
         if command=="limit":
             i+=1
         meta=rows.get((obj,"specialty",command+" "+match))

@@ -124,6 +124,8 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
         len < ihl || len > frame - off) return false;
     *out = (struct tg_def_packet){.src = be32(ip + 12), .dst = be32(ip + 16),
                                  .ip_bytes = (uint32_t)len, .categories = BIT(TG_DEF_IP), .transport=ip[9]};
+    out->l2_len=(uint8_t)off; out->ip_header_len=(uint8_t)ihl;
+    memcpy(out->ethernet,d,14);
     unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
     uint64_t *cat = &out->categories;
     if (frag) *cat |= BIT(TG_DEF_IP_FRAG);
@@ -159,6 +161,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
             out->tcp_seq = be32(l4 + 4);
             out->tcp_ack = be32(l4 + 8);
             out->tcp_payload = (uint16_t)(l4len - hlen);
+            out->tcp_header_len=(uint8_t)hlen; out->tcp_window=be16(l4+14);
             /* Exact new classes preserve all legacy selector IDs and semantics.
              * Pure ACK means no payload and no other classic control flag;
              * ECN bits do not turn it into a different class. */
@@ -460,6 +463,25 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
             t->syn_seconds = (uint32_t)syn;
             t->idle_seconds = (uint32_t)idle;
             t->close_seconds = (uint32_t)close;
+        } else if (!strcmp(v[0],"tcp_session_check") && n==2) {
+            int object=lookup(cfg,v[1]);
+            if(object<0||cfg->object[object].tcp.session_check){why="invalid/duplicate TCP session check";goto bad;}
+            cfg->object[object].tcp.session_check=true;
+        } else if (!strcmp(v[0],"tcp_proxy") && n==2) {
+            int object=lookup(cfg,v[1]);
+            if (object<0 || cfg->object[object].tcp.proxy) { why="invalid/duplicate TCP proxy"; goto bad; }
+            cfg->object[object].tcp.proxy=true;
+            ++cfg->proxy_objects;
+        } else if ((!strcmp(v[0],"tcp_slow") || !strcmp(v[0],"tcp_retransmit")) && n==3) {
+            int object=lookup(cfg,v[1]); uint64_t value;
+            bool slow=!strcmp(v[0],"tcp_slow");
+            if (object<0 || !parse_uint(v[2],&value) || !value || value>(slow?86400:1000000)) {
+                why="invalid TCP advanced threshold"; goto bad;
+            }
+            struct tg_tcp_policy *t=&cfg->object[object].tcp;
+            uint32_t *field=slow?&t->slow_seconds:&t->retransmit_pps;
+            if (*field) { why="duplicate TCP advanced threshold"; goto bad; }
+            *field=(uint32_t)value;
         } else if ((!strcmp(v[0], "tcp_new") || !strcmp(v[0], "tcp_concurrent") || !strcmp(v[0], "tcp_half_open")) && n == 4) {
             int object = lookup(cfg, v[1]), scope = scope_id(v[2]);
             uint64_t value;
@@ -485,6 +507,12 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
     for (unsigned i = 0; i < cfg->objects; ++i) {
         const struct tg_def_object *o = &cfg->object[i];
         if (o->transport==17 && o->tcp.enabled) { why="UDP object cannot use TCP sessions"; goto bad; }
+        if ((o->tcp.proxy || o->tcp.session_check || o->tcp.slow_seconds || o->tcp.retransmit_pps) && !o->tcp.enabled) { why="TCP advanced methods require tcp_session"; goto bad; }
+        if(o->tcp.session_check&&!o->tcp.strict){why="TCP session check requires strict";goto bad;}
+        if (o->tcp.proxy && (!o->tcp.strict || o->transport!=6 || o->prefix!=32 || o->port_first!=o->port_last || o->tcp.syn_seconds<5)) {
+            why="TCP proxy requires strict /32 single TCP port and SYN timeout >= 5"; goto bad;
+        }
+        if (o->tcp.slow_seconds && o->tcp.slow_seconds>=o->tcp.idle_seconds) { why="TCP slow threshold must be below idle timeout"; goto bad; }
         if (!o->count && !o->tcp.enabled && !o->acl_count && !o->discard_mask) { why = "object has no rules"; goto bad; }
         for (unsigned j = 0; j < TG_DEF_SCOPES; ++j)
             if (!o->tcp.enabled && (o->tcp.new_rate[j] || o->tcp.concurrent[j] || o->tcp.half_open[j])) {
@@ -520,7 +548,7 @@ bool tg_def_hot_compatible(const struct tg_def_config *a,const struct tg_def_con
         if (strcmp(x->name,y->name) || x->network!=y->network || x->mask!=y->mask ||
             x->transport!=y->transport || x->port_first!=y->port_first ||
             x->port_last!=y->port_last || x->priority!=y->priority ||
-            p->enabled!=q->enabled || p->strict!=q->strict || p->syn_seconds!=q->syn_seconds ||
+            p->enabled!=q->enabled || p->strict!=q->strict || p->proxy!=q->proxy || p->session_check!=q->session_check || p->slow_seconds!=q->slow_seconds || p->retransmit_pps!=q->retransmit_pps || p->syn_seconds!=q->syn_seconds ||
             p->idle_seconds!=q->idle_seconds || p->close_seconds!=q->close_seconds)
             return false;
         for (unsigned j=0;j<TG_DEF_SCOPES;++j)
@@ -774,6 +802,10 @@ int tg_def_save_generation(const char *path,const struct tg_def_config *c,uint64
         if (!t->enabled) continue;
         fprintf(f,"tcp_session %s %s %u %u %u\n",o->name,t->strict?"strict":"loose",
                 t->syn_seconds,t->idle_seconds,t->close_seconds);
+        if(t->session_check)fprintf(f,"tcp_session_check %s\n",o->name);
+        if (t->proxy) fprintf(f,"tcp_proxy %s\n",o->name);
+        if (t->slow_seconds) fprintf(f,"tcp_slow %s %u\n",o->name,t->slow_seconds);
+        if (t->retransmit_pps) fprintf(f,"tcp_retransmit %s %u\n",o->name,t->retransmit_pps);
         for (unsigned j=0;j<TG_DEF_SCOPES;++j) {
             if (t->new_rate[j]) fprintf(f,"tcp_new %s %s %" PRIu64 "\n",o->name,scopes[j],t->new_rate[j]);
             if (t->concurrent[j]) fprintf(f,"tcp_concurrent %s %s %u\n",o->name,scopes[j],t->concurrent[j]);

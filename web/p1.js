@@ -42,7 +42,7 @@ const effectView=(()=>{
       values.push([label+'命中 · 包',x.dt?fmt(x[key]):'—',y.dt?fmt(y[key]):'—'])
     table('#v-comparison',['指标','发布前','发布 / 确认后'],values)
     e('rule-note').textContent='与'+(r.previous_revision?'上一发布版本 '+r.previous_revision:'无历史配置')+'对比；仅比较相同对象 / CIDR 的规则。类别计数可能重叠，未实现同类逐规则历史计数。'
-    const ruleLabels={acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',tcp_half_open:'半连接限制'}
+    const ruleLabels={acl:'源 IP 名单',limit:'流量限速',discard:'协议丢弃',tcp_session:'TCP 会话',tcp_new:'新建连接限制',tcp_concurrent:'并发连接限制',tcp_half_open:'半连接限制',tcp_proxy:'SYN Proxy / 源认证',tcp_slow:'客户端进展超时',tcp_retransmit:'异常重传限制',tcp_session_check:'严格会话检查'}
     const value=v=>v==null?'—':v.join(' / ')
     table('#v-rules',['类型','匹配项','变更前','变更后'],r.rule_changes.map(x=>[ruleLabels[x.rule]||x.rule,x.match||'整个对象',value(x.before),value(x.after)]))
     draw()
