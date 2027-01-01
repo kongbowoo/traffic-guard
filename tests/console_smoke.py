@@ -89,6 +89,13 @@ def exercise(p, root):
         row.locator("select").first.select_option(selector)
         row.locator("input").fill(rate)
     p.check('#d-discards input[value="tcp_malformed"]')
+    p.select_option("#d-sp-attack","http2.rapid_reset")
+    assert p.locator("#d-sp-add").is_disabled()
+    p.select_option("#d-sp-attack","udp.flood")
+    p.select_option("#d-sp-method","pps")
+    p.fill("#d-sp-rate","1000")
+    p.click("#d-sp-add")
+    assert "udp.flood" in p.locator("#d-sp-rules").inner_text()
     p.check("#d-tcp")
     p.fill("#d-new-src", "30")
     p.fill("#d-concurrent-object", "1024")
@@ -115,6 +122,7 @@ def exercise(p, root):
     p.click("#d-apply-btn")
     p.click("#d-apply-confirm")
     assert p.input_value("#d-new-src") == "30"
+    assert "udp.flood" in p.locator("#d-sp-rules").inner_text()
     assert p.is_checked('#d-discards input[value="tcp_malformed"]')
     assert p.locator(".d-acl-row").count() == 2
     assert p.locator(".d-acl-row select").first.input_value() == "deny"
@@ -157,6 +165,7 @@ def exercise(p, root):
     assert " src 20\n" in text and " src 30\n" in text
     assert text.count(" deny 203.0.113.0/24\n") == 2
     assert text.count(" tcp_malformed\n")==2
+    assert text.count("#@specialty udp.flood pps fixed_threshold")==2
     assert text.count(" allow 203.0.113.10/32\n") == 2
     p.click("#d-templates")
     p.set_viewport_size({"width":1280,"height":900})
@@ -213,7 +222,7 @@ def exercise(p, root):
     p.set_viewport_size({"width":1280,"height":900})
     p.locator("#d-inventory-table tr",has_text=obj["name"]).get_by_role("button",name="配置",exact=True).click()
     p.click("#d-overview-link")
-    assert p.locator("#d-overview-cards b").count()==4
+    assert p.locator("#d-overview-cards b").count()==5
     p.click('[data-context="hits"]')
     p.wait_for_selector("#h-ranking table")
     assert obj["id"] in p.input_value("#h-object")
