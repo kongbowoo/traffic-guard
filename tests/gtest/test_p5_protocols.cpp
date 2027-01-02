@@ -156,4 +156,25 @@ TEST(P5Rules, FragmentDiscardIsOptInAndEchoLimitLeavesOtherIcmpAlone)
     EXPECT_EQ(w->stats[0].matched,2U);
     EXPECT_EQ(w->stats[0].exceeded,1U);
 }
+TEST(P5UdpCorrelation, AcceptsOptInRateSelectorButNotStatelessDiscard)
+{
+    char path[]="/tmp/tg-p52-XXXXXX", err[192]{};
+    int fd=mkstemp(path);
+    ASSERT_GE(fd,0);
+    close(fd);
+    auto cfg=std::make_unique<tg_def_config>();
+    auto write_policy=[&](const char *rules) {
+        FILE *file=fopen(path,"w");
+        if(!file) return false;
+        int n=fputs(rules,file), rc=fclose(file);
+        return n>=0 && rc==0;
+    };
+    EXPECT_TRUE(write_policy("object p5 198.51.100.2/32\nlimit p5 udp_unmatched_response object pps 10\n"));
+    EXPECT_EQ(tg_def_load(path,cfg.get(),err,sizeof(err)),0)<<err;
+    EXPECT_TRUE(write_policy("object p5 198.51.100.2/32\ndiscard p5 udp_unmatched_response\n"));
+    EXPECT_NE(tg_def_load(path,cfg.get(),err,sizeof(err)),0);
+    EXPECT_TRUE(write_policy("object p5 198.51.100.2/32 tcp 443 443 100\nlimit p5 udp_unmatched_response object pps 10\n"));
+    EXPECT_NE(tg_def_load(path,cfg.get(),err,sizeof(err)),0);
+    unlink(path);
+}
 } // namespace
