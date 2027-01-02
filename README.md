@@ -34,6 +34,8 @@
 
 ## 防护策略开发
 
+防御范围限定为网络层（L3）及以上协议，不提供 ARP 等二层专项攻击防御。Ethernet/VLAN 解析和二层透明转发仍属于基础能力。
+
 - [AntiDDoS 功能研发路线、覆盖边界及策略配置指南](docs/antiddos-development.md)
 - [实验防护策略文件](deploy/defense.example.conf)
 - [TCP 会话跟踪与连接攻击防御](docs/tcp-session.md)及[实验会话策略文件](deploy/tcp-session.example.conf)

@@ -12,6 +12,10 @@ Use traffic-guard or the compatible traffic_analyzer command. Mirror mode observ
 
 > **DPDK status**: NUMA-aware workers own individual RX queues. Single-queue mirror retains detailed analytics. Multi-queue mirror and inline forwarding report aggregate counters.
 
+## Defense scope
+
+Specialized attack defense covers the network layer (L3) and above, excluding ARP and other link-layer attacks. Ethernet/VLAN parsing and transparent Layer 2 forwarding remain basic data-plane capabilities.
+
 ## Features
 
 - **Two capture backends:** DPDK PMD when available, and libpcap.

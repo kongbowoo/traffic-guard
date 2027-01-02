@@ -95,7 +95,7 @@ const defenseView = (() => {
   }
   const protocolTabs={all:'全部策略',...Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.title]))}
   let attackRegistry=[],specialtyRules=[]
-  const attackGroup=id=>({ip:'general',ipv6:'general',arp:'general',tls:'https',http2:'http',api:'http',agent:'http',llm:'http'})[id.split('.')[0]]||id.split('.')[0]
+  const attackGroup=id=>({ip:'general',ipv6:'general',tls:'https',http2:'http',api:'http',agent:'http',llm:'http'})[id.split('.')[0]]||id.split('.')[0]
   const methodFor=r=>attackRegistry.find(a=>a.id===r.attack)?.methods.find(m=>m.id===r.method)
   const spKey=r=>[r.attack,r.method,r.scope||''].join('/')
   const spLabel=r=>[r.attack,methodFor(r)?.name||r.method,r.detector,r.scope?scopes[r.scope]+' '+r.rate+' '+units[methodFor(r)?.unit]:(methodFor(r)?.command?.startsWith('tcp_')?'启用':'丢弃')].join(' · ')

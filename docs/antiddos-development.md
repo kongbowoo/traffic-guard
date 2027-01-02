@@ -2,6 +2,10 @@
 
 本项目以[防护策略需求清单](https://github.com/kongbowoo/blog/blob/master/01-%E7%BD%91%E7%BB%9C%E5%AE%89%E5%85%A8/%E5%8D%8E%E4%B8%BAAntiDDoS%E4%BA%A7%E5%93%81%E9%98%B2%E6%8A%A4%E7%AD%96%E7%95%A5%E9%85%8D%E7%BD%AE%E8%AF%B4%E6%98%8E.md)为参考，独立设计防御算法和配置模型。参考文档版本为 2026-12-22 整理版，blob SHA 为 `72bc79f7ec0001b3940fb88c17ca12a2cf1e8491`。仅将其功能划分与依赖关系作为研发输入，不假定内部算法相同或已具备相同产品能力。
 
+## 防御范围
+
+专项防御从网络层（L3）起，覆盖 IPv4/IPv6、ICMP/ICMPv6、传输层和应用层，以及 Agent/API 资源耗尽；不包含 ARP 等二层专项攻击。Ethernet/EtherType、VLAN/QinQ 解析和二层透明转发是基础数据面能力，仍必须正常工作。当前 IPv6 专项尚未实现。
+
 ## 产品防御工作流
 
 ```mermaid

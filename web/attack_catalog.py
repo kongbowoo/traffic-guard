@@ -28,6 +28,7 @@ METHODS = MappingProxyType({
     "request_budget": "请求资源预算",
     "mcp_loop": "MCP 环路检测",
 })
+# Defense scope: network layer (L3) and above only. Link-layer attacks are excluded.
 # All mappings are design targets; CAPABILITIES is the executable subset.
 ATTACKS = MappingProxyType({
     "tcp.syn_flood": ("syn_rate", "source_rate", "tcp_half_open", "source_auth", "syn_cookie", "syn_proxy"),
@@ -69,7 +70,6 @@ ATTACKS = MappingProxyType({
     "ip.spoofing": ("acl",),
     "ipv6.flood": ("pps", "bps",),
     "ipv6.extension_anomaly": ("malformed_drop",),
-    "arp.flood": ("pps",),
     "dns.response_flood": ("response_correlation", "pps",),
     "dns.nxdomain_flood": ("dns_qps", "ngram",),
     "dns.any_flood": ("dns_qps",),

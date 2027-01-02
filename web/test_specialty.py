@@ -38,7 +38,7 @@ class Specialty(unittest.TestCase):
 
     def test_catalog_capabilities_are_explicit(self):
         items={x["id"]:x for x in attack_catalog.catalog()}
-        self.assertGreaterEqual(len(items),61)
+        self.assertGreaterEqual(len(items),63)
         methods={x["id"]:x for x in items["tcp.syn_flood"]["methods"]}
         self.assertEqual(methods["syn_rate"]["status"],"available")
         self.assertEqual(methods["syn_cookie"]["status"],"available")
@@ -46,6 +46,18 @@ class Specialty(unittest.TestCase):
         self.assertEqual(methods["syn_rate"]["unit"],"pps")
         self.assertEqual(items["http2.rapid_reset"]["status"],"planned")
         self.assertIn("detectors",items["tcp.syn_flood"])
+
+    def test_defense_catalog_scope_network_layer_and_above(self):
+        items={x["id"]:x for x in attack_catalog.catalog()}
+        self.assertNotIn("arp.flood", attack_catalog.ATTACKS)
+        self.assertNotIn("arp", {attack.split(".", 1)[0] for attack in items})
+        for attack in ("ipv6.flood", "ipv6.extension_anomaly", "icmp.flood",
+                       "udp.flood", "tcp.syn_flood", "dns.query_flood",
+                       "quic.session_flood", "agent.mcp_loop"):
+            with self.subTest(attack=attack): self.assertIn(attack, items)
+        with self.assertRaises(defense.Invalid):
+            defense.validate_policy(policy(dict(attack="arp.flood", method="pps",
+                                                detector="fixed_threshold", scope="object", rate=10)))
 
     def test_discard_and_service_restriction(self):
         r=dict(attack="dns.malformed",method="malformed_drop",detector="protocol_validation")
