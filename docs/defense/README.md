@@ -75,3 +75,16 @@
 - 配置变化需要重启数据面；管理发布不自动切换 monitor/enforce，不自动启动直路模式。切换前在隔离环境先验证正常业务、容量、故障旁路及回滚；目前不宣称生产无损切换、硬件线速或长时间压测结果。
 - TGR1 增加 `a <object-index> <tcp_proxy|tcp_slow|tcp_retransmit|tcp_session_check> <matched> <exceeded> <miss>`，按发布代际与观察/执行模式区分。代理匹配包含挑战、认证及会话处理，并非独立攻击数；CLI TCP_PROXY 另报 challenge/authenticated。无真实观察方向/采样时不能将零理解为防护已验证。
 - 测试：C 共享状态机与校验和单测；隔离 Linux veth 双向普通 TCP 应用回显（观察及主动代理）；DPDK net_pcap 检查合法 SYN 仅向客户端回发挑战、校验和正确、非法校验和不发挑战；Web 原生配置校验、重复机制拒绝与代际统计映射。
+
+## P5.1 UDP / IPv4 / ICMP 无状态专项
+
+| 专项 | 原生选择器 | 方法与边界 |
+|---|---|---|
+| IPv4 分片结构异常 | `ip_frag_invalid` | 非末片载荷非 8 字节对齐、空分片、分片标示的结束位置加最小 IPv4 头超过 65535 字节；可限速或显式协议丢弃。合法分片不命中，不做分片重组或重叠检测。 |
+| ICMP Echo Request / Reply Flood | `icmp_echo_request` / `icmp_echo_reply` | 各自报文/带宽限速，匹配完整 IPv4 ICMP Echo 头且 Code=0；分片与不可见头不猜测。ICMP 差错报文（包括 PMTU 所需报文）不计入这两类。正常 Echo 也可能命中。 |
+| UDP NTP / SSDP / CLDAP / Memcached / SNMP Reflection | `udp_ntp_src` / `udp_ssdp_src` / `udp_cldap_src` / `udp_memcached_src` / `udp_snmp_src` | 仅对合法 UDP 长度、可见 UDP 头中的对应源端口进行报文速率限制；不是确认为反射攻击，不解析应用消息，不关联请求/应答，不声称能够识别源伪造。正常业务响应可能命中，先观察并按服务配置阈值。 |
+
+- 新选择器追加到既有 64 位分类位图，不重排已有 ID。分片异常与 Echo 方法仅可用于地址级对象；UDP 源端口方法可用于地址级或 UDP 端口对象。原生加载器、Web 普通策略及专项编译器拒绝不兼容对象；已有配置和基础分类保留。
+- AF_PACKET 和 DPDK 共用判决；规则仍按对象、目的地址、源地址及工作核分配预算，丢弃必须显式配置。旁路/monitor 仅观察，只有直路 enforce 执行，发布不修改现有网卡、策略或模式。
+- TGR1 遥测仍按发布版本、模式和规则汇报匹配/超限/资源不足，扩大有界行数以容纳新丢弃选择器。命中计数不等于确认或去重攻击数。
+- GoogleTest 验证分片长度边界、合法分片、Echo 分类、不可见/异常头、五类 UDP 源端口正反方向和规则判决；Web 回归验证配置导出、类型约束及统计。P5.2 仍待实现有界请求应答关联、UDP 会话/随机端口准入；P5 后续仍需分片重叠状态检测、IPv6/ARP 专项，DNS 深度解析归 P6。真实硬件吞吐与长稳不在本次验收范围。

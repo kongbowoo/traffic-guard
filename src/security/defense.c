@@ -19,7 +19,9 @@ static const char *const selectors[] = {
     "udp_malformed", "icmp_malformed", "ip_frag", "dns_malformed",
     "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
     "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
-    "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only"
+    "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only",
+    "ip_frag_invalid", "icmp_echo_request", "icmp_echo_reply",
+    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src"
 };
 
 const char *tg_def_selector_name(enum tg_def_selector s)
@@ -45,8 +47,25 @@ static bool discard_supported(unsigned s)
     return s == TG_DEF_TCP_MALFORMED || s == TG_DEF_UDP_MALFORMED ||
            s == TG_DEF_ICMP_MALFORMED || s == TG_DEF_DNS_SHORT ||
            s == TG_DEF_DNS_MALFORMED || s == TG_DEF_IP_FRAG ||
-           s == TG_DEF_TCP_FRAG || s == TG_DEF_UDP_FRAG ||
+           s == TG_DEF_TCP_FRAG || s == TG_DEF_UDP_FRAG || s == TG_DEF_IP_FRAG_INVALID ||
            s == TG_DEF_TCP_SYN_PAYLOAD || s == TG_DEF_TCP_URGENT_POINTER;
+}
+
+/* A port-scoped object cannot see a fragment or ICMP echo, and a TCP
+ * object cannot see UDP source-port evidence. Keep legacy rules unchanged. */
+static bool selector_compatible(unsigned selector, unsigned transport)
+{
+    switch (selector) {
+    case TG_DEF_IP_FRAG_INVALID:
+    case TG_DEF_ICMP_ECHO_REQUEST:
+    case TG_DEF_ICMP_ECHO_REPLY: return transport == 0;
+    case TG_DEF_UDP_NTP_SRC:
+    case TG_DEF_UDP_SSDP_SRC:
+    case TG_DEF_UDP_CLDAP_SRC:
+    case TG_DEF_UDP_MEMCACHED_SRC:
+    case TG_DEF_UDP_SNMP_SRC: return transport == 0 || transport == 17;
+    default: return true;
+    }
 }
 
 /* Only positively identify a broken uncompressed single question in a
@@ -128,9 +147,18 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
     memcpy(out->ethernet,d,14);
     unsigned frag = be16(ip + 6) & 0x3fffu; /* MF or nonzero offset, not DF */
     uint64_t *cat = &out->categories;
-    if (frag) *cat |= BIT(TG_DEF_IP_FRAG);
     const uint8_t *l4 = ip + ihl;
     size_t l4len = len - ihl, available = cap - off - ihl;
+    if (frag) {
+        *cat |= BIT(TG_DEF_IP_FRAG);
+        /* Stateless invariants only: nonfinal data must be aligned to the
+         * offset unit; every fragment needs data; even a minimum 20-byte
+         * original header must fit with the indicated end. No reassembly
+         * or overlap claim, and no guesses from inaccessible payload. */
+        size_t end = (size_t)(frag & 0x1fffu) * 8u + l4len;
+        if (!l4len || ((frag & 0x2000u) && l4len % 8u) || end > 65535u - 20u)
+            *cat |= BIT(TG_DEF_IP_FRAG_INVALID);
+    }
     switch (ip[9]) {
     case 6:
         *cat |= BIT(TG_DEF_TCP);
@@ -205,6 +233,16 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
                 break;
             }
             out->ports_valid=true; out->src_port=src; out->dst_port=dst;
+            /* Response-side service-port hints, not protocol validation
+             * or proof of reflection. Preserve all existing UDP classes. */
+            switch (src) {
+            case 123:   *cat |= BIT(TG_DEF_UDP_NTP_SRC); break;
+            case 1900:  *cat |= BIT(TG_DEF_UDP_SSDP_SRC); break;
+            case 389:   *cat |= BIT(TG_DEF_UDP_CLDAP_SRC); break;
+            case 11211: *cat |= BIT(TG_DEF_UDP_MEMCACHED_SRC); break;
+            case 161:   *cat |= BIT(TG_DEF_UDP_SNMP_SRC); break;
+            default: break;
+            }
             if (has_port(src, dst, 53)) {
                 /* Only check complete UDP length + DNS fixed header.
                  * QR classifies query vs reply; full DNS grammar is separate. */
@@ -230,6 +268,10 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
     case 1:
         *cat |= BIT(TG_DEF_ICMP);
         if (!frag && l4len < 8) *cat |= BIT(TG_DEF_ICMP_MALFORMED);
+        else if (!frag && available >= 8 && l4[1] == 0) {
+            if (l4[0] == 8) *cat |= BIT(TG_DEF_ICMP_ECHO_REQUEST);
+            else if (l4[0] == 0) *cat |= BIT(TG_DEF_ICMP_ECHO_REPLY);
+        }
         break;
     default: *cat |= BIT(TG_DEF_OTHER); break;
     }
@@ -420,6 +462,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
             for (unsigned i=0;i<TG_DEF_SELECTORS;++i)
                 if (!strcmp(selectors[i],v[2])) selector=(int)i;
             if (object<0 || selector<0 || !discard_supported((unsigned)selector) ||
+                !selector_compatible((unsigned)selector,cfg->object[object].transport) ||
                 (cfg->object[object].discard_mask & BIT(selector))) {
                 why="invalid/duplicate discard selector"; goto bad;
             }
@@ -437,6 +480,9 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
                 why = "invalid limit fields or capacity"; goto bad;
             }
             struct tg_def_object *o = &cfg->object[object];
+            if (!selector_compatible((unsigned)selector,o->transport)) {
+                why = "limit selector incompatible with object transport"; goto bad;
+            }
             for (unsigned i = 0; i < o->count; ++i) {
                 const struct tg_def_rule *r = &cfg->rule[o->rules[i]];
                 if ((int)r->selector == selector && (int)r->scope == scope && (int)r->unit == unit) {

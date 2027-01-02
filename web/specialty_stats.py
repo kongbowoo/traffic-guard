@@ -11,7 +11,9 @@ MAX_COUNT=10**15
 def parse(raw,now=None):
     now=int(time.time()) if now is None else now
     lines=raw.decode("ascii").splitlines()
-    if not lines or len(lines)>865:
+    # Header + all possible rows. Keep bounded as supported selectors grow.
+    max_lines=1+128+32*(len(defense.DISCARDS)+len(defense.TCP_COMMANDS)*len(defense.SCOPES)+len(defense.TCP_ADV))
+    if not lines or len(lines)>max_lines:
         raise ValueError("invalid rule telemetry length")
     magic,t,revision,mode=lines[0].split()
     t,revision=int(t),int(revision)

@@ -18,9 +18,16 @@ SELECTORS = (
     "tcp_syn_payload", "tcp_urgent_pointer", "http_request", "http_post",
     "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
     "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only",
+    "ip_frag_invalid", "icmp_echo_request", "icmp_echo_reply",
+    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src",
 )
 DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dns_malformed",
-            "ip_frag", "tcp_frag", "udp_frag", "tcp_syn_payload", "tcp_urgent_pointer")
+            "ip_frag", "tcp_frag", "udp_frag", "tcp_syn_payload", "tcp_urgent_pointer", "ip_frag_invalid")
+P5_TRANSPORT = {
+    "ip_frag_invalid":"any", "icmp_echo_request":"any", "icmp_echo_reply":"any",
+    "udp_ntp_src":"udp", "udp_ssdp_src":"udp", "udp_cldap_src":"udp",
+    "udp_memcached_src":"udp", "udp_snmp_src":"udp",
+}
 SCOPES = ("object", "dst", "src")
 TCP_QUOTAS = {"new":10**9,"concurrent":32768,"half_open":32768}
 TCP_COMMANDS = tuple("tcp_"+k for k in TCP_QUOTAS)
@@ -225,6 +232,10 @@ def validate_item(item, kind):
     if kind=="objects":
         require(service(item)["protocol"]!="udp" or item["policy"]["tcp"] is None,"UDP 防护对象不能启用 TCP 会话检测")
         transport=service(item)["protocol"]
+        basic=[r["selector"] for r in item["policy"]["limits"]]+item["policy"]["discard"]
+        for selector in basic:
+            if selector in P5_TRANSPORT:
+                require(transport=="any" or transport==P5_TRANSPORT[selector],"专项报文特征与对象协议/端口范围不兼容")
         for _, command, _, spec in specialty_rules(item["policy"]):
             if command=="tcp_proxy":
                 v=service(item)

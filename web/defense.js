@@ -11,23 +11,26 @@ const defenseView = (() => {
     tcp_syn_payload:'SYN 携带载荷',tcp_urgent_pointer:'URG 未置位且指针非零',
     http_request:'HTTP/1 请求行特征',http_post:'HTTP/1 POST 请求行特征',
     tls_client_hello:'TLS ClientHello 开始特征',tls_app_data:'TLS 外层 ApplicationData 特征',
-    dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征',tcp_rst:'TCP RST',tcp_fin:'TCP FIN',tcp_psh_ack:'TCP PSH-ACK',tcp_ack_only:'TCP 纯 ACK（无载荷）'
+    dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征',tcp_rst:'TCP RST',tcp_fin:'TCP FIN',tcp_psh_ack:'TCP PSH-ACK',tcp_ack_only:'TCP 纯 ACK（无载荷）',
+    ip_frag_invalid:'IPv4 分片结构异常',icmp_echo_request:'ICMP Echo 请求',icmp_echo_reply:'ICMP Echo 应答',
+    udp_ntp_src:'NTP 源端口特征',udp_ssdp_src:'SSDP 源端口特征',udp_cldap_src:'CLDAP 源端口特征',
+    udp_memcached_src:'Memcached 源端口特征',udp_snmp_src:'SNMP 源端口特征'
   }
   const discards={
     tcp_malformed:'TCP 结构/标志异常',udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',
     dns_short:'DNS 固定头/长度异常',dns_malformed:'DNS 问题段结构异常',ip_frag:'全部 IPv4 分片',
-    tcp_frag:'TCP 分片',udp_frag:'UDP 分片',
+    tcp_frag:'TCP 分片',udp_frag:'UDP 分片',ip_frag_invalid:'IPv4 分片结构异常（不检测重叠）',
     tcp_syn_payload:'SYN 携带载荷（可能为合法 TFO）',tcp_urgent_pointer:'URG 未置位且指针非零'
   }
   const groups={
-    general:{title:'通用 / IP',keys:['ip','other','ip_frag'],note:'对象总量、源 IP 黑白名单及非 TCP/UDP/ICMP 协议。总量限速可能同时影响正常业务。'},
+    general:{title:'通用 / IP',keys:['ip','other','ip_frag','ip_frag_invalid'],note:'对象总量、源 IP 黑白名单及非 TCP/UDP/ICMP 协议。总量限速可能同时影响正常业务。'},
     tcp:{title:'TCP',keys:['tcp','syn','syn_ack','ack','fin_rst','tcp_rst','tcp_fin','tcp_psh_ack','tcp_ack_only','tcp_malformed','tcp_frag','tcp_syn_payload','tcp_urgent_pointer'],note:'SYN、SYN-ACK、ACK、FIN/RST、异常报文、分片及连接限制；SYN 载荷丢弃可能影响 TCP Fast Open，须谨慎启用。'},
-    udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。'},
+    udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed','udp_ntp_src','udp_ssdp_src','udp_cldap_src','udp_memcached_src','udp_snmp_src'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。'},
     http:{title:'HTTP',keys:['http_port','http_request','http_post'],note:'TCP/80 端口报文、HTTP/1 请求行和 POST 请求行特征限速。逐包观察，不重组 TCP，不等于完整 HTTP 请求速率。'},
     https:{title:'HTTPS / TLS',keys:['tls_port','tls_client_hello','tls_app_data'],note:'TCP/443 端口报文、TLS ClientHello 开始和外层 ApplicationData 记录头特征限速；不解密，不识别加密 HTTP 请求，未实现 SNI/ALPN 挑战。'},
     dns:{title:'DNS',keys:['dns_query','dns_reply','dns_short','dns_malformed','dns_tcp_query','dns_tcp_reply'],note:'DNS/UDP 请求、应答与长度/问题段异常防御；DNS/TCP 仅识别单个完整长度前缀消息的固定头，不做 TCP 重组。'},
     quic:{title:'QUIC',keys:['quic_port'],note:'UDP/443 端口特征限速，并非 QUIC 会话或版本识别。'},
-    icmp:{title:'ICMP',keys:['icmp','icmp_malformed'],note:'ICMP 包速率、带宽及短报文丢弃；仅 IPv4。'},
+    icmp:{title:'ICMP',keys:['icmp','icmp_malformed','icmp_echo_request','icmp_echo_reply'],note:'ICMP 总量、Echo 请求/应答独立限速及短报文丢弃；仅 IPv4，不混同 ICMP 错误报文。'},
     sip:{title:'SIP',keys:['sip_port'],note:'TCP/UDP 5060 端口特征限速，不执行 SIP 应用层认证。'}
   }
   const groupBySelector=Object.fromEntries(Object.entries(groups).flatMap(([key,g])=>g.keys.map(s=>[s,key])))
@@ -82,12 +85,12 @@ const defenseView = (() => {
   const boundaries={
     general:'对象级总量规则和源 IP 名单跨协议生效；按最长前缀、专用协议端口、较高优先级匹配；不继承。',
     tcp:'报文特征限速、异常丢弃、连接速率及并发限制；严格模式前确认双向流量可见。',
-    udp:'普通 UDP 与全 UDP 选择器范围不同；端口特征不等于应用协议完整解析。',
+    udp:'普通 UDP 与全 UDP 选择器范围不同；反射服务源端口仅是特征，不是请求应答关联或攻击确认。',
     http:'仅报文级 HTTP/1 请求行特征，不支持 HTTP/2 流、URL、Cookie、验证码或完整请求计数。',
     https:'仅 TLS 外层记录及握手起始特征，不解密、不进行 HTTPS 请求认证。',
     dns:'识别 DNS/UDP 固定头及问题段；DNS/TCP 固定头需完整消息，不重组、不做递归解析。',
     quic:'仅 UDP/443 端口特征；未实现 QUIC CID、迁移或会话验证。',
-    icmp:'仅 IPv4 ICMP 包速率、带宽及短报文检查。',
+    icmp:'仅 IPv4 ICMP；Echo 类型独立限速，不将差错报文归入 Echo。',
     sip:'仅 5060 端口特征，无 SIP 会话认证。'
   }
   const protocolTabs={all:'全部策略',...Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.title]))}

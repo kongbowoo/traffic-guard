@@ -36,7 +36,10 @@ ATTACKS = MappingProxyType({
     "udp.flood": ("pps", "bps", "source_rate"),
     "udp.reflection": ("response_correlation", "pps"),
     "ip.fragment_flood": ("fragment_drop", "pps"),
+    "ip.fragment_anomaly": ("malformed_drop",),
     "icmp.flood": ("pps", "bps"),
+    "icmp.echo_request_flood": ("pps", "bps"),
+    "icmp.echo_reply_flood": ("pps", "bps"),
     "dns.query_flood": ("dns_qps", "source_rate"),
     "dns.random_subdomain": ("fqdn_allowlist", "ngram"),
     "dns.malformed": ("malformed_drop",),
@@ -152,6 +155,17 @@ _PPS[("tcp.slow_connection","client_progress_timeout")]=advanced("tcp_slow","sec
     "已建立入向会话客户端无有效数据进展时长；收到后续报文时判定，可能影响正常长连接。")
 _PPS[("tcp.retransmission_anomaly","retransmit_limit")]=advanced("tcp_retransmit","pps",
     "每连接每秒已识别重传次数；仅握手重传和重复相同客户端数据段，不是完整 TCP 重组。")
+# P5.1: directional header features and conservative stateless checks.
+_PPS[("ip.fragment_anomaly","malformed_drop")]=capability(
+    "ip_frag_invalid","any","IPv4 分片非末片长度未对齐、空分片或重组长度越界；不检测重叠。",unit=None,scopes=())
+for attack,selector,note in (
+    ("echo_request_flood","icmp_echo_request","ICMP Echo Request（Type 8、Code 0）"),
+    ("echo_reply_flood","icmp_echo_reply","ICMP Echo Reply（Type 0、Code 0）")):
+    for method,unit in (("pps","pps"),("bps","kbps")):
+        _PPS[("icmp."+attack,method)]=capability(selector,"any",note+"；正常 Echo 报文也会计数。",unit=unit)
+for service,port in (("ntp",123),("ssdp",1900),("cldap",389),("memcached",11211),("snmp",161)):
+    _PPS[("udp."+service+"_reflection","pps")]=capability(
+        "udp_"+service+"_src","udp",f"UDP 源端口 {port} 特征报文限速；不是应用协议验证或请求应答关联，正常响应也会计数。")
 CAPABILITIES = MappingProxyType(_PPS)
 DETECTORS = MappingProxyType({
     "fixed_threshold": "固定阈值（报文特征/令牌桶）",

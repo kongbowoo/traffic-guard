@@ -104,3 +104,38 @@ class Specialty(unittest.TestCase):
         methods={x["id"]:x["status"] for x in items["udp.ntp_reflection"]["methods"]}
         self.assertEqual(methods["response_correlation"],"planned")
         self.assertEqual(items["ip.teardrop"]["status"],"planned")
+
+    def test_p5_full_bounded_telemetry_window(self):
+        now=int(time.time())
+        discards=("tcp_malformed","udp_malformed","icmp_malformed","dns_short","dns_malformed",
+                  "ip_frag","tcp_frag","udp_frag","tcp_syn_payload","tcp_urgent_pointer","ip_frag_invalid")
+        lines=[f"TGR1 {now} 1 monitor"]
+        lines += [f"r {i} 1 0 0" for i in range(128)]
+        for i in range(32):
+            lines += [f"d {i} {s} 1" for s in discards]
+            lines += [f"s {i} {c} {s} 1 0 0" for c in ("tcp_new","tcp_concurrent","tcp_half_open")
+                      for s in ("object","dst","src")]
+            lines += [f"a {i} {c} 1 0 0" for c in
+                      ("tcp_proxy","tcp_session_check","tcp_slow","tcp_retransmit")]
+        _,_,_,rows=specialty_stats.parse("\n".join(lines).encode(),now)
+        self.assertEqual(len(rows),896)
+        self.assertEqual(rows["d:31:ip_frag_invalid"],[1,1,0])
+        with self.assertRaises(ValueError):
+            specialty_stats.parse(("\n".join(lines)+"\nr 0 1 0 0").encode(),now)
+
+    def test_p5_rejects_unreachable_native_and_basic_rules(self):
+        for transport, directive, selector in (
+            ("udp","discard x ip_frag_invalid","ip_frag_invalid"),
+            ("udp","limit x icmp_echo_request object pps 10","icmp_echo_request"),
+            ("tcp","limit x udp_ntp_src object pps 10","udp_ntp_src"),
+        ):
+            with self.subTest(selector=selector):
+                with self.assertRaises(defense.Invalid):
+                    defense.native_validate(f"object x 192.0.2.1/32 {transport} 53 53 100\n{directive}\n",1)
+                basic=policy()
+                if directive.startswith("discard"):basic["discard"]=[selector]
+                else:basic["limits"]=[dict(selector=selector,scope="object",unit="pps",rate=10)]
+                obj=dict(id="0123456789abcdef",name="p5",cidr="192.0.2.1/32",policy=basic,
+                         service=dict(protocol=transport,first=53,last=53,priority=100))
+                with self.assertRaises(defense.Invalid):
+                    defense.object_lines(obj,1)
