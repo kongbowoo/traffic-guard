@@ -6,6 +6,13 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 include(CTest)
+
+# Native production remains C11. C++17 and GoogleTest are test-only.
+# Enable explicitly for development and require it in native CI.
+option(TG_ENABLE_GTEST "Build GoogleTest unit tests (development/CI)" OFF)
+if(TG_ENABLE_GTEST AND NOT BUILD_TESTING)
+    message(FATAL_ERROR "TG_ENABLE_GTEST requires BUILD_TESTING=ON")
+endif()
 find_package(PkgConfig QUIET)
 
 # Preserve automatic DPDK detection while allowing an explicit fallback build.
@@ -152,6 +159,21 @@ install(PROGRAMS "$<TARGET_FILE:traffic_analyzer>" DESTINATION bin RENAME traffi
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+
+    if(TG_ENABLE_GTEST)
+        enable_language(CXX)
+        find_package(GTest CONFIG REQUIRED)
+        include(GoogleTest)
+        add_executable(tg_gtest
+            tests/gtest/test_token_bucket.cpp
+            tests/gtest/test_frame_pipeline.cpp)
+        configure_project_target(tg_gtest)
+        target_compile_features(tg_gtest PRIVATE cxx_std_17)
+        set_target_properties(tg_gtest PROPERTIES CXX_EXTENSIONS OFF)
+        target_link_libraries(tg_gtest PRIVATE app_lib core_lib GTest::gtest_main)
+        gtest_discover_tests(tg_gtest TEST_PREFIX "gtest."
+            PROPERTIES LABELS "gtest")
+    endif()
     add_executable(test_frame_pipeline tests/test_frame_pipeline.c)
     configure_project_target(test_frame_pipeline)
     target_link_libraries(test_frame_pipeline PRIVATE app_lib)
