@@ -78,3 +78,29 @@ class Specialty(unittest.TestCase):
                 self.assertEqual(report["modes"]["enforce"]["methods"]["syn_rate"],[None,None,None])
                 self.assertEqual(report["modes"]["monitor"]["samples"],1)
                 self.assertEqual(report["revision"],1)
+
+    def test_p5_protocol_rules_compile_and_preserve_directional_boundary(self):
+        rules=(
+            dict(attack="ip.fragment_anomaly",method="malformed_drop",detector="protocol_validation"),
+            dict(attack="icmp.echo_request_flood",method="pps",detector="fixed_threshold",scope="object",rate=10),
+            dict(attack="udp.ntp_reflection",method="pps",detector="fixed_threshold",scope="src",rate=20),
+        )
+        obj=dict(id="0123456789abcdef",name="p5",cidr="192.0.2.1/32",policy=policy(*rules))
+        conf="\n".join(defense.object_lines(obj,1))+"\n"
+        self.assertIn("discard obj_0123456789abcdef ip_frag_invalid\n",conf)
+        self.assertIn("limit obj_0123456789abcdef icmp_echo_request object pps 10\n",conf)
+        self.assertIn("limit obj_0123456789abcdef udp_ntp_src src pps 20\n",conf)
+        defense.native_validate(conf,1)
+        index=specialty_stats.rule_index(conf)
+        self.assertEqual(index["d:0:ip_frag_invalid"]["attack"],"ip.fragment_anomaly")
+        now=int(time.time())
+        _,_,_,rows=specialty_stats.parse(f"TGR1 {now} 1 monitor\nd 0 ip_frag_invalid 2\n".encode(),now)
+        self.assertEqual(rows["d:0:ip_frag_invalid"],[2,2,0])
+        obj["service"]=dict(protocol="udp",first=53,last=53,priority=100)
+        with self.assertRaises(defense.Invalid):
+            defense.object_lines(obj,1)
+        # No association or reassembly is implied by matching a source port.
+        items={x["id"]:x for x in attack_catalog.catalog()}
+        methods={x["id"]:x["status"] for x in items["udp.ntp_reflection"]["methods"]}
+        self.assertEqual(methods["response_correlation"],"planned")
+        self.assertEqual(items["ip.teardrop"]["status"],"planned")

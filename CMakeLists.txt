@@ -166,7 +166,8 @@ if(BUILD_TESTING)
         include(GoogleTest)
         add_executable(tg_gtest
             tests/gtest/test_token_bucket.cpp
-            tests/gtest/test_frame_pipeline.cpp)
+            tests/gtest/test_frame_pipeline.cpp
+            tests/gtest/test_p5_protocols.cpp)
         configure_project_target(tg_gtest)
         target_compile_features(tg_gtest PRIVATE cxx_std_17)
         set_target_properties(tg_gtest PROPERTIES CXX_EXTENSIONS OFF)
