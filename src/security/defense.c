@@ -21,7 +21,7 @@ static const char *const selectors[] = {
     "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
     "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only",
     "ip_frag_invalid", "icmp_echo_request", "icmp_echo_reply",
-    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src"
+    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src", "udp_unmatched_response"
 };
 
 const char *tg_def_selector_name(enum tg_def_selector s)
@@ -63,6 +63,7 @@ static bool selector_compatible(unsigned selector, unsigned transport)
     case TG_DEF_UDP_SSDP_SRC:
     case TG_DEF_UDP_CLDAP_SRC:
     case TG_DEF_UDP_MEMCACHED_SRC:
+    case TG_DEF_UDP_UNMATCHED_RESPONSE:
     case TG_DEF_UDP_SNMP_SRC: return transport == 0 || transport == 17;
     default: return true;
     }
@@ -249,6 +250,7 @@ bool tg_def_classify(const uint8_t *d, size_t cap, size_t frame, struct tg_def_p
                 if (udp < 20 || udp > l4len)
                     *cat |= BIT(TG_DEF_DNS_SHORT);
                 else if (available >= 20) {
+                    out->dns_id=be16(l4+8);
                     *cat |= BIT((l4[10] & 0x80u) ? TG_DEF_DNS_REPLY : TG_DEF_DNS_QUERY);
                     size_t dns_cap=available-8;
                     if (dns_cap>udp-8u) dns_cap=udp-8u;
@@ -493,6 +495,7 @@ static int load(const char *path, struct tg_def_config *cfg, uint64_t *revision,
                 .object = (uint16_t)object, .selector = selector, .scope = scope,
                 .unit = unit, .rate = rate};
             o->rules[o->count++] = (uint16_t)cfg->rules++;
+            if (selector==TG_DEF_UDP_UNMATCHED_RESPONSE) o->udp_correlation=true;
         } else if (!strcmp(v[0], "tcp_session") && (n == 5 || n == 6)) {
             int object = lookup(cfg, v[1]);
             uint64_t syn, idle, close = 30;
@@ -594,6 +597,7 @@ bool tg_def_hot_compatible(const struct tg_def_config *a,const struct tg_def_con
         if (strcmp(x->name,y->name) || x->network!=y->network || x->mask!=y->mask ||
             x->transport!=y->transport || x->port_first!=y->port_first ||
             x->port_last!=y->port_last || x->priority!=y->priority ||
+            x->udp_correlation!=y->udp_correlation ||
             p->enabled!=q->enabled || p->strict!=q->strict || p->proxy!=q->proxy || p->session_check!=q->session_check || p->slow_seconds!=q->slow_seconds || p->retransmit_pps!=q->retransmit_pps || p->syn_seconds!=q->syn_seconds ||
             p->idle_seconds!=q->idle_seconds || p->close_seconds!=q->close_seconds)
             return false;

@@ -1,4 +1,5 @@
 #include "app/lite_dataplane.h"
+#include "security/udp_session.h"
 #include "app/lite_policy.h"
 #include "security/rule_telemetry.h"
 #include "security/tcp_wire.h"
@@ -238,6 +239,12 @@ int tg_lite_run(const struct tg_lite_options *o, volatile sig_atomic_t *running,
             fprintf(stderr,"Defense worker initialization rejected\n");
             goto done;
         }
+        if(tg_udp_needed(&cfg)){
+            c.policy.worker->udp=calloc(1,tg_udp_table_size());
+            if(!c.policy.worker->udp||tg_udp_init(c.policy.worker->udp,seed,c.now)){
+                fprintf(stderr,"UDP correlation initialization rejected\n");goto done;
+            }
+        }
         for (unsigned i=0; i<cfg.objects; ++i)
             if (cfg.object[i].tcp.enabled) {
                 c.policy.sessions = calloc(1,tg_tcp_table_size());
@@ -328,6 +335,7 @@ done:
     report(&c,&pipeline);
     for (unsigned i=0; i<2; ++i) tg_packet_socket_close(&c.port[i]);
     free(c.policy.sessions);
+    if(c.policy.worker)free(c.policy.worker->udp);
     free(c.policy.worker);
     free(buffer);
     free(c.wire_buffer);

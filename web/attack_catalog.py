@@ -166,13 +166,21 @@ for attack,selector,note in (
 for service,port in (("ntp",123),("ssdp",1900),("cldap",389),("memcached",11211),("snmp",161)):
     _PPS[("udp."+service+"_reflection","pps")]=capability(
         "udp_"+service+"_src","udp",f"UDP 源端口 {port} 特征报文限速；不是应用协议验证或请求应答关联，正常响应也会计数。")
+# P5.2a: bounded, shared request/response evidence, then explicit limit.
+_PPS[("udp.reflection","response_correlation")]={
+    **capability("udp_unmatched_response","udp",
+        "仅双向可见的 IPv4 UDP：DNS（含事务 ID）、NTP、CLDAP、Memcached、SNMP。"
+        "15 秒关联窗口，启动预热和状态不足保守放行；不覆盖 SSDP 多播或 QUIC。"
+        "启停需重启数据面，先观察再执行；未关联并不证明反射攻击。"),
+    "detector":"response_correlation",
+}
 CAPABILITIES = MappingProxyType(_PPS)
 DETECTORS = MappingProxyType({
     "fixed_threshold": "固定阈值（报文特征/令牌桶）",
     "protocol_validation": "协议结构检查",
     "dynamic_baseline": "动态基线（告警，非阻断）",
     "session_state": "会话状态/连接准入（双向可见）",
-    "response_correlation": "请求响应关联（规划）",
+    "response_correlation": "请求响应关联（双向可见）",
     "application_state": "应用层状态与资源预算（规划）",
 })
 

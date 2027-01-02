@@ -19,14 +19,14 @@ SELECTORS = (
     "tls_client_hello", "tls_app_data", "dns_tcp_query", "dns_tcp_reply",
     "tcp_rst", "tcp_fin", "tcp_psh_ack", "tcp_ack_only",
     "ip_frag_invalid", "icmp_echo_request", "icmp_echo_reply",
-    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src",
+    "udp_ntp_src", "udp_ssdp_src", "udp_cldap_src", "udp_memcached_src", "udp_snmp_src", "udp_unmatched_response",
 )
 DISCARDS = ("tcp_malformed", "udp_malformed", "icmp_malformed", "dns_short", "dns_malformed",
             "ip_frag", "tcp_frag", "udp_frag", "tcp_syn_payload", "tcp_urgent_pointer", "ip_frag_invalid")
 P5_TRANSPORT = {
     "ip_frag_invalid":"any", "icmp_echo_request":"any", "icmp_echo_reply":"any",
     "udp_ntp_src":"udp", "udp_ssdp_src":"udp", "udp_cldap_src":"udp",
-    "udp_memcached_src":"udp", "udp_snmp_src":"udp",
+    "udp_memcached_src":"udp", "udp_snmp_src":"udp", "udp_unmatched_response":"udp",
 }
 SCOPES = ("object", "dst", "src")
 TCP_QUOTAS = {"new":10**9,"concurrent":32768,"half_open":32768}

@@ -7,6 +7,7 @@
 #include "security/rule_telemetry.h"
 #include "security/policy_pipeline.h"
 #include "security/tcp_session.h"
+#include "security/udp_session.h"
 #include "security/blocklist.h"
 #include "security/attack_evidence.h"
 #include <sys/socket.h>
@@ -561,6 +562,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
     report.attack_enabled=report.path && (!attack_opt || strcmp(attack_opt,"0"));
     report.attack_seed=(uint32_t)rte_rand();
     struct tg_tcp_table *sessions = NULL;
+    struct tg_udp_table *udp = NULL;
     struct lane lanes[RTE_MAX_LCORE] = {0};
     int nodes[2], sockets[RTE_MAX_LCORE], assignment[RTE_MAX_LCORE];
     uint16_t ids[2];
@@ -628,6 +630,12 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
             }
             printf("TCP sessions capacity=%u bytes=%zu\n", TG_TCP_MAX_FLOWS,tg_tcp_table_size());
         }
+        if(tg_udp_needed(&policy)){
+            udp=rte_zmalloc_socket("udp_correlation",tg_udp_table_size(),RTE_CACHE_LINE_SIZE,rte_socket_id());
+            if(!udp||tg_udp_init(udp,(uint32_t)rte_rand(),now_ns)){
+                fprintf(stderr,"UDP correlation initialization rejected\n");goto done;
+            }
+        }
         for (unsigned i=0; i<count; ++i) {
             lanes[i].sessions = sessions;
             lanes[i].defense = rte_zmalloc_socket("defense", sizeof(struct tg_def_worker),
@@ -638,6 +646,7 @@ int tg_run(const struct tg_options *o, atomic_bool *running, struct stats_collec
                 fprintf(stderr, "Defense policy rate or allocation rejected on lane %u\n", i);
                 goto done;
             }
+            lanes[i].defense->udp=udp;
             if (report.attack_enabled) {
                 size_t bytes=policy.objects*sizeof(struct tg_attack_evidence);
                 lanes[i].attack=rte_zmalloc_socket("attack_evidence",2*bytes,
@@ -772,6 +781,7 @@ done:
     if (sessions && launched) tcp_table_report(sessions);
     live.state="stopped";policy_status(&live,count);
     rte_free(sessions);
+    rte_free(udp);
     for (unsigned i=0; i<count; ++i) {
         if(lanes[i].wire_ring){
             void *m;

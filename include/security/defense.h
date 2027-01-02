@@ -32,6 +32,7 @@ enum tg_def_selector {
     TG_DEF_IP_FRAG_INVALID, TG_DEF_ICMP_ECHO_REQUEST, TG_DEF_ICMP_ECHO_REPLY,
     TG_DEF_UDP_NTP_SRC, TG_DEF_UDP_SSDP_SRC, TG_DEF_UDP_CLDAP_SRC,
     TG_DEF_UDP_MEMCACHED_SRC, TG_DEF_UDP_SNMP_SRC,
+    TG_DEF_UDP_UNMATCHED_RESPONSE,
     TG_DEF_SELECTORS
 };
 enum tg_def_scope { TG_DEF_OBJECT, TG_DEF_DST, TG_DEF_SRC, TG_DEF_SCOPES };
@@ -53,7 +54,7 @@ struct tg_def_packet {
     uint8_t transport; /* IPv4 protocol number */
     bool tcp_valid; /* complete, unfragmented and structurally valid TCP header */
     uint8_t tcp_flags;
-    uint16_t src_port, dst_port, tcp_payload, tcp_window;
+    uint16_t src_port, dst_port, tcp_payload, tcp_window, dns_id;
     uint8_t l2_len, ip_header_len, tcp_header_len;
     bool proxy_wire_ok;
     uint8_t ethernet[14]; /* active proxy currently untagged only */
@@ -81,6 +82,7 @@ struct tg_def_object {
     uint16_t port_first, port_last, priority;
     uint16_t rules[TG_DEF_RULES];
     struct tg_tcp_policy tcp;
+    bool udp_correlation; /* enabled by an explicit unmatched-response rate rule */
     uint64_t discard_mask; /* opt-in, stateless category rejection */
     unsigned acl_count;
     uint16_t acl[TG_DEF_ACL_PER_OBJECT];
@@ -110,6 +112,7 @@ struct tg_def_entry {
     uint64_t seen_ns;
     struct token_bucket bucket;
 };
+struct tg_udp_table;
 struct tg_def_worker {
     struct token_bucket object_buckets[TG_DEF_RULES];
     uint64_t lane_rate[TG_DEF_RULES];
@@ -119,6 +122,7 @@ struct tg_def_worker {
     uint64_t discard_matches[TG_DEF_OBJECTS][TG_DEF_SELECTORS];
     struct tg_def_entry entries[TG_DEF_SETS][TG_DEF_WAYS];
     const struct tg_def_config *config;
+    struct tg_udp_table *udp; /* externally owned, shared across all RX lanes */
     uint32_t seed;
 };
 

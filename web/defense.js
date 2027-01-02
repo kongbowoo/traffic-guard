@@ -14,7 +14,7 @@ const defenseView = (() => {
     dns_tcp_query:'DNS/TCP 请求特征',dns_tcp_reply:'DNS/TCP 应答特征',tcp_rst:'TCP RST',tcp_fin:'TCP FIN',tcp_psh_ack:'TCP PSH-ACK',tcp_ack_only:'TCP 纯 ACK（无载荷）',
     ip_frag_invalid:'IPv4 分片结构异常',icmp_echo_request:'ICMP Echo 请求',icmp_echo_reply:'ICMP Echo 应答',
     udp_ntp_src:'NTP 源端口特征',udp_ssdp_src:'SSDP 源端口特征',udp_cldap_src:'CLDAP 源端口特征',
-    udp_memcached_src:'Memcached 源端口特征',udp_snmp_src:'SNMP 源端口特征'
+    udp_memcached_src:'Memcached 源端口特征',udp_snmp_src:'SNMP 源端口特征',udp_unmatched_response:'UDP 未关联响应'
   }
   const discards={
     tcp_malformed:'TCP 结构/标志异常',udp_malformed:'UDP 长度异常',icmp_malformed:'ICMP 短报文',
@@ -25,7 +25,7 @@ const defenseView = (() => {
   const groups={
     general:{title:'通用 / IP',keys:['ip','other','ip_frag','ip_frag_invalid'],note:'对象总量、源 IP 黑白名单及非 TCP/UDP/ICMP 协议。总量限速可能同时影响正常业务。'},
     tcp:{title:'TCP',keys:['tcp','syn','syn_ack','ack','fin_rst','tcp_rst','tcp_fin','tcp_psh_ack','tcp_ack_only','tcp_malformed','tcp_frag','tcp_syn_payload','tcp_urgent_pointer'],note:'SYN、SYN-ACK、ACK、FIN/RST、异常报文、分片及连接限制；SYN 载荷丢弃可能影响 TCP Fast Open，须谨慎启用。'},
-    udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed','udp_ntp_src','udp_ssdp_src','udp_cldap_src','udp_memcached_src','udp_snmp_src'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。'},
+    udp:{title:'UDP',keys:['udp','udp_all','udp_frag','udp_malformed','udp_ntp_src','udp_ssdp_src','udp_cldap_src','udp_memcached_src','udp_snmp_src','udp_unmatched_response'],note:'普通 UDP 不包含端口 53、443、5060 的完整 UDP 报文；全部 UDP 包含这些业务及分片、异常 UDP。未关联响应需要双向可见并先观察，启停需重启。'},
     http:{title:'HTTP',keys:['http_port','http_request','http_post'],note:'TCP/80 端口报文、HTTP/1 请求行和 POST 请求行特征限速。逐包观察，不重组 TCP，不等于完整 HTTP 请求速率。'},
     https:{title:'HTTPS / TLS',keys:['tls_port','tls_client_hello','tls_app_data'],note:'TCP/443 端口报文、TLS ClientHello 开始和外层 ApplicationData 记录头特征限速；不解密，不识别加密 HTTP 请求，未实现 SNI/ALPN 挑战。'},
     dns:{title:'DNS',keys:['dns_query','dns_reply','dns_short','dns_malformed','dns_tcp_query','dns_tcp_reply'],note:'DNS/UDP 请求、应答与长度/问题段异常防御；DNS/TCP 仅识别单个完整长度前缀消息的固定头，不做 TCP 重组。'},

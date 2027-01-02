@@ -219,13 +219,15 @@ def preview(c, data, home):
     new_shape = [(k, new[k]["cidr"], new[k]["service"]) for k in new_order]
     old_tcp = {k:v for k,v in before.items() if k[1].startswith("tcp_")}
     new_tcp = {k:v for k,v in after.items() if k[1].startswith("tcp_")}
-    incompatible = old_shape != new_shape or old_tcp != new_tcp
+    old_udp={k[0] for k in before if k[1]=="limit" and k[2].split()[0]=="udp_unmatched_response"}
+    new_udp={k[0] for k in after if k[1]=="limit" and k[2].split()[0]=="udp_unmatched_response"}
+    incompatible = old_shape != new_shape or old_tcp != new_tcp or old_udp != new_udp
     compatibility = ("restart_required" if incompatible else "candidate_hot") if baseline_kind == "active" else "unknown"
     warnings = []
     if baseline_kind != "active":
         warnings.append("无法确认当前在线策略；差异仅供参考，不能判定热更新兼容性。")
     if compatibility == "restart_required":
-        warnings.append("对象集合、地址、协议端口、优先级、顺序或 TCP 会话配置发生变化，在线数据面可能拒绝；须安排重新部署。")
+        warnings.append("对象集合、地址、协议端口、优先级、顺序、TCP 会话配置或 UDP 关联启停发生变化，在线数据面可能拒绝；须安排重新部署。")
     if runtime["state"] not in ("offline","stopped") and runtime["lanes"] != lanes:
         warnings.append(f"配置工作核数 {lanes} 与在线 RX 工作核数 {runtime['lanes']} 不同。请核对实际部署；数据面仍将独立校验。")
     if runtime["state"] not in ("offline","stopped") and runtime["lanes"]:
@@ -235,6 +237,8 @@ def preview(c, data, home):
     overlaps=[(new[a]["name"],new[b]["name"]) for i,(a,x) in enumerate(nets) for b,y in nets[i+1:] if x.overlaps(y)]
     if overlaps:
         warnings.append("存在重叠防护网段，最长前缀、协议端口专用对象、较高优先级依次优先，策略不叠加："+"；".join(f"{a} / {b}" for a,b in overlaps))
+    if new_udp:
+        warnings.append("UDP 请求响应关联仅适用于双向可见链路；15 秒预热，未关联只是证据，建议先观察，不应用于单向镜像或非对称路由。")
     if any(k[1]=="tcp_session" and v[0]=="strict" for k,v in after.items()):
         warnings.append("候选策略启用严格 TCP 会话检测；直路执行前须确认双向握手可见。")
     if any(k[1]=="tcp_proxy" for k in after):

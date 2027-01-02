@@ -117,6 +117,18 @@ class Specialty(unittest.TestCase):
         self.assertEqual(methods["response_correlation"],"planned")
         self.assertEqual(items["ip.teardrop"]["status"],"planned")
 
+    def test_p52_udp_correlation_explicit_selector(self):
+        r=dict(attack="udp.reflection",method="response_correlation",detector="response_correlation",scope="object",rate=20)
+        obj=dict(id="0123456789abcdef",name="p52",cidr="192.0.2.1/32",policy=policy(r))
+        config="\n".join(defense.object_lines(obj,1))+"\n"
+        self.assertIn("limit obj_0123456789abcdef udp_unmatched_response object pps 20\n",config)
+        defense.native_validate(config,1)
+        self.assertEqual(specialty_stats.rule_index(config)["r:0"]["detector"],"response_correlation")
+        obj["service"]=dict(protocol="tcp",first=443,last=443,priority=100)
+        with self.assertRaises(defense.Invalid):defense.object_lines(obj,1)
+        obj["policy"]=policy(dict(r,attack="udp.ssdp_reflection"))
+        with self.assertRaises(defense.Invalid):defense.validate_policy(obj["policy"])
+
     def test_p5_full_bounded_telemetry_window(self):
         now=int(time.time())
         discards=("tcp_malformed","udp_malformed","icmp_malformed","dns_short","dns_malformed",
